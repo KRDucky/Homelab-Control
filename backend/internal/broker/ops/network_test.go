@@ -8,10 +8,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"homelab-control/backend/internal/broker/proto"
 	"homelab-control/backend/internal/netinfo"
@@ -191,5 +194,69 @@ func TestNetworkPortsListUsesSystemdSocketList(t *testing.T) {
 				t.Fatalf("%s: owners guessed: %+v", name, s.Owners)
 			}
 		}
+	}
+}
+
+func TestNetworkFirewallConfigAddsTheLiveRuleset(t *testing.T) {
+	j, err := os.ReadFile("../../netinfo/testdata/nft-ruleset.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &Env{Roots: Roots{Root: t.TempDir()},
+		NetProbe: func(context.Context) (netinfo.NetProbeResult, error) {
+			return netinfo.NetProbeResult{Version: netinfo.NetProbeVersion, JSON: string(j), Text: "table inet filter {"}, nil
+		}}
+	got, err := networkFirewallConfig(context.Background(), env, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := got.(netinfo.FirewallSnapshot).Live
+	if live == nil || !live.Available || live.Rules != 6 || len(live.Tables) != 2 || live.Text != "table inet filter {" {
+		t.Fatalf("%+v", live)
+	}
+	// No helper: the saved views still work, and the live part says why it is missing.
+	env.NetProbe = func(context.Context) (netinfo.NetProbeResult, error) {
+		return netinfo.NetProbeResult{}, errors.New("no socket")
+	}
+	got, err = networkFirewallConfig(context.Background(), env, nil)
+	if live = got.(netinfo.FirewallSnapshot).Live; err != nil || live == nil || live.Available || !strings.Contains(live.Reason, "net-probe") {
+		t.Fatalf("%+v %v", live, err)
+	}
+}
+
+func TestCallNetProbeSpeaksTheClosedProtocol(t *testing.T) {
+	dir, err := os.MkdirTemp("", "np") // short path: unix socket names are limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	old := netProbeSock
+	netProbeSock = filepath.Join(dir, "s")
+	defer func() { netProbeSock = old }()
+	l, err := net.Listen("unix", netProbeSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	got := make(chan string, 1)
+	go func() {
+		c, err := l.Accept()
+		if err != nil {
+			got <- err.Error()
+			return
+		}
+		defer c.Close()
+		b, _ := io.ReadAll(c)
+		got <- string(b)
+		_, _ = c.Write([]byte(`{"version":1,"json":"{\"nftables\":[]}"}` + "\n"))
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	res, err := (&Env{}).callNetProbe(ctx)
+	if err != nil || res.Version != 1 || res.JSON != `{"nftables":[]}` {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if req := <-got; strings.TrimSpace(req) != `{"version":1}` {
+		t.Fatalf("request %q", req)
 	}
 }

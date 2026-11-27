@@ -2063,10 +2063,12 @@ components:
       type: object
       required: [active, activeReason, alsoActive, backends, source, notes]
       description: >
-        Read-only firewall view (M11). Only the active backend's saved
-        configuration is parsed; the live kernel ruleset is not read.
-        Exactly one of firewalld, ufw, nftables or iptables is present when
-        active names that backend.
+        Read-only firewall view (M11). The active backend's saved
+        configuration is parsed (source: saved-configuration). When the opt-in
+        hc-net-probe helper is enabled, live is the kernel's current nftables
+        ruleset from `nft -j list ruleset` and `nft list ruleset`; otherwise
+        live.available is false with a reason. Exactly one of firewalld, ufw,
+        nftables or iptables is present when active names that backend.
       properties:
         active: { type: string, enum: [firewalld, ufw, nftables, iptables, none, unknown] }
         activeReason: { type: string }
@@ -2090,6 +2092,43 @@ components:
         ufw: { type: object, description: ufw.conf, /etc/default/ufw policies and user rule tuples. }
         nftables: { type: object, description: Summary of the saved nft script (tables, chains, hook, policy, rule lines); includes are listed, not followed. }
         iptables: { type: object, description: Saved iptables-save files (rules.v4/v6 or /etc/sysconfig). }
+        live:
+          type: object
+          description: >
+            Live kernel nftables ruleset. On Debian and Ubuntu, ufw, firewalld
+            and iptables-nft keep their rules in nftables, so this is the live
+            state of the active backend. Rules made with iptables-legacy are not
+            included. text is nft's own rendering, capped at 256 KiB.
+          required: [available, source, tables, rules, text, truncated, errors]
+          properties:
+            available: { type: boolean }
+            reason: { type: string, description: Why available is false (helper not enabled, nft missing, nft failed). }
+            source: { type: string }
+            nftVersion: { type: string }
+            rules: { type: integer, description: Number of rules in the whole ruleset. }
+            text: { type: string }
+            truncated: { type: boolean }
+            errors: { type: array, items: { type: string } }
+            tables:
+              type: array
+              items:
+                type: object
+                required: [family, name, chains]
+                properties:
+                  family: { type: string }
+                  name: { type: string }
+                  chains:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, rules]
+                      properties:
+                        name: { type: string }
+                        type: { type: string }
+                        hook: { type: string }
+                        priority: { type: integer }
+                        policy: { type: string }
+                        rules: { type: integer }
     XFSInventory:
       type: object
       required: [tooling, xfs, kernelXfs, status]

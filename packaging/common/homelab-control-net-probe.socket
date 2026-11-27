@@ -1,0 +1,20 @@
+[Unit]
+Description=Homelab Control live firewall ruleset helper socket (opt-in, read-only)
+# Opt-in marker shipped by the package; remove it to turn the helper off.
+ConditionPathExists=/etc/homelab-control/net-probe.enabled
+
+[Socket]
+ListenStream=/run/homelab-control/net-probe.sock
+Accept=yes
+MaxConnections=1
+SocketMode=0600
+SocketUser=root
+SocketGroup=root
+DirectoryMode=0755
+RemoveOnStop=yes
+
+# The package does not enable the socket. An administrator enables it with
+#   systemctl enable --now homelab-control-net-probe.socket
+# Each accepted connection starts one helper instance.
+[Install]
+WantedBy=sockets.target

@@ -127,6 +127,10 @@ func ResolveToolPaths() error {
 // directory chain are secure: a regular, root-owned, non-writable file. The
 // original path is returned (not the resolved one) so a multi-call binary
 // dispatches on argv[0] correctly; the resolved target was the thing verified.
+// SecureToolPath is secureToolPath for the other read-only helpers
+// (hc-net-probe), so every helper trusts tool binaries by the same rules.
+func SecureToolPath(candidates []string) (string, error) { return secureToolPath(candidates) }
+
 func secureToolPath(candidates []string) (string, error) {
 	for _, p := range candidates {
 		resolved, err := filepath.EvalSymlinks(p)

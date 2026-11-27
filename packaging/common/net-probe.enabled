@@ -1,0 +1,3 @@
+# Packaged marker for homelab-control-net-probe.socket (live firewall ruleset, read-only).
+# The package does not enable the socket. Remove this file to make
+# ConditionPathExists fail and keep the helper from starting.

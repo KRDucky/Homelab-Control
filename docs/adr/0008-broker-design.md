@@ -603,3 +603,29 @@ real arrays:
 - **Not changed:** the broker's operation journal keeps the "started" outcome. It is not rewritten when the
   run ends, and the run record is the record of the end. The journal, the SnapRAID status page and the operation journal's "started" message are
   the record.
+
+## Amendment 20 (2026-11-27, M11, owner-authorized): live firewall ruleset through hc-net-probe
+
+The owner authorized reading the live firewall ruleset with the distribution's tool on 2026-11-27 (M6–M11
+review follow-up). The broker cannot do it: it runs with `PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX`
+and no network capability, and reading the nftables ruleset needs netlink and `CAP_NET_ADMIN` in the host
+network namespace.
+
+- **Helper:** `hc-net-probe`, socket-activated (`homelab-control-net-probe.socket`, root-only `0600`,
+  `Accept=yes`, `MaxConnections=1`), opt-in through `/etc/homelab-control/net-probe.enabled`, not enabled
+  by the package, no `[Install]` on the service. One closed request (`{"version":1}`, unknown fields
+  refused); it runs exactly `nft -j list ruleset` and `nft list ruleset`, each with a 10 s timeout, a
+  fixed `PATH`/`LC_ALL=C` environment and a 1 MiB stdout cap (reported as truncated). `nft` is found only
+  at fixed paths and must pass the storage helper's root-owned-binary check.
+- **Unit:** `CapabilityBoundingSet=CAP_NET_ADMIN`, host network namespace with `IPAddressDeny=any` and
+  `RestrictAddressFamilies=AF_NETLINK AF_UNIX`, `PrivateDevices=yes`, `ProtectSystem=strict` with no
+  writable path, the system-call filter and kernel protections of the other helpers. No AppArmor profile
+  (owner stance: add one only if a Debian or Ubuntu run shows the unit is not enough).
+- **Broker:** `network.firewall.config` dials the socket (timeout 30 s, client deadline 40 s) and adds
+  `live` to the snapshot. A missing helper is `live.available=false` with the reason; the saved-configuration
+  views are unchanged. The broker parses the JSON with the standard library (tables, chains with type,
+  hook, priority and policy, rule counts) and passes `nft`'s own text through, capped at 256 KiB.
+- **Scope:** on Debian and Ubuntu, ufw, firewalld and iptables-nft keep their rules in nftables, so the live
+  view covers the active backend. Rules made with iptables-legacy are not read. Nothing writes a rule.
+- **Guards:** `internal/netprobe/` is added to the exec allowlist; `TestNetProbeHelperConfined` pins the unit
+  and forbids network client imports; the helper may not link broker packages.
