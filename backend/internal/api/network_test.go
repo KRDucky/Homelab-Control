@@ -31,6 +31,9 @@ func networkFake() *fakeBroker {
 	fb.results["network.firewall.config"] = netinfo.FirewallSnapshot{
 		Active: netinfo.FirewallUfw, Source: "saved-configuration",
 		Ufw: &netinfo.UfwView{Enabled: true, Rules: []netinfo.UfwRule{{Action: "allow", Proto: "tcp", ToPort: "22", From: "10.9.9.0/24", Direction: "in"}}},
+		Live: &netinfo.LiveRuleset{Available: true, Source: "live kernel ruleset (nft list ruleset)", Rules: 1,
+			Tables: []netinfo.LiveTable{{Family: "inet", Name: "filter", Chains: []netinfo.LiveChain{{Name: "input", Hook: "input", Policy: "drop", Rules: 1}}}},
+			Text: "table inet filter {\n}\n", Errors: []string{}},
 	}
 	return fb
 }
@@ -92,6 +95,10 @@ func TestFirewallReadsBrokerAndAuditsBackendOnly(t *testing.T) {
 	rr := h.do("GET", "/api/v1/firewall", "", packagesHeaders(h))
 	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"active":"ufw"`) || !strings.Contains(rr.Body.String(), `"saved-configuration"`) {
 		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	// The live ruleset from hc-net-probe passes through unchanged.
+	if !strings.Contains(rr.Body.String(), `"live":{"available":true`) || !strings.Contains(rr.Body.String(), `"policy":"drop"`) {
+		t.Fatalf("live ruleset missing: %s", rr.Body)
 	}
 	a := h.audit.String()
 	if !strings.Contains(a, "network.firewall.read") || !strings.Contains(a, "active=ufw") || strings.Contains(a, "10.9.9.0") {
