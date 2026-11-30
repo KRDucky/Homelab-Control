@@ -179,3 +179,27 @@ func TestPatchServiceLabelsRejectsSymlink(t *testing.T) {
 		t.Fatal("symlink changed", err)
 	}
 }
+
+func TestPatchServiceLabelsRejectsInvalidYAMLWithoutWriting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "compose.yaml")
+	source := sampleCompose + "broken: [\n"
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = PatchServiceLabels(path, "notes", map[string]string{"traefik.http.routers.notes-gui.entrypoints": "web"})
+	if err != ErrComposeValidation {
+		t.Fatal("expected validation failure", err)
+	}
+	body, err := os.ReadFile(path)
+	if err != nil || string(body) != source {
+		t.Fatal("invalid candidate changed original", err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("invalid candidate replaced original", err)
+	}
+}
