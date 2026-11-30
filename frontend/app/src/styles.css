@@ -508,8 +508,13 @@ tbody th {
   border-radius: var(--hc-radius-sm);
   background: var(--hc-color-surface-overlay);
 }
-.partition-bar > rect {
+.partition-bar rect {
   fill: var(--hc-color-accent-base);
+}
+.partition-bar .partition-tiny {
+  stroke: var(--hc-color-accent-base);
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
 }
 .partition-rows {
   display: grid;
