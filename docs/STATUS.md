@@ -471,6 +471,22 @@ package install. MergerFS tooling JSON is unchanged (types aliased). Not P0 comp
 not production. Ext4 format has broker unit tests with a fake child. A live
 `mkfs.ext4` in a guest has not been run for this caller. Do not format the MediaMouse host.
 
+## M9 guided drive replacement: planner (first checkpoint, 2026-11-27; not M9 acceptance)
+
+The owner authorized M9 on 2026-11-27 ("For M9 create the code and build it"). This first checkpoint is
+the read-only planner. `POST /api/v1/storage/replace/plan` (scope `storage.read` plus `zfs.read`,
+`mdadm.read` or `btrfs.read`, CSRF, audit detail is the technology) takes the technology, the pool or
+array, the member as the tool names it, and the replacement disk's `/dev/disk/by-id` name. It reads
+`zpool status`, `mdadm --detail` or the Btrfs reports through the existing read-only storage helper,
+and the storage graph. It checks for a running resilver or rebuild and the redundancy left, and that the
+new disk is a blank whole disk with a persistent identity and is large enough. It lists the procedure as
+the distribution's own commands: `zpool replace`; `mdadm --add` and `--replace --with`, or `--remove`
+then `--add` for a faulty member, with `sfdisk --dump` to copy a partition table; `btrfs replace start
+-r`. Every report has `executes: false` and every step `executable: false`. Nothing is run, and the
+Storage page panel has no button that runs anything. Running the procedure is the next checkpoint
+(M9-2: a helper write under ADR 0011, verified on virtual disks in disposable VMs). Tested with the real
+OpenZFS 2.4, mdadm 4.5 and btrfs-progs 6.17 fixtures of the storage-tools parsers; not VM-tested.
+
 ## M6 partition planner (first checkpoint; not acceptance)
 
 Partition nodes in the storage graph include `start_bytes` when sysfs `start` is readable

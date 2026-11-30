@@ -1,0 +1,234 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package replaceplan
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"homelab-control/backend/internal/storageinfo"
+	"homelab-control/backend/internal/storagetools"
+)
+
+// The tool reports come from the real fixtures of the storage-tools parsers
+// (OpenZFS 2.4, mdadm 4.5, btrfs-progs 6.17).
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("../storagetools/testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func zfsReport(t *testing.T) *storagetools.ZFSReport {
+	r, err := storagetools.ParseZFS(fixture(t, "zpool-list-2.4.txt"), fixture(t, "zpool-status-2.4.txt"), fixture(t, "zfs-list-2.4.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &r
+}
+
+func mdReport(t *testing.T, file, dev string) *storagetools.MdReport {
+	a, err := storagetools.ParseMdDetail(dev, fixture(t, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &storagetools.MdReport{Arrays: []storagetools.MdArray{a}}
+}
+
+const gib = 1 << 30
+
+func disk(name, byID, serial string, size uint64) storageinfo.Node {
+	n := storageinfo.Node{ID: "disk:" + name, Kind: "disk", Name: name, SizeBytes: size, Identifiers: []storageinfo.Identifier{}}
+	if serial != "" {
+		n.PersistentID = "serial:" + serial
+		n.Identifiers = append(n.Identifiers, storageinfo.Identifier{Kind: storageinfo.KindSerial, Value: serial})
+	}
+	if byID != "" {
+		n.Identifiers = append(n.Identifiers, storageinfo.Identifier{Kind: "by-id", Value: byID})
+	}
+	return n
+}
+
+// graph holds the old devices of every fixture and a blank 20 GiB new disk.
+func graph() storageinfo.Graph {
+	g := storageinfo.Graph{}
+	for _, n := range []storageinfo.Node{
+		disk("vdb", "virtio-oldvdb", "OLDVDB", 10*gib), disk("vdc", "virtio-oldvdc", "OLDVDC", 10*gib),
+		disk("loop2", "", "", 1*gib), disk("loop3", "", "", 1*gib), disk("loop4", "", "", 1*gib),
+		disk("loop0", "", "", 1*gib), disk("loop1", "", "", 1*gib),
+		disk("vdx", "virtio-newdisk", "NEWDISK", 20*gib),
+		disk("vdy", "virtio-small", "SMALL", 1*gib/2),
+		disk("vdz", "virtio-used", "USED", 20*gib),
+		{ID: "part:vdz1", Kind: "partition", Name: "vdz1", SizeBytes: 20 * gib},
+		disk("vdw", "virtio-noid", "", 20*gib),
+	} {
+		g.Nodes = append(g.Nodes, n)
+	}
+	g.Edges = append(g.Edges, storageinfo.Edge{From: "disk:vdz", To: "part:vdz1", Kind: "contains"})
+	return g
+}
+
+func status(r Report, id string) string {
+	for _, c := range r.Checks {
+		if c.ID == id {
+			return c.Status
+		}
+	}
+	return ""
+}
+
+func commands(r Report) []string {
+	var out []string
+	for _, s := range r.Steps {
+		if s.Executable {
+			out = append(out, "EXECUTABLE")
+		}
+		if len(s.Command) > 0 {
+			out = append(out, strings.Join(s.Command, " "))
+		}
+	}
+	return out
+}
+
+func TestZFSMirrorMemberIsAPlannedSwap(t *testing.T) {
+	r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "virtio-newdisk"}, Facts{ZFS: zfsReport(t), Graph: graph()})
+	if !r.OK || r.Executes || status(r, "redundancy") != "pass" || status(r, "new-size") != "pass" {
+		t.Fatalf("%+v", r)
+	}
+	got := commands(r)
+	if got[0] != "zpool replace tank vdb /dev/disk/by-id/virtio-newdisk" || got[1] != "zpool status tank" {
+		t.Fatalf("commands %q", got)
+	}
+	if r.Old == nil || r.Old.Serial != "OLDVDB" || r.New == nil || r.New.Serial != "NEWDISK" {
+		t.Fatalf("identities %+v %+v", r.Old, r.New)
+	}
+	if !strings.Contains(r.Steps[0].Text, "serial OLDVDB") || !strings.Contains(r.Steps[0].Text, "serial NEWDISK") {
+		t.Fatalf("physical step %q", r.Steps[0].Text)
+	}
+}
+
+func TestZFSRaidzRedundancy(t *testing.T) {
+	// raidz1-0 has hcz2 OFFLINE. Replacing hcz2 rebuilds from hcz1 and hcz3.
+	r := Plan(Request{Technology: TechZFS, Target: "lab", Member: "/var/tmp/hcz2", New: "virtio-newdisk"}, Facts{ZFS: zfsReport(t), Graph: graph()})
+	if status(r, "redundancy") != "pass" {
+		t.Fatalf("%+v", r.Checks)
+	}
+	// Replacing a healthy member while hcz2 is already down leaves nothing to read from.
+	r = Plan(Request{Technology: TechZFS, Target: "lab", Member: "/var/tmp/hcz1", New: "virtio-newdisk"}, Facts{ZFS: zfsReport(t), Graph: graph()})
+	if r.OK || status(r, "redundancy") != "fail" {
+		t.Fatalf("%+v", r.Checks)
+	}
+	// A cache device is in a group, not a data vdev.
+	r = Plan(Request{Technology: TechZFS, Target: "lab", Member: "/var/tmp/hcc1", New: "virtio-newdisk"}, Facts{ZFS: zfsReport(t), Graph: graph()})
+	if status(r, "redundancy") != "warn" {
+		t.Fatalf("%+v", r.Checks)
+	}
+}
+
+func TestZFSRefusesDuringAResilver(t *testing.T) {
+	rep := zfsReport(t)
+	for i := range rep.Pools {
+		if rep.Pools[i].Name == "tank" {
+			rep.Pools[i].Scan = "resilver in progress since Fri Nov 27 10:00:00 2026"
+		}
+	}
+	r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "virtio-newdisk"}, Facts{ZFS: rep, Graph: graph()})
+	if r.OK || status(r, "rebuild-idle") != "fail" {
+		t.Fatalf("%+v", r.Checks)
+	}
+}
+
+func TestMDFaultyMemberIsRemovedThenAdded(t *testing.T) {
+	r := Plan(Request{Technology: TechMD, Target: "/dev/md0", Member: "/dev/loop3", New: "virtio-newdisk"},
+		Facts{MD: mdReport(t, "mdadm-detail-raid5-degraded-4.5.txt", "/dev/md0"), Graph: graph()})
+	if !r.OK || status(r, "redundancy") != "pass" {
+		t.Fatalf("%+v", r.Checks)
+	}
+	got := commands(r)
+	if got[0] != "mdadm /dev/md0 --remove /dev/loop3" || got[1] != "mdadm /dev/md0 --add /dev/disk/by-id/virtio-newdisk" {
+		t.Fatalf("commands %q", got)
+	}
+	// A working member of an already degraded raid5: removing it would lose the array.
+	r = Plan(Request{Technology: TechMD, Target: "/dev/md0", Member: "/dev/loop2", New: "virtio-newdisk"},
+		Facts{MD: mdReport(t, "mdadm-detail-raid5-degraded-4.5.txt", "/dev/md0"), Graph: graph()})
+	if r.OK || status(r, "redundancy") != "fail" {
+		t.Fatalf("%+v", r.Checks)
+	}
+}
+
+func TestMDWorkingMemberIsReplacedHot(t *testing.T) {
+	rep := mdReport(t, "mdadm-detail-raid1-clean-4.5.txt", "/dev/md1")
+	member := rep.Arrays[0].Members[0].Device
+	r := Plan(Request{Technology: TechMD, Target: "/dev/md1", Member: member, New: "virtio-newdisk"}, Facts{MD: rep, Graph: graph()})
+	got := commands(r)
+	if !r.OK || len(got) < 3 || got[0] != "mdadm /dev/md1 --add /dev/disk/by-id/virtio-newdisk" ||
+		got[1] != "mdadm /dev/md1 --replace "+member+" --with /dev/disk/by-id/virtio-newdisk" {
+		t.Fatalf("%+v %q", r.Checks, got)
+	}
+}
+
+func TestMDRefusesWhileRecovering(t *testing.T) {
+	rep := mdReport(t, "mdadm-detail-raid5-recovering-4.5.txt", "/dev/md0")
+	member := rep.Arrays[0].Members[0].Device
+	r := Plan(Request{Technology: TechMD, Target: "/dev/md0", Member: member, New: "virtio-newdisk"}, Facts{MD: rep, Graph: graph()})
+	if r.OK || status(r, "rebuild-idle") != "fail" {
+		t.Fatalf("%+v", r.Checks)
+	}
+}
+
+func TestBtrfsRaid1Replace(t *testing.T) {
+	_, profiles, err := storagetools.ParseBtrfsUsage(fixture(t, "btrfs-usage-raid1-6.17.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs, err := storagetools.ParseBtrfsDeviceStats(fixture(t, "btrfs-stats-raid1-6.17.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := &storagetools.BtrfsReport{Filesystems: []storagetools.BtrfsFilesystem{{UUID: "f1", Mountpoint: "/srv/pool", Profiles: profiles, Devices: devs}}}
+	r := Plan(Request{Technology: TechBtrfs, Target: "f1", Member: "/dev/loop0", New: "virtio-newdisk"}, Facts{Btrfs: rep, Graph: graph()})
+	got := commands(r)
+	if !r.OK || status(r, "redundancy") != "pass" || got[0] != "btrfs replace start -r /dev/loop0 /dev/disk/by-id/virtio-newdisk /srv/pool" {
+		t.Fatalf("%+v %q", r.Checks, got)
+	}
+	_, single, _ := storagetools.ParseBtrfsUsage(fixture(t, "btrfs-usage-single-6.17.txt"))
+	rep.Filesystems[0].Profiles = single
+	if r = Plan(Request{Technology: TechBtrfs, Target: "f1", Member: "/dev/loop0", New: "virtio-newdisk"}, Facts{Btrfs: rep, Graph: graph()}); status(r, "redundancy") != "warn" {
+		t.Fatalf("single profile %+v", r.Checks)
+	}
+}
+
+func TestCandidateDiskChecks(t *testing.T) {
+	cases := map[string]string{
+		"sdb":            "new-identity",
+		"virtio-missing": "new-present",
+		"virtio-small":   "new-size",
+		"virtio-used":    "new-unused",
+		"virtio-noid":    "new-identity",
+	}
+	for name, check := range cases {
+		r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: name}, Facts{ZFS: zfsReport(t), Graph: graph()})
+		if r.OK || status(r, check) != "fail" {
+			t.Errorf("%s: %s=%q %+v", name, check, status(r, check), r.Checks)
+		}
+		for _, c := range commands(r) {
+			if c == "EXECUTABLE" {
+				t.Errorf("%s: an executable step", name)
+			}
+		}
+	}
+}
+
+func TestUnknownTechnologyAndMissingReport(t *testing.T) {
+	if r := Plan(Request{Technology: "lvm", New: "virtio-newdisk"}, Facts{Graph: graph()}); r.OK || status(r, "technology") != "fail" {
+		t.Fatalf("%+v", r.Checks)
+	}
+	if r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "virtio-newdisk"}, Facts{Graph: graph()}); r.OK || status(r, "report") != "fail" {
+		t.Fatalf("%+v", r.Checks)
+	}
+}

@@ -157,6 +157,16 @@ components:
         exit_status: { type: integer, description: "smartctl exit bitmask (smartctl(8) RETURN VALUES)" }
         unavailable: { type: string, enum: [nvme-needs-cap-sys-admin], description: "The kernel refused the NVMe SMART/Health log, which it allows only with CAP_SYS_ADMIN (granted by the helper unit; seen when the installed unit or AppArmor profile is older)" }
         messages: { type: array, maxItems: 8, items: { type: string } }
+    ReplaceDisk:
+      type: object
+      description: The identity shown to a person so the drive label can be checked.
+      required: [node]
+      properties:
+        node: { type: string }
+        by_id: { type: string }
+        serial: { type: string }
+        persistent_id: { type: string }
+        size_bytes: { type: integer }
     PartitionPlanRequest:
       type: object
       additionalProperties: false
@@ -4096,6 +4106,77 @@ paths:
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Missing storage.read permission, or missing/invalid Origin or CSRF token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: The dry run could not be audited, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/replace/plan:
+    post:
+      summary: Plan a guided drive replacement (ZFS, mdraid or Btrfs). Nothing is run.
+      description: >
+        M9. Reads the technology's status through the read-only storage helper
+        (zpool status, mdadm --detail, or btrfs filesystem usage and device
+        stats) and the storage graph, and returns preflight checks (pool or
+        array state, a rebuild already running, redundancy left, the new disk
+        is a blank whole disk with a persistent identity and is large enough)
+        and the steps of the procedure as the distribution's own commands
+        (zpool replace, mdadm --add/--replace/--remove, btrfs replace start).
+        The response always has executes false, and every step has executable
+        false. new is a /dev/disk/by-id name, never a kernel name. Requires
+        storage.read plus zfs.read, mdadm.read or btrfs.read for the
+        technology. The session X-CSRF-Token header is required. The audit
+        record is the technology and the outcome.
+      security: [{ session: [] }]
+      x-required-scope: storage.read
+      parameters:
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [technology, target, member, new]
+              properties:
+                technology: { type: string, enum: [zfs, md, btrfs] }
+                target: { type: string, description: 'Pool name (zfs), array device such as /dev/md127 (md), or filesystem UUID (btrfs).' }
+                member: { type: string, description: The member as the tool reports it (zpool status vdev name, mdadm member device, btrfs device path). }
+                new: { type: string, description: The replacement disk's /dev/disk/by-id name, without the directory. }
+      responses:
+        '200':
+          description: The plan. A refused plan is HTTP 200 with ok false.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, checks, steps, executes, notes]
+                properties:
+                  ok: { type: boolean }
+                  executes: { type: boolean, enum: [false] }
+                  notes: { type: array, items: { type: string } }
+                  checks:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, status, detail]
+                      properties:
+                        id: { type: string }
+                        status: { type: string, enum: [pass, warn, fail] }
+                        detail: { type: string }
+                  steps:
+                    type: array
+                    items:
+                      type: object
+                      required: [kind, text, destructive, executable]
+                      properties:
+                        kind: { type: string, enum: [physical, command, verify] }
+                        text: { type: string }
+                        command: { type: array, items: { type: string } }
+                        destructive: { type: boolean }
+                        executable: { type: boolean, enum: [false] }
+                  old: { $ref: '#/components/schemas/ReplaceDisk' }
+                  new: { $ref: '#/components/schemas/ReplaceDisk' }
+        '400': { description: Malformed JSON, unknown fields or an unknown technology, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing storage.read or the technology's read scope, or missing/invalid Origin or CSRF token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: The storage inventory is unavailable or the plan could not be audited, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/partition/plan:
     post:
       summary: Review a GPT partition of one whole by-id disk (scope storage.partition). Nothing is partitioned or formatted.

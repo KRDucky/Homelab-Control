@@ -9,6 +9,7 @@ import { formatBytes } from '../format';
 import { Section } from '../ui';
 import { DriveBays } from './DriveBays';
 import { PartitionPlan } from './PartitionPlan';
+import { ReplacePlan } from './ReplacePlan';
 import { explain, useData } from '../useData';
 import {
   DRIVE_LABEL_KEY,
@@ -517,6 +518,14 @@ export function Storage({
               disk={current}
               nodes={nodes}
               edges={edges}
+              csrf={csrf}
+              onUnauthorized={onUnauthorized}
+            />
+          )}
+          {current.kind === 'disk' && (
+            <ReplacePlan
+              key={`replace-${current.id}`}
+              disk={current}
               csrf={csrf}
               onUnauthorized={onUnauthorized}
             />

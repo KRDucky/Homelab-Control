@@ -1,0 +1,87 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+
+	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/replaceplan"
+	"homelab-control/backend/internal/storageinfo"
+	"homelab-control/backend/internal/storagetools"
+)
+
+func replaceHarness(t *testing.T, scopes []string) *harness {
+	t.Helper()
+	u := uint64(0)
+	fb := &fakeBroker{results: map[string]any{
+		"zfs.status": storagetools.ZFSReport{Pools: []storagetools.ZFSPool{{Name: "tank", Health: "ONLINE", Vdevs: []storagetools.ZFSVdev{
+			{Name: "tank", Depth: 0, State: "ONLINE", Read: &u},
+			{Name: "mirror-0", Depth: 1, State: "ONLINE"},
+			{Name: "vdb", Depth: 2, State: "ONLINE"},
+			{Name: "vdc", Depth: 2, State: "ONLINE"},
+		}}}, Datasets: []storagetools.ZFSDataset{}},
+	}}
+	h := harnessWith(t, fb, scopes)
+	h.srv.storageCollect = func(context.Context) (storageinfo.Graph, error) {
+		return storageinfo.Graph{Nodes: []storageinfo.Node{
+			{ID: "d:vdb", Kind: "disk", Name: "vdb", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
+				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "OLD"}}},
+			{ID: "d:vdx", Kind: "disk", Name: "vdx", SizeBytes: 20 << 30, PersistentID: "serial:NEW",
+				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "NEW"}, {Kind: "by-id", Value: "virtio-NEW"}}},
+		}}, nil
+	}
+	return h
+}
+
+func TestReplacePlanReturnsStepsAndRunsNothing(t *testing.T) {
+	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead})
+	body := `{"technology":"zfs","target":"tank","member":"vdb","new":"virtio-NEW"}`
+	rr := h.do("POST", "/api/v1/storage/replace/plan", body, packagesHeaders(h))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	var rep replaceplan.Report
+	if err := json.Unmarshal(rr.Body.Bytes(), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if !rep.OK || rep.Executes || rep.Old == nil || rep.Old.Serial != "OLD" {
+		t.Fatalf("%+v", rep)
+	}
+	found := false
+	for _, s := range rep.Steps {
+		if s.Executable {
+			t.Fatal("executable step")
+		}
+		found = found || strings.Join(s.Command, " ") == "zpool replace tank vdb /dev/disk/by-id/virtio-NEW"
+	}
+	if !found {
+		t.Fatalf("steps %+v", rep.Steps)
+	}
+	if a := h.audit.String(); !strings.Contains(a, "storage.replace.plan") || !strings.Contains(a, "technology=zfs") || strings.Contains(a, "virtio-NEW") {
+		t.Fatalf("audit %s", a)
+	}
+}
+
+func TestReplacePlanRefusals(t *testing.T) {
+	h := replaceHarness(t, []string{auth.ScopeStorageRead})
+	body := `{"technology":"zfs","target":"tank","member":"vdb","new":"virtio-NEW"}`
+	if rr := h.do("POST", "/api/v1/storage/replace/plan", body, packagesHeaders(h)); rr.Code != http.StatusForbidden {
+		t.Fatalf("without zfs.read: %d %s", rr.Code, rr.Body)
+	}
+	if rr := h.do("POST", "/api/v1/storage/replace/plan", body, map[string]string{"Origin": testOrigin}); rr.Code != http.StatusForbidden {
+		t.Fatalf("without CSRF: %d", rr.Code)
+	}
+	h = replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead})
+	for _, bad := range []string{`{"technology":"lvm","target":"x","member":"y","new":"z"}`, `{"technology":"zfs","extra":1}`, `not json`} {
+		if rr := h.do("POST", "/api/v1/storage/replace/plan", bad, packagesHeaders(h)); rr.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, rr.Code)
+		}
+	}
+}

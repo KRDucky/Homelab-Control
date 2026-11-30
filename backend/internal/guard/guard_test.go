@@ -389,6 +389,8 @@ var sfdiskTemplateFiles = map[string]bool{
 	// Parses `sfdisk --json` output for the read-back; it cannot execute
 	// anything (only the runner can, see the exec guards above).
 	"internal/partplan/readback.go": true,
+	// Names sfdisk in a printed md replacement step; it runs nothing.
+	"internal/replaceplan/tech.go": true,
 }
 
 func TestSfdiskTemplateConfined(t *testing.T) {
