@@ -46,7 +46,7 @@ jobs:
           package-manager-cache: false
       - name: Tools
         run: |
-          sudo apt-get update && sudo apt-get install -y shellcheck lintian musl-tools
+          sudo apt-get update && sudo apt-get install -y shellcheck lintian musl-tools yamllint
           # Rust for hc-audit-retention (ADR 0006 amendment 4): exact RUST_VERSION from toolchain.env via the
           # runner's rustup (no installer script); musl-gcc compiles the bundled SQLite for the static binary.
           RUST_VERSION=$(sed -n 's/^RUST_VERSION=//p' packaging/release/toolchain.env)
