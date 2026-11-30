@@ -33,28 +33,31 @@ function wholeBytes(value: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
-export function PartitionPlan({
-  disk,
-  nodes,
-  edges,
-  csrf,
-  onUnauthorized,
-}: {
+type PartitionPlanProps = {
   disk: StorageNode;
   nodes: Map<string, StorageNode>;
   edges: StorageEdge[];
   csrf: string;
   onUnauthorized: () => void;
-}) {
+};
+
+export function PartitionPlan(props: PartitionPlanProps) {
+  return <PartitionPlanForDisk key={`${props.disk.id}:${props.disk.size_bytes}`} {...props} />;
+}
+
+function PartitionPlanForDisk({ disk, nodes, edges, csrf, onUnauthorized }: PartitionPlanProps) {
   const [rows, setRows] = useState<Row[]>([emptyRow(), emptyRow(), emptyRow(), emptyRow()]);
   const [report, setReport] = useState<PartitionPlanReport | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const requestVersion = useRef(0);
+  const resultKind = useRef<'observed' | 'proposal' | null>(null);
 
   function invalidateResult() {
-    // A preview belongs to exact input values, not just this disk.
+    // Observed-layout validation does not depend on proposal inputs.
+    if (resultKind.current !== 'proposal') return;
     requestVersion.current += 1;
+    setBusy(false);
     setReport(null);
     setMessage('');
   }
@@ -70,12 +73,16 @@ export function PartitionPlan({
     observed.length > 0 &&
     observed.every((node) => typeof node.start_bytes === 'number' && typeof node.size_bytes === 'number');
 
-  async function run(parts: { start_bytes: number; size_bytes: number; filesystem: string }[]) {
+  async function run(
+    parts: { start_bytes: number; size_bytes: number; filesystem: string }[],
+    kind: 'observed' | 'proposal',
+  ) {
     if (typeof diskBytes !== 'number' || diskBytes <= 0) {
       setMessage('This disk has no observed size, so the layout cannot be checked.');
       return;
     }
     const version = ++requestVersion.current;
+    resultKind.current = kind;
     setBusy(true);
     setMessage('');
     setReport(null);
@@ -83,16 +90,19 @@ export function PartitionPlan({
       const next = await dryRunPartitionPlan(csrf, { disk_bytes: diskBytes, parts });
       if (version === requestVersion.current) setReport(next);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onUnauthorized();
       if (version === requestVersion.current) {
-        if (err instanceof ApiError && err.status === 401) onUnauthorized();
         setMessage(err instanceof ApiError ? err.message : 'Dry run failed.');
       }
     } finally {
-      setBusy(false);
+      if (version === requestVersion.current) setBusy(false);
     }
   }
 
   function checkForm() {
+    requestVersion.current += 1;
+    resultKind.current = 'proposal';
+    setBusy(false);
     const parts: { start_bytes: number; size_bytes: number; filesystem: string }[] = [];
     for (const row of rows) {
       if (row.start.trim() === '' && row.size.trim() === '') continue;
@@ -110,7 +120,7 @@ export function PartitionPlan({
       setMessage('Enter a start and size for at least one slice.');
       return;
     }
-    void run(parts);
+    void run(parts, 'proposal');
   }
 
   const barLabel = geometry
@@ -167,6 +177,7 @@ export function PartitionPlan({
                 size_bytes: node.size_bytes ?? 0,
                 filesystem: allowedFilesystem(node.filesystem_type),
               })),
+              'observed',
             )
           }
         >
