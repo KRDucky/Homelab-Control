@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 const maxComposeBytes = 1 << 20
@@ -101,7 +102,7 @@ func FindComposeFile(root, project, service string) (string, error) {
 // in the file at path. Other keys are left untouched. List or flow-style labels
 // are rejected. It is a thin wrapper over PatchLabelsText that adds file I/O.
 func PatchServiceLabels(path, service string, labels map[string]string) (int, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return 0, ErrComposeApply
 	}
@@ -116,7 +117,7 @@ func PatchServiceLabels(path, service string, labels map[string]string) (int, er
 	if added == 0 {
 		return 0, nil
 	}
-	if err = writeAtomic(path, patched, info.Mode().Perm()); err != nil {
+	if err = writeAtomic(path, patched, info); err != nil {
 		return 0, err
 	}
 	return added, nil
@@ -380,7 +381,7 @@ func confinedFile(root, path string) (string, error) {
 	return resolved, nil
 }
 
-func writeAtomic(path, body string, mode fs.FileMode) error {
+func writeAtomic(path, body string, info fs.FileInfo) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
@@ -397,11 +398,33 @@ func writeAtomic(path, body string, mode fs.FileMode) error {
 	if _, err = tmp.WriteString(body); err != nil {
 		return ErrComposeApply
 	}
+	// Preserve ownership before mode, since chown can clear special mode bits.
+	owner, valid := info.Sys().(*syscall.Stat_t)
+	if !valid {
+		return ErrComposeApply
+	}
+	current, err := tmp.Stat()
+	if err != nil {
+		return ErrComposeApply
+	}
+	tmpOwner, valid := current.Sys().(*syscall.Stat_t)
+	if !valid {
+		return ErrComposeApply
+	}
+	if tmpOwner.Uid != owner.Uid || tmpOwner.Gid != owner.Gid {
+		if err = tmp.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
+			return ErrComposeApply
+		}
+	}
 	// Never widen access to a Compose file that was private before this update.
-	if err = tmp.Chmod(mode); err != nil {
+	if err = tmp.Chmod(info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)); err != nil {
 		return ErrComposeApply
 	}
 	if err = tmp.Close(); err != nil {
+		return ErrComposeApply
+	}
+	latest, err := os.Lstat(path)
+	if err != nil || !os.SameFile(info, latest) || latest.Mode() != info.Mode() || latest.Size() != info.Size() || !latest.ModTime().Equal(info.ModTime()) {
 		return ErrComposeApply
 	}
 	if err = os.Rename(tmpName, path); err != nil {
