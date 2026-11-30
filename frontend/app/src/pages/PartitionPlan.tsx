@@ -151,7 +151,14 @@ export function PartitionPlan({
             const x = Math.min(1000, (start / diskBytes) * 1000);
             const width = Math.max(0, Math.min(1000 - x, (size / diskBytes) * 1000));
             return (
-              <rect key={node.id} x={x} y="0" width={width} height="28">
+              <rect
+                key={node.id}
+                className={width > 0 && width < 2 ? 'partition-tiny' : undefined}
+                x={x}
+                y="0"
+                width={width}
+                height="28"
+              >
                 <title>
                   {node.name} {formatBytes(size)}
                 </title>
