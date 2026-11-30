@@ -6,7 +6,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { PartitionPlan } from './PartitionPlan';
 import type { StorageEdge, StorageNode } from '../storageModel';
 
-const evidence = [{ source: 'test', confidence: 'observed' }] as StorageNode['evidence'];
+const evidence: StorageNode['evidence'] = [{ source: 'test', confidence: 'observed' }];
 
 function mount(diskSize: number, start?: number, size?: number) {
   const disk: StorageNode = {
@@ -22,8 +22,8 @@ function mount(diskSize: number, start?: number, size?: number) {
     kind: 'partition',
     name: 'sda1',
     identity_status: 'observed',
-    start_bytes: start,
-    size_bytes: size,
+    ...(start === undefined ? {} : { start_bytes: start }),
+    ...(size === undefined ? {} : { size_bytes: size }),
     evidence,
   };
   const edges: StorageEdge[] = [
