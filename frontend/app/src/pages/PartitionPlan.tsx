@@ -58,9 +58,18 @@ export function PartitionPlan({
   const diskBytes = disk.size_bytes;
   const geometry =
     typeof diskBytes === 'number' &&
+    Number.isSafeInteger(diskBytes) &&
     diskBytes > 0 &&
     observed.length > 0 &&
-    observed.every((node) => typeof node.start_bytes === 'number' && typeof node.size_bytes === 'number');
+    observed.every(
+      (node) =>
+        typeof node.start_bytes === 'number' &&
+        Number.isSafeInteger(node.start_bytes) &&
+        node.start_bytes >= 0 &&
+        typeof node.size_bytes === 'number' &&
+        Number.isSafeInteger(node.size_bytes) &&
+        node.size_bytes > 0,
+    );
 
   async function run(parts: { start_bytes: number; size_bytes: number; filesystem: string }[]) {
     if (typeof diskBytes !== 'number' || diskBytes <= 0) {
@@ -136,13 +145,16 @@ export function PartitionPlan({
           aria-label={barLabel}
         >
           {observed.map((node) => {
-            const start = node.start_bytes ?? 0;
-            const size = node.size_bytes ?? 0;
+            const start = node.start_bytes;
+            const size = node.size_bytes;
+            if (start === undefined || size === undefined) return null;
             const x = Math.min(1000, (start / diskBytes) * 1000);
             const width = Math.max(0, Math.min(1000 - x, (size / diskBytes) * 1000));
             return (
               <rect key={node.id} x={x} y="0" width={width} height="28">
-                <title>{node.name} {formatBytes(size)}</title>
+                <title>
+                  {node.name} {formatBytes(size)}
+                </title>
               </rect>
             );
           })}
