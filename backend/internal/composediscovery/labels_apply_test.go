@@ -114,7 +114,6 @@ func TestFindComposeFileRejectsEscape(t *testing.T) {
 	}
 }
 
-
 func TestPatchServiceLabelsPreservesPrivateFileModeAndSkipsNoOpRewrite(t *testing.T) {
 	for _, mode := range []os.FileMode{0600, 0640} {
 		t.Run(mode.String(), func(t *testing.T) {
@@ -129,6 +128,10 @@ func TestPatchServiceLabelsPreservesPrivateFileModeAndSkipsNoOpRewrite(t *testin
 			added, err := PatchServiceLabels(path, "notes", labels)
 			if err != nil || added != 1 {
 				t.Fatalf("apply: added %d, err %v", added, err)
+			}
+			body, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(body), "traefik.http.routers.notes-gui.entrypoints: 'web'") {
+				t.Fatal("expected label was not persisted", err)
 			}
 			before, err := os.Stat(path)
 			if err != nil {
@@ -152,5 +155,27 @@ func TestPatchServiceLabelsPreservesPrivateFileModeAndSkipsNoOpRewrite(t *testin
 				t.Fatalf("no-op changed mode to %04o; want %04o", after.Mode().Perm(), mode)
 			}
 		})
+	}
+}
+
+func TestPatchServiceLabelsRejectsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.yaml")
+	link := filepath.Join(dir, "compose.yaml")
+	if err := os.WriteFile(target, []byte(sampleCompose), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PatchServiceLabels(link, "notes", map[string]string{"traefik.enable": "true"}); err != ErrComposeApply {
+		t.Fatal("expected symlink rejection", err)
+	}
+	body, err := os.ReadFile(target)
+	if err != nil || string(body) != sampleCompose {
+		t.Fatal("target changed", err)
+	}
+	if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Fatal("symlink changed", err)
 	}
 }
