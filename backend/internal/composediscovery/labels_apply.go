@@ -3,15 +3,18 @@
 package composediscovery
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
 	"syscall"
+	"time"
 )
 
 const maxComposeBytes = 1 << 20
@@ -19,6 +22,7 @@ const maxComposeFiles = 64
 const maxComposeDepth = 4
 
 var (
+	ErrComposeValidation    = errors.New("Compose YAML lint failed or validator unavailable")
 	ErrComposeApply         = errors.New("invalid Traefik compose label apply")
 	ErrComposeNotFound      = errors.New("compose file for the selected project was not found")
 	ErrComposeAmbiguous     = errors.New("multiple compose files match the selected project")
@@ -116,6 +120,9 @@ func PatchServiceLabels(path, service string, labels map[string]string) (int, er
 	}
 	if added == 0 {
 		return 0, nil
+	}
+	if err = LintComposeYAML(context.Background(), patched); err != nil {
+		return 0, err
 	}
 	if err = writeAtomic(path, patched, info); err != nil {
 		return 0, err
@@ -431,5 +438,22 @@ func writeAtomic(path, body string, info fs.FileInfo) error {
 		return ErrComposeApply
 	}
 	ok = true
+	return nil
+}
+
+// LintComposeYAML validates the proposed document without writing it or
+// exposing its contents in diagnostics. Missing validators fail closed.
+func LintComposeYAML(ctx context.Context, body string) error {
+	if len(body) == 0 || len(body) > maxComposeBytes {
+		return ErrComposeValidation
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/yamllint", "--strict", "-d", "{extends: default, rules: {document-start: disable, line-length: disable}}", "-")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
+	cmd.Stdin = strings.NewReader(body)
+	if err := cmd.Run(); err != nil {
+		return ErrComposeValidation
+	}
 	return nil
 }
