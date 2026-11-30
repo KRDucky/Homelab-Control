@@ -33,7 +33,7 @@ func networkFake() *fakeBroker {
 		Ufw: &netinfo.UfwView{Enabled: true, Rules: []netinfo.UfwRule{{Action: "allow", Proto: "tcp", ToPort: "22", From: "10.9.9.0/24", Direction: "in"}}},
 		Live: &netinfo.LiveRuleset{Available: true, Source: "live kernel ruleset (nft list ruleset)", Rules: 1,
 			Tables: []netinfo.LiveTable{{Family: "inet", Name: "filter", Chains: []netinfo.LiveChain{{Name: "input", Hook: "input", Policy: "drop", Rules: 1}}}},
-			Text: "table inet filter {\n}\n", Errors: []string{}},
+			Text:   "table inet filter {\n}\n", Errors: []string{}},
 	}
 	return fb
 }
