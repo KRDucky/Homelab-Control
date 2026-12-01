@@ -34,6 +34,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -332,6 +333,7 @@ func Run(ctx context.Context, req Request) Result {
 		return res
 	}
 	res.Blocks = blocks
+	res.ByID = readByID(byIDDir, blocks)
 
 	if !res.Tools["smartctl"] {
 		fail("smartctl is not installed (package smartmontools); SMART health is not shown")
@@ -856,4 +858,46 @@ func rejectDupKeys(b []byte) error {
 		}
 	}
 	return nil
+}
+
+// byIDDir is udev's /dev/disk/by-id; a var only as a test seam.
+var byIDDir = "/dev/disk/by-id"
+
+var byIDName = regexp.MustCompile(`^[A-Za-z0-9._:+@-]{1,200}$`)
+
+// readByID maps each kernel name lsblk reported to its /dev/disk/by-id link
+// names (sorted). hc-api cannot read /dev (PrivateDevices=yes), so the probe
+// supplies these names for the graph. Links to anything lsblk did not report,
+// and names outside the grammar, are skipped; the listing is capped.
+func readByID(dir string, blocks []storagetools.BlockDevice) map[string][]string {
+	known := make(map[string]bool, len(blocks))
+	for _, b := range blocks {
+		known[b.KName] = true
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := map[string][]string{}
+	for i, e := range entries {
+		if i >= 4096 {
+			break
+		}
+		if !byIDName.MatchString(e.Name()) {
+			continue
+		}
+		target, err := os.Readlink(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		k := filepath.Base(target)
+		if !known[k] || !storagetools.KName.MatchString(k) {
+			continue
+		}
+		out[k] = append(out[k], e.Name())
+	}
+	for k := range out {
+		slices.Sort(out[k])
+	}
+	return out
 }

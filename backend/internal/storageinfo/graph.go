@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"homelab-control/backend/internal/storagetools"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -437,11 +438,21 @@ func OverlapClaims(g Graph) bool {
 	return false
 }
 
-// MergeProbedSignatures folds lsblk FSTYPE/UUID into the graph as signature
-// nodes, claims and has-signature edges, and drops NoteSignaturesNotProbed
-// once the probe listed block devices. hc-api's Probe and hc-storage-replace
-// both use it, so both certify "blank" from the same evidence.
-func MergeProbedSignatures(g *Graph, blocks []storagetools.BlockDevice) {
+// MergeProbedSignatures folds the full probe into the graph: lsblk FSTYPE/UUID
+// as signature nodes, claims and has-signature edges, and the /dev/disk/by-id
+// link names hc-api cannot read itself (PrivateDevices=yes) as by-id
+// identifiers. It drops NoteSignaturesNotProbed once the probe listed block
+// devices. hc-api's Probe, the replacement plan and hc-storage-replace use it,
+// so all of them certify "blank" and find disks from the same evidence.
+func MergeProbedSignatures(g *Graph, blocks []storagetools.BlockDevice, byID map[string][]string) {
+	for i := range g.Nodes {
+		n := &g.Nodes[i]
+		for _, name := range byID[n.Name] {
+			if !slices.ContainsFunc(n.Identifiers, func(id Identifier) bool { return id.Kind == "by-id" && id.Value == name }) {
+				n.Identifiers = append(n.Identifiers, Identifier{Kind: "by-id", Value: name, Source: "/dev/disk/by-id (storage probe)", Scope: "device"})
+			}
+		}
+	}
 	sigs := make(map[string]Signature, len(blocks))
 	for _, b := range blocks {
 		if b.FSType != "" && b.UUID != "" {

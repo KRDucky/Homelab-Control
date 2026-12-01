@@ -107,3 +107,28 @@ func TestReplacePlanNeedsProbedSignatures(t *testing.T) {
 		t.Fatalf("ok=%v new-unused=%q", rep.OK, unused)
 	}
 }
+
+// hc-api runs with PrivateDevices=yes, so its own graph has no
+// /dev/disk/by-id names; the probe supplies them (VM finding 2026-12-01:
+// every plan said "no disk named virtio-... is present").
+func TestReplacePlanFindsTheNewDiskThroughTheProbesByIDLinks(t *testing.T) {
+	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead, auth.ScopeStorageProbe})
+	h.srv.storageCollect = func(context.Context) (storageinfo.Graph, error) {
+		return storageinfo.Graph{Nodes: []storageinfo.Node{
+			{ID: "d:vdb", Kind: "disk", Name: "vdb", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
+				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "OLD"}}},
+			{ID: "d:vdx", Kind: "disk", Name: "vdx", SizeBytes: 20 << 30, PersistentID: "serial:NEW",
+				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "NEW"}}},
+		}, Notes: []string{storageinfo.NoteSignaturesNotProbed}}, nil
+	}
+	fb := h.srv.broker.(*fakeBroker)
+	fb.results["storage.probe"] = storageProbeResult{
+		Blocks: []storagetools.BlockDevice{{KName: "vdb", FSType: "zfs_member", UUID: "123"}, {KName: "vdx"}},
+		ByID:   map[string][]string{"vdx": {"virtio-NEW"}, "vdb": {"virtio-OLD"}},
+	}
+	rr := h.do("POST", "/api/v1/storage/replace/plan", `{"technology":"zfs","target":"tank","member":"vdb","new":"virtio-NEW"}`, packagesHeaders(h))
+	var rep replaceplan.Report
+	if err := json.Unmarshal(rr.Body.Bytes(), &rep); err != nil || !rep.OK {
+		t.Fatalf("%d ok=%v %+v", rr.Code, rep.OK, rep.Checks)
+	}
+}

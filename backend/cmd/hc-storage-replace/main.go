@@ -108,7 +108,7 @@ func handle(ctx context.Context, req replaceexec.Request, d deps) replaceexec.Re
 		return refuse("the storage graph could not be read")
 	}
 	if len(full.Blocks) > 0 {
-		storageinfo.MergeProbedSignatures(&g, full.Blocks)
+		storageinfo.MergeProbedSignatures(&g, full.Blocks, full.ByID)
 	}
 	facts := replaceplan.Facts{Graph: g, ZFS: tech.ZFS, MD: tech.Md, Btrfs: tech.Btrfs}
 	res.Report = replaceplan.Plan(req.Plan, facts)

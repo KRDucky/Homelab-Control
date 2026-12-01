@@ -66,7 +66,7 @@ func (s *Server) handleReplacePlan(w http.ResponseWriter, r *http.Request, sess 
 	if sess.HasScope(auth.ScopeStorageProbe) && s.broker != nil {
 		var probe storageProbeResult
 		if err := s.broker.Call(r.Context(), "storage.probe", actorFor(sess), &probe); err == nil && probe.Code == "" {
-			mergeProbeSignatures(&g, probe.Blocks)
+			mergeProbe(&g, probe)
 		} else {
 			probeNote = "The storage probe did not answer, so the new disk could not be checked for signatures; try again in a minute."
 		}

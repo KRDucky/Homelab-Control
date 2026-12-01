@@ -91,7 +91,7 @@ func (s *Server) handleStorageProbe(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusServiceUnavailable, "storage_unavailable", "Storage metadata could not be collected safely.")
 		return
 	}
-	mergeProbeSignatures(&g, probe.Blocks)
+	mergeProbe(&g, probe)
 	storageinfo.AttachSMART(&g, probe.SMART)
 	addProbeLVM(&g, probe)
 	applyProbeOutcome(&g, probe)
@@ -103,9 +103,9 @@ func (s *Server) handleStorageProbe(w http.ResponseWriter, r *http.Request, sess
 	writeJSON(w, http.StatusOK, storageResponse{CollectedAt: collectedAt, ReadOnly: true, Graph: g})
 }
 
-// mergeProbeSignatures is storageinfo.MergeProbedSignatures (kept as a name for the callers here).
-func mergeProbeSignatures(g *storageinfo.Graph, blocks []storagetools.BlockDevice) {
-	storageinfo.MergeProbedSignatures(g, blocks)
+// mergeProbe is storageinfo.MergeProbedSignatures for a probe result.
+func mergeProbe(g *storageinfo.Graph, probe storageProbeResult) {
+	storageinfo.MergeProbedSignatures(g, probe.Blocks, probe.ByID)
 }
 
 // addProbeLVM decodes the helper's pvs/lvs --readonly reports. They are
