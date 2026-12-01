@@ -725,6 +725,54 @@ export function dryRunPartitionPlan(
   return postJSON<PartitionPlanReport>('/api/v1/storage/plan/dry-run', csrf, body);
 }
 
+// M9: guided drive replacement plan. Read-only; nothing is run.
+export interface ReplaceCheck {
+  id: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface ReplaceStep {
+  kind: 'physical' | 'command' | 'verify';
+  text: string;
+  /** The distribution tool's argv, shown to the person who runs it. */
+  command?: string[];
+  destructive: boolean;
+  executable: false;
+}
+
+export interface ReplaceDisk {
+  node: string;
+  by_id?: string;
+  serial?: string;
+  persistent_id?: string;
+  size_bytes?: number;
+}
+
+export interface ReplacePlanReport {
+  ok: boolean;
+  checks: ReplaceCheck[];
+  steps: ReplaceStep[];
+  old?: ReplaceDisk;
+  new?: ReplaceDisk;
+  /** Always false: the server runs nothing from this call. */
+  executes: false;
+  notes: string[];
+}
+
+export interface ReplacePlanRequest {
+  technology: 'zfs' | 'md' | 'btrfs';
+  target: string;
+  member: string;
+  /** The replacement disk's /dev/disk/by-id name. */
+  new: string;
+}
+
+/** Plan a drive replacement. storage.read plus zfs.read, mdadm.read or btrfs.read. Runs nothing. */
+export function planReplacement(csrf: string, body: ReplacePlanRequest): Promise<ReplacePlanReport> {
+  return postJSON<ReplacePlanReport>('/api/v1/storage/replace/plan', csrf, body);
+}
+
 // M2-6 skeleton: read-only host settings and a non-executing preview.
 export interface HostSetting {
   value?: string;

@@ -1,0 +1,250 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package replaceplan is the M9 guided drive replacement planner. It checks a
+// proposed replacement against what the storage tools report (zpool status,
+// mdadm --detail, btrfs filesystem usage and device stats) and the storage
+// graph, and lists the exact standard-tool commands the procedure uses. It
+// never runs anything: every report has Executes false and every step
+// Executable false.
+package replaceplan
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"homelab-control/backend/internal/storageinfo"
+	"homelab-control/backend/internal/storagetools"
+)
+
+// Technologies the planner knows.
+const (
+	TechZFS   = "zfs"
+	TechMD    = "md"
+	TechBtrfs = "btrfs"
+)
+
+// Request names what to replace. Target is the pool name (zfs), the array
+// device such as /dev/md127 (md) or the filesystem UUID (btrfs). Member is the
+// member as that tool reports it. New is the replacement disk's
+// /dev/disk/by-id name (without the directory), never a /dev/sdX name.
+type Request struct {
+	Technology string `json:"technology"`
+	Target     string `json:"target"`
+	Member     string `json:"member"`
+	New        string `json:"new"`
+}
+
+// Facts is what the API collected: the tool report of the technology and the
+// storage graph. Exactly one report is set.
+type Facts struct {
+	ZFS   *storagetools.ZFSReport
+	MD    *storagetools.MdReport
+	Btrfs *storagetools.BtrfsReport
+	Graph storageinfo.Graph
+}
+
+// Check is one preflight result. Status is pass, warn or fail; any fail makes
+// the plan not OK.
+type Check struct {
+	ID     string `json:"id"`
+	Status string `json:"status"`
+	Detail string `json:"detail"`
+}
+
+// Step is one step of the procedure. Kind is physical (done by a person),
+// command (a standard-tool command, shown as argv) or verify (a read-only
+// check of the outcome).
+type Step struct {
+	Kind        string   `json:"kind"`
+	Text        string   `json:"text"`
+	Command     []string `json:"command,omitempty"`
+	Destructive bool     `json:"destructive"`
+	Executable  bool     `json:"executable"`
+}
+
+// Disk is the identity shown to a person, so the label on the drive can be
+// checked before anything is pulled or written.
+type Disk struct {
+	Node       string `json:"node"`
+	ByID       string `json:"by_id,omitempty"`
+	Serial     string `json:"serial,omitempty"`
+	Persistent string `json:"persistent_id,omitempty"`
+	SizeBytes  uint64 `json:"size_bytes,omitempty"`
+}
+
+// Report is the plan.
+type Report struct {
+	OK       bool     `json:"ok"`
+	Checks   []Check  `json:"checks"`
+	Steps    []Step   `json:"steps"`
+	Old      *Disk    `json:"old,omitempty"`
+	New      *Disk    `json:"new,omitempty"`
+	Executes bool     `json:"executes"`
+	Notes    []string `json:"notes"`
+}
+
+type planner struct {
+	rep   Report
+	graph storageinfo.Graph
+}
+
+func (p *planner) check(id, status, format string, a ...any) {
+	p.rep.Checks = append(p.rep.Checks, Check{ID: id, Status: status, Detail: fmt.Sprintf(format, a...)})
+}
+
+func (p *planner) step(kind, text string, destructive bool, argv ...string) {
+	p.rep.Steps = append(p.rep.Steps, Step{Kind: kind, Text: text, Command: argv, Destructive: destructive})
+}
+
+// Plan checks req against facts. It does not partition, format, replace,
+// fail, remove or add anything.
+func Plan(req Request, f Facts) Report {
+	p := &planner{rep: Report{Checks: []Check{}, Steps: []Step{}, Notes: []string{}}, graph: f.Graph}
+	newDisk := p.candidate(req.New)
+	switch req.Technology {
+	case TechZFS:
+		p.zfs(req, f.ZFS, newDisk)
+	case TechMD:
+		p.md(req, f.MD, newDisk)
+	case TechBtrfs:
+		p.btrfs(req, f.Btrfs, newDisk)
+	default:
+		p.check("technology", "fail", "technology must be zfs, md or btrfs")
+	}
+	p.rep.Notes = append(p.rep.Notes,
+		"This is a plan. Nothing was run. Each command is the distribution's own tool; run it only after the checks pass and the drive labels match.",
+		"Keep the old disk until the rebuild has finished and a scrub or check is clean.")
+	for i := range p.rep.Steps {
+		p.rep.Steps[i].Executable = false
+	}
+	p.rep.OK = !slices.ContainsFunc(p.rep.Checks, func(c Check) bool { return c.Status == "fail" })
+	p.rep.Executes = false
+	return p.rep
+}
+
+// node finds a graph node by kernel name or by-id name.
+func (p *planner) node(name string) *storageinfo.Node {
+	name = strings.TrimPrefix(name, "/dev/disk/by-id/")
+	name = strings.TrimPrefix(name, "/dev/")
+	for i := range p.graph.Nodes {
+		n := &p.graph.Nodes[i]
+		if n.Name == name {
+			return n
+		}
+		for _, id := range n.Identifiers {
+			if id.Kind == "by-id" && id.Value == name {
+				return n
+			}
+		}
+	}
+	return nil
+}
+
+func (p *planner) disk(n *storageinfo.Node) *Disk {
+	d := &Disk{Node: n.Name, Persistent: n.PersistentID, SizeBytes: n.SizeBytes}
+	for _, id := range n.Identifiers {
+		switch {
+		case id.Kind == storageinfo.KindSerial && d.Serial == "" && !id.Ambiguous:
+			d.Serial = id.Value
+		case id.Kind == "by-id" && d.ByID == "":
+			d.ByID = id.Value
+		}
+	}
+	return d
+}
+
+// candidate checks the replacement disk: a whole disk with a persistent
+// identity, no partitions, no signature, not mounted and not in use.
+func (p *planner) candidate(byID string) *storageinfo.Node {
+	if byID == "" || strings.ContainsAny(byID, "/ \x00") || strings.HasPrefix(byID, "sd") || strings.HasPrefix(byID, "nvme") && !strings.Contains(byID, "-") {
+		p.check("new-identity", "fail", "the new disk must be named by its /dev/disk/by-id name, not a kernel name like sdb")
+		return nil
+	}
+	n := p.node(byID)
+	if n == nil {
+		p.check("new-present", "fail", "no disk named %s is present", byID)
+		return nil
+	}
+	p.rep.New = p.disk(n)
+	p.rep.New.ByID = byID
+	if n.Kind != "disk" {
+		p.check("new-whole-disk", "fail", "%s is a %s, not a whole disk", byID, n.Kind)
+		return n
+	}
+	if n.PersistentID == "" {
+		p.check("new-identity", "fail", "%s has no persistent identity (WWN or serial); it cannot be confirmed by its label", byID)
+	} else {
+		p.check("new-identity", "pass", "%s is %s", byID, n.PersistentID)
+	}
+	var used []string
+	for _, e := range p.graph.Edges {
+		if e.From == n.ID && (e.Kind == "contains" || e.Kind == "used-by" || e.Kind == "has-signature") {
+			used = append(used, e.Kind)
+		}
+	}
+	for _, c := range p.graph.Claims {
+		if c.Node == n.ID {
+			used = append(used, "claimed by "+c.Technology)
+		}
+	}
+	switch {
+	case slices.Contains(p.graph.Notes, storageinfo.NoteSignaturesNotProbed):
+		// No has-signature edge proves nothing until signatures were probed: an
+		// unmounted filesystem or array member has no edge or claim either.
+		p.check("new-unused", "fail", "on-disk signatures were not probed, so %s cannot be certified blank; probe storage first (needs storage.probe)", byID)
+	case n.Mountpoint != "":
+		p.check("new-unused", "fail", "%s is mounted at %s", byID, n.Mountpoint)
+	case len(used) > 0:
+		p.check("new-unused", "fail", "%s is not blank (%s); clear it deliberately first, this planner never wipes a disk", byID, strings.Join(slices.Compact(used), ", "))
+	default:
+		p.check("new-unused", "pass", "%s has no partitions, signatures, holders or mounts", byID)
+	}
+	return n
+}
+
+// size compares the replacement with the device it replaces.
+func (p *planner) size(old, nw *storageinfo.Node) {
+	if old == nil || nw == nil || old.SizeBytes == 0 || nw.SizeBytes == 0 {
+		p.check("new-size", "warn", "the sizes could not both be read; the tool refuses a disk that is too small")
+		return
+	}
+	if nw.SizeBytes < old.SizeBytes {
+		p.check("new-size", "fail", "the new disk (%d bytes) is smaller than the one it replaces (%d bytes)", nw.SizeBytes, old.SizeBytes)
+		return
+	}
+	p.check("new-size", "pass", "the new disk (%d bytes) is at least as large as the one it replaces (%d bytes)", nw.SizeBytes, old.SizeBytes)
+}
+
+// oldDisk returns the whole disk behind a member (the member itself, or the
+// disk that contains a member partition).
+func (p *planner) oldDisk(member string) (*storageinfo.Node, *storageinfo.Node) {
+	m := p.node(member)
+	if m == nil || m.Kind == "disk" {
+		return m, m
+	}
+	for _, e := range p.graph.Edges {
+		if e.To == m.ID && e.Kind == "contains" {
+			for i := range p.graph.Nodes {
+				if p.graph.Nodes[i].ID == e.From {
+					return m, &p.graph.Nodes[i]
+				}
+			}
+		}
+	}
+	return m, nil
+}
+
+func (p *planner) physical(old, nw *Disk) {
+	oldText := "the failing disk"
+	if old != nil && old.Serial != "" {
+		oldText = fmt.Sprintf("the disk with serial %s", old.Serial)
+	}
+	newText := "the new disk"
+	if nw != nil && nw.Serial != "" {
+		newText = fmt.Sprintf("the new disk with serial %s", nw.Serial)
+	}
+	p.step("physical", "Find "+oldText+" by its label (and its bay in Drive layout, if mapped). Check "+newText+" by its label. Do not go by /dev names.", false)
+}

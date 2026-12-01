@@ -1,0 +1,178 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { useState } from 'react';
+import { ApiError, planReplacement, type ReplacePlanReport, type ReplacePlanRequest } from '../api';
+import { formatBytes } from '../format';
+import type { StorageNode } from '../storageModel';
+
+const TECH: Record<ReplacePlanRequest['technology'], { label: string; target: string; member: string }> = {
+  zfs: { label: 'ZFS pool', target: 'Pool name', member: 'Device as zpool status names it' },
+  md: {
+    label: 'Software RAID (mdadm)',
+    target: 'Array device, e.g. /dev/md127',
+    member: 'Member device, e.g. /dev/sdb1',
+  },
+  btrfs: { label: 'Btrfs', target: 'Filesystem UUID', member: 'Device path as btrfs reports it' },
+};
+const TECH_IDS = Object.keys(TECH) as ReplacePlanRequest['technology'][];
+
+/**
+ * M9: plan replacing a pool or array member with the selected disk. The server checks
+ * the plan against zpool status, mdadm --detail or btrfs and lists the commands; it
+ * runs nothing, and this panel has no button that does.
+ */
+export function ReplacePlan({
+  disk,
+  csrf,
+  onUnauthorized,
+}: {
+  disk: StorageNode;
+  csrf: string;
+  onUnauthorized: () => void;
+}) {
+  const byID = (disk.identifiers ?? []).find((i) => i.kind === 'by-id')?.value;
+  const [tech, setTech] = useState<ReplacePlanRequest['technology']>('zfs');
+  const [target, setTarget] = useState('');
+  const [member, setMember] = useState('');
+  const [report, setReport] = useState<ReplacePlanReport | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const t = TECH[tech];
+
+  if (!byID) {
+    return (
+      <p className="banner" role="status">
+        This disk has no /dev/disk/by-id name, so it cannot be planned as a replacement.
+      </p>
+    );
+  }
+  const plan = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setReport(
+        await planReplacement(csrf, {
+          technology: tech,
+          target: target.trim(),
+          member: member.trim(),
+          new: byID,
+        }),
+      );
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) onUnauthorized();
+      else setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <details className="replace-plan">
+      <summary>Plan replacing a pool or array member with this disk</summary>
+      <p>
+        Read-only. The plan is checked against the storage tools and lists the commands to run; nothing is run
+        from here. The replacement is <code>{byID}</code>.
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void plan();
+        }}
+      >
+        <label>
+          Technology{' '}
+          <select value={tech} onChange={(e) => setTech(e.target.value as ReplacePlanRequest['technology'])}>
+            {TECH_IDS.map((id) => (
+              <option key={id} value={id}>
+                {TECH[id].label}
+              </option>
+            ))}
+          </select>
+        </label>{' '}
+        <label>
+          {t.target} <input value={target} onChange={(e) => setTarget(e.target.value)} required />
+        </label>{' '}
+        <label>
+          {t.member} <input value={member} onChange={(e) => setMember(e.target.value)} required />
+        </label>{' '}
+        <button type="submit" className="btn" disabled={busy}>
+          Check plan
+        </button>
+      </form>
+      {error && (
+        <p className="banner" role="alert">
+          {error}
+        </p>
+      )}
+      {report && <ReplaceReport report={report} />}
+    </details>
+  );
+}
+
+function ReplaceReport({ report }: { report: ReplacePlanReport }) {
+  return (
+    <div>
+      <p role="status">
+        {report.ok
+          ? 'The checks pass. Follow the steps in order.'
+          : 'The plan is refused: fix the failed checks first.'}
+      </p>
+      <table aria-label="Replacement checks">
+        <thead>
+          <tr>
+            <th scope="col">Check</th>
+            <th scope="col">Result</th>
+            <th scope="col">Detail</th>
+          </tr>
+        </thead>
+        <tbody>
+          {report.checks.map((c) => (
+            <tr key={c.id}>
+              <td>{c.id}</td>
+              <td>{c.status}</td>
+              <td>{c.detail}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {(report.old || report.new) && (
+        <p>
+          {report.old && (
+            <>
+              Old disk: <code>{report.old.serial ?? report.old.node}</code>
+              {report.old.size_bytes ? ` (${formatBytes(report.old.size_bytes)})` : ''}.{' '}
+            </>
+          )}
+          {report.new && (
+            <>
+              New disk: <code>{report.new.serial ?? report.new.node}</code>
+              {report.new.size_bytes ? ` (${formatBytes(report.new.size_bytes)})` : ''}.
+            </>
+          )}
+        </p>
+      )}
+      {report.ok && (
+        <ol aria-label="Replacement steps">
+          {report.steps.map((s, i) => (
+            <li key={i}>
+              {s.text}
+              {s.destructive ? ' (overwrites the new disk)' : ''}
+              {s.command && (
+                <>
+                  {' '}
+                  <code>{s.command.join(' ')}</code>
+                </>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+      {report.notes.map((n) => (
+        <p key={n} className="muted">
+          {n}
+        </p>
+      ))}
+    </div>
+  );
+}

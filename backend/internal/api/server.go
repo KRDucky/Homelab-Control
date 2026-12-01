@@ -300,6 +300,8 @@ func (s *Server) routes() {
 	s.handle("POST /api/v1/storage/probe", auth.ScopeStorageProbe, s.handleStorageProbe)
 	// M6 first checkpoint: validate a layout. No broker op and no host write.
 	s.handle("POST /api/v1/storage/plan/dry-run", auth.ScopeStorageRead, s.handlePartitionDryRun)
+	// M9: guided drive replacement plan (read-only; runs nothing).
+	s.handle("POST /api/v1/storage/replace/plan", auth.ScopeStorageRead, s.handleReplacePlan)
 	s.handle("POST /api/v1/storage/partition/plan", auth.ScopeStoragePartition, s.handlePartitionApplyPlan)
 	s.handle("POST /api/v1/storage/partition/apply", auth.ScopeStoragePartition, s.handlePartitionApplyApply)
 	s.handle("GET /api/v1/files/roots", auth.ScopeFilesRead, s.handleFilesRoots)
