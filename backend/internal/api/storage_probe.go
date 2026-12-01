@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -231,14 +232,37 @@ func (s *Server) probeForPlan(ctx context.Context, sess *auth.Session, g storage
 	}
 }
 
-// coversDisks reports whether a probe listed every whole disk of g.
+// coversDisks reports whether a probe describes every whole disk of g as it
+// is now. Kernel names are reused: a disk inserted after another was pulled
+// can get the old one's name, so the probe's row must also be the same disk
+// (same serial when the inventory knows one, else the same size). A probe of
+// the pulled disk would otherwise lend its by-id name and signatures to the
+// new one.
 func coversDisks(p storageProbeResult, g storageinfo.Graph) bool {
-	seen := make(map[string]bool, len(p.Blocks))
+	rows := make(map[string]storagetools.BlockDevice, len(p.Blocks))
 	for _, b := range p.Blocks {
-		seen[b.KName] = true
+		rows[b.KName] = b
 	}
 	for _, n := range g.Nodes {
-		if n.Kind == storageinfo.KindBlock && !seen[n.Name] {
+		if n.Kind != storageinfo.KindBlock {
+			continue
+		}
+		b, ok := rows[n.Name]
+		if !ok {
+			return false
+		}
+		serial := ""
+		for _, id := range n.Identifiers {
+			if id.Kind == storageinfo.KindSerial {
+				serial = id.Value
+			}
+		}
+		switch {
+		case serial != "":
+			if strings.TrimSpace(b.Serial) != serial {
+				return false
+			}
+		case b.Size == nil || n.SizeBytes != *b.Size:
 			return false
 		}
 	}

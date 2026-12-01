@@ -150,7 +150,7 @@ func TestReplacePlanReusesARecentProbeWhenRateLimited(t *testing.T) {
 	}
 	fb := h.srv.broker.(*fakeBroker)
 	fb.results["storage.probe"] = storageProbeResult{
-		Blocks: []storagetools.BlockDevice{{KName: "vdb", FSType: "zfs_member", UUID: "123"}, {KName: "vdx"}},
+		Blocks: []storagetools.BlockDevice{{KName: "vdb", Serial: "OLD", FSType: "zfs_member", UUID: "123"}, {KName: "vdx", Serial: "NEW"}},
 		ByID:   map[string][]string{"vdx": {"virtio-NEW"}},
 	}
 	body := `{"technology":"zfs","target":"tank","member":"vdb","new":"virtio-NEW"}`
@@ -252,5 +252,92 @@ func TestReplacePlanWaitsForAProbeThatSeesTheNewDisk(t *testing.T) {
 	}
 	if ps.calls != 4 {
 		t.Fatalf("probe calls %d, want 4 (one, then two refusals, then a fresh probe)", ps.calls)
+	}
+}
+
+// VM finding (Debian 13, guided swap): the md disk vdc was pulled, then the
+// new Btrfs disk was inserted and got the name vdc. The probe reused from the
+// broker's rate-limit window still described the pulled disk under that name,
+// so the plan named the new disk virtio-HCMD2 and refused it as a RAID member.
+// A reused probe must be of the same disk, not only the same kernel name.
+func TestReplacePlanDoesNotReuseAProbeOfAPulledDiskWithTheSameName(t *testing.T) {
+	oldEvery, oldFor := probeRetryEvery, probeRetryFor
+	probeRetryEvery, probeRetryFor = time.Millisecond, time.Second
+	defer func() { probeRetryEvery, probeRetryFor = oldEvery, oldFor }()
+
+	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead, auth.ScopeStorageProbe})
+	size := uint64(10 << 30)
+	disk := func(name, serial string) storageinfo.Node {
+		return storageinfo.Node{ID: "d:" + name, Kind: storageinfo.KindBlock, Name: name, SizeBytes: size, PersistentID: "serial:" + serial,
+			Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: serial}}}
+	}
+	swapped := false
+	h.srv.storageCollect = func(context.Context) (storageinfo.Graph, error) {
+		second := disk("vdc", "PULLED")
+		if swapped {
+			second = disk("vdc", "NEW")
+		}
+		return storageinfo.Graph{Nodes: []storageinfo.Node{disk("vdb", "OLD"), second}, Notes: []string{storageinfo.NoteSignaturesNotProbed}}, nil
+	}
+	answer := func(res storageProbeResult) func(any) error {
+		return func(out any) error {
+			b, _ := json.Marshal(res)
+			return json.Unmarshal(b, out)
+		}
+	}
+	limited := func(any) error {
+		return &proto.Error{Code: proto.CodeRateLimited, Message: "storage probe rate-limited; retry shortly"}
+	}
+	oldRow := storagetools.BlockDevice{KName: "vdb", Serial: "OLD", Size: &size, FSType: "zfs_member", UUID: "1"}
+	before := storageProbeResult{Blocks: []storagetools.BlockDevice{oldRow, {KName: "vdc", Serial: "PULLED", Size: &size, FSType: "linux_raid_member", UUID: "2"}},
+		ByID: map[string][]string{"vdb": {"virtio-OLD"}, "vdc": {"virtio-PULLED"}}}
+	after := storageProbeResult{Blocks: []storagetools.BlockDevice{oldRow, {KName: "vdc", Serial: "NEW", Size: &size}},
+		ByID: map[string][]string{"vdb": {"virtio-OLD"}, "vdc": {"virtio-NEW"}}}
+	ps := &probeScript{fakeBroker: h.srv.broker.(*fakeBroker), answers: []func(any) error{answer(before), limited, answer(after)}}
+	h.srv.broker = ps
+
+	if rr := h.do("POST", "/api/v1/storage/replace/locate", `{"disk":"vdb"}`, packagesHeaders(h)); rr.Code != 200 {
+		t.Fatalf("locate %d", rr.Code)
+	}
+	swapped = true
+	rr := h.do("POST", "/api/v1/storage/replace/plan", `{"technology":"zfs","target":"tank","member":"vdb","new":"serial:NEW"}`, packagesHeaders(h))
+	var rep replaceplan.Report
+	if err := json.Unmarshal(rr.Body.Bytes(), &rep); err != nil || !rep.OK || rep.New == nil || rep.New.ByID != "virtio-NEW" {
+		t.Fatalf("%d ok=%v new=%+v %+v", rr.Code, rep.OK, rep.New, rep.Checks)
+	}
+	if ps.calls != 3 {
+		t.Fatalf("probe calls %d, want 3 (one, a refusal, then a fresh probe)", ps.calls)
+	}
+}
+
+func TestCoversDisksMatchesIdentity(t *testing.T) {
+	size, other := uint64(1<<30), uint64(2<<30)
+	node := func(serial string) storageinfo.Graph {
+		n := storageinfo.Node{Kind: storageinfo.KindBlock, Name: "sdb", SizeBytes: size}
+		if serial != "" {
+			n.Identifiers = []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: serial}}
+		}
+		return storageinfo.Graph{Nodes: []storageinfo.Node{n, {Kind: "partition", Name: "sdb1"}}}
+	}
+	probe := func(serial string, sz *uint64) storageProbeResult {
+		return storageProbeResult{Blocks: []storagetools.BlockDevice{{KName: "sdb", Serial: serial, Size: sz}}}
+	}
+	for _, c := range []struct {
+		name string
+		p    storageProbeResult
+		g    storageinfo.Graph
+		want bool
+	}{
+		{"same serial", probe("A", &size), node("A"), true},
+		{"name reused by another disk", probe("A", &size), node("B"), false},
+		{"probe has no serial for a disk with one", probe("", &size), node("A"), false},
+		{"no serial: same size", probe("", &size), node(""), true},
+		{"no serial: other size", probe("", &other), node(""), false},
+		{"no serial: size unknown", probe("", nil), node(""), false},
+		{"disk missing from the probe", storageProbeResult{}, node("A"), false},
+	} {
+		if got := coversDisks(c.p, c.g); got != c.want {
+			t.Errorf("%s: got %v", c.name, got)
+		}
 	}
 }
