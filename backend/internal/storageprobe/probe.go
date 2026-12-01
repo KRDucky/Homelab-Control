@@ -272,7 +272,7 @@ func Run(ctx context.Context, req Request) Result {
 	}
 	fail := func(msg string) { res.Errors = append(res.Errors, msg); res.Partial = true }
 	if !admit() {
-		fail("probe rate-limited or busy")
+		fail(RateLimited)
 		return res
 	}
 	defer release()
@@ -704,6 +704,13 @@ func runMd(ctx context.Context, res *Result, fail func(string)) {
 	}
 	res.Md = &rep
 }
+
+// RateLimited is the error a Run inside MinRunInterval of the last one, or
+// concurrent with one, returns.
+const RateLimited = "probe rate-limited or busy"
+
+// MinRunInterval is the shortest gap between two admitted Runs in a process.
+func MinRunInterval() time.Duration { return minRunInterval }
 
 // admit rate-limits and caps concurrent Runs.
 func admit() bool {
