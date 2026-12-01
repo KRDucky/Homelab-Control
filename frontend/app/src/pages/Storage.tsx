@@ -9,6 +9,7 @@ import { formatBytes } from '../format';
 import { Section } from '../ui';
 import { DriveBays } from './DriveBays';
 import { PartitionPlan } from './PartitionPlan';
+import { DriveSwap } from './DriveSwap';
 import { ReplacePlan } from './ReplacePlan';
 import { explain, useData } from '../useData';
 import {
@@ -522,7 +523,21 @@ export function Storage({
               onUnauthorized={onUnauthorized}
             />
           )}
-          {current.kind === 'disk' && (
+          {current.kind === 'block' && (
+            <DriveSwap
+              key={`swap-${current.id}`}
+              old={current}
+              csrf={csrf}
+              canRun={scopes.includes('storage.replace')}
+              bay={
+                badges.get(current.id)
+                  ? `${badges.get(current.id)?.chassis} · ${badges.get(current.id)?.bay}`
+                  : undefined
+              }
+              onUnauthorized={onUnauthorized}
+            />
+          )}
+          {current.kind === 'block' && (
             <ReplacePlan
               key={`replace-${current.id}`}
               disk={current}

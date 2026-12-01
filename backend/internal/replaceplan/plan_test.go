@@ -6,6 +6,7 @@ package replaceplan
 
 import (
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -287,5 +288,25 @@ func TestPlanAcceptsTheInventorysWholeDiskNodes(t *testing.T) {
 	}
 	if rep := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "virtio-used"}, Facts{Graph: g, ZFS: zfsReport(t)}); status(rep, "new-unused") != "fail" {
 		t.Fatalf("a disk with a partition is not blank: %+v", rep.Checks)
+	}
+}
+
+// The guided swap names the new disk by the persistent identity the
+// inventory shows (serial or WWN); the command still uses its by-id name.
+func TestTheNewDiskCanBeNamedByItsPersistentIdentity(t *testing.T) {
+	r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "serial:NEWDISK"}, Facts{ZFS: zfsReport(t), Graph: graph()})
+	if !r.OK || r.New == nil || r.New.ByID != "virtio-newdisk" {
+		t.Fatalf("%+v %+v", r.Checks, r.New)
+	}
+	if got := commands(r); !slices.Contains(got, "zpool replace tank vdb /dev/disk/by-id/virtio-newdisk") {
+		t.Fatalf("%q", got)
+	}
+	r = Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "serial:NOID"}, Facts{ZFS: zfsReport(t), Graph: func() storageinfo.Graph {
+		g := graph()
+		g.Nodes = append(g.Nodes, disk("vdv", "", "NOID", 20*gib))
+		return g
+	}()})
+	if r.OK || status(r, "new-identity") != "fail" {
+		t.Fatalf("a disk without a by-id name cannot be named in a command: %+v", r.Checks)
 	}
 }

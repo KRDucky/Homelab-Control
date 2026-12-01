@@ -507,6 +507,16 @@ commands (closed grammar, digest-bound plan token, first failure stops). The Sto
 member that is a partition is not run. Tested with the real
 OpenZFS 2.4, mdadm 4.5 and btrfs-progs 6.17 fixtures of the storage-tools parsers; not VM-tested.
 
+**M9 guided drive swap (2026-12-01):** the Storage page's "Replace this drive" guide starts from the failing
+drive and tells the user when to act, after the host confirms each step: insert the new drive (the old one
+stays in), confirm the new drive's label serial, review and run the replacement, wait for the rebuild
+(`zpool status`, `mdadm --detail`, or `btrfs replace status -1`, now read by the storage probe), then remove the
+old drive by its serial and its manual bay, if assigned. It waits until the drive is gone. A drive that disappears when it must stay in raises an
+alarm at once. `POST /api/v1/storage/replace/locate` (storage.read) finds the pool, array or filesystem a
+disk serves, and the plan accepts the new disk by its persistent identity. The guide needs a free bay or port
+for the new drive; swapping in the same bay (old drive removed first) is not covered yet. Unit and
+component-flow tested; not VM-tested.
+
 ## M6 partition planner (first checkpoint; not acceptance)
 
 Partition nodes in the storage graph include `start_bytes` when sysfs `start` is readable

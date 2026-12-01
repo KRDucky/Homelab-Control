@@ -165,3 +165,24 @@ func TestReplacePlanReusesARecentProbeWhenRateLimited(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceLocateNamesTheFailingDisksPool(t *testing.T) {
+	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead})
+	rr := h.do("POST", "/api/v1/storage/replace/locate", `{"disk":"vdb"}`, packagesHeaders(h))
+	var resp replaceLocateResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || rr.Code != 200 {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	if len(resp.Memberships) != 1 || resp.Memberships[0] != (replaceplan.Membership{Technology: "zfs", Target: "tank", Member: "vdb", State: "ONLINE"}) {
+		t.Fatalf("%+v", resp)
+	}
+	// md and btrfs were not read without their scopes, and the page says so.
+	if len(resp.Notes) != 2 {
+		t.Fatalf("notes %q", resp.Notes)
+	}
+	for _, body := range []string{`{"disk":"../sda"}`, `{"disk":"vdb","x":1}`, `{}`} {
+		if rr := h.do("POST", "/api/v1/storage/replace/locate", body, packagesHeaders(h)); rr.Code != 400 {
+			t.Errorf("%s: %d", body, rr.Code)
+		}
+	}
+}

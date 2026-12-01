@@ -764,8 +764,24 @@ export interface ReplacePlanRequest {
   technology: 'zfs' | 'md' | 'btrfs';
   target: string;
   member: string;
-  /** The replacement disk's /dev/disk/by-id name. */
+  /** The replacement disk's /dev/disk/by-id name, or its persistent identity (serial:... or wwn:...). */
   new: string;
+}
+
+/** Where a disk serves as a member, named as the plan takes it. */
+export interface ReplaceMembership {
+  technology: ReplacePlanRequest['technology'];
+  target: string;
+  member: string;
+  state?: string;
+}
+
+/** M9 guided swap: the pools, arrays and Btrfs filesystems a disk serves. Runs nothing. */
+export function locateReplacement(
+  csrf: string,
+  disk: string,
+): Promise<{ memberships: ReplaceMembership[]; notes: string[] }> {
+  return postJSON('/api/v1/storage/replace/locate', csrf, { disk });
 }
 
 export interface ReplaceReview {
@@ -1901,6 +1917,12 @@ export interface BtrfsFilesystem {
     duration?: string;
     error_summary?: string;
     never_run?: boolean;
+  };
+  /** btrfs replace status -1; absent when it could not be read. */
+  replace?: {
+    state: 'never' | 'running' | 'finished' | 'canceled' | 'suspended';
+    percent?: number;
+    text: string;
   };
   subvolumes: { id: number; top_level: number; path: string }[];
   subvolumes_truncated?: boolean;

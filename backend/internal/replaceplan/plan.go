@@ -29,7 +29,9 @@ const (
 // Request names what to replace. Target is the pool name (zfs), the array
 // device such as /dev/md127 (md) or the filesystem UUID (btrfs). Member is the
 // member as that tool reports it. New is the replacement disk's
-// /dev/disk/by-id name (without the directory), never a /dev/sdX name.
+// /dev/disk/by-id name (without the directory), never a /dev/sdX name, or its
+// persistent identity as the inventory shows it ("serial:..." or "wwn:..."),
+// which the plan turns into its by-id name.
 type Request struct {
 	Technology string `json:"technology"`
 	Target     string `json:"target"`
@@ -103,6 +105,11 @@ func (p *planner) step(kind, text string, destructive bool, argv ...string) {
 // fail, remove or add anything.
 func Plan(req Request, f Facts) Report {
 	p := &planner{rep: Report{Checks: []Check{}, Steps: []Step{}, Notes: []string{}}, graph: f.Graph}
+	var ok bool
+	if req.New, ok = p.resolveNew(req.New); !ok {
+		p.rep.OK = false
+		return p.rep
+	}
 	newDisk := p.candidate(req.New)
 	switch req.Technology {
 	case TechZFS:
@@ -247,4 +254,43 @@ func (p *planner) physical(old, nw *Disk) {
 		newText = fmt.Sprintf("the new disk with serial %s", nw.Serial)
 	}
 	p.step("physical", "Find "+oldText+" by its label (and its bay in Drive layout, if mapped). Check "+newText+" by its label. Do not go by /dev names.", false)
+}
+
+// resolveNew turns a persistent identity ("serial:..." or "wwn:...") into the
+// disk's /dev/disk/by-id name, the only form a command uses. A by-id name is
+// returned unchanged. It fails the plan when the disk is absent or has no
+// by-id name (hc-api learns those names from the storage probe).
+func (p *planner) resolveNew(name string) (string, bool) {
+	if !strings.HasPrefix(name, "serial:") && !strings.HasPrefix(name, "wwn:") {
+		return name, true
+	}
+	for _, n := range p.graph.Nodes {
+		if n.PersistentID != name || n.Kind != storageinfo.KindBlock {
+			continue
+		}
+		var ids []string
+		for _, id := range n.Identifiers {
+			if id.Kind == "by-id" && !id.Ambiguous {
+				ids = append(ids, id.Value)
+			}
+		}
+		// Prefer a name that carries the serial (ata-, nvme-, virtio-, scsi-)
+		// over a bare wwn- name; both are stable.
+		slices.SortFunc(ids, func(a, b string) int {
+			if wa, wb := strings.HasPrefix(a, "wwn-"), strings.HasPrefix(b, "wwn-"); wa != wb {
+				if wa {
+					return 1
+				}
+				return -1
+			}
+			return strings.Compare(a, b)
+		})
+		if len(ids) == 0 {
+			p.check("new-identity", "fail", "%s (%s) has no /dev/disk/by-id name yet; probe storage first (needs storage.probe)", n.Name, name)
+			return "", false
+		}
+		return ids[0], true
+	}
+	p.check("new-present", "fail", "no disk with identity %s is present", name)
+	return "", false
 }

@@ -131,7 +131,7 @@ export function ReplacePlan({
   );
 }
 
-function ReplaceReport({ report }: { report: ReplacePlanReport }) {
+export function ReplaceReport({ report }: { report: ReplacePlanReport }) {
   return (
     <div>
       <p role="status">
@@ -202,14 +202,17 @@ function ReplaceReport({ report }: { report: ReplacePlanReport }) {
  * M9-2: review the plan with the helper, then run it after the new disk's label serial is typed and the
  * password is entered again. The helper checks everything again before it runs anything.
  */
-function RunReplacement({
+export function RunReplacement({
   request,
   csrf,
   onUnauthorized,
+  onOutcome,
 }: {
   request: ReplacePlanRequest;
   csrf: string;
   onUnauthorized: () => void;
+  /** Called with the outcome of an apply (the guided swap moves on when it succeeded). */
+  onOutcome?: (outcome: ReplaceOutcome) => void;
 }) {
   const [review, setReview] = useState<ReplaceReview | null>(null);
   const [serial, setSerial] = useState('');
@@ -240,9 +243,13 @@ function RunReplacement({
     setError(null);
     try {
       if (review.step_up_required) await stepUp(password, csrf);
-      setOutcome(
-        await applyReplacement(csrf, { ...request, token: review.token, confirm_serial: serial.trim() }),
-      );
+      const result = await applyReplacement(csrf, {
+        ...request,
+        token: review.token,
+        confirm_serial: serial.trim(),
+      });
+      setOutcome(result);
+      onOutcome?.(result);
       setReview(null);
       setPassword('');
     } catch (e) {

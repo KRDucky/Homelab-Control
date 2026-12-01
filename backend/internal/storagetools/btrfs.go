@@ -5,6 +5,7 @@
 package storagetools
 
 import (
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -33,6 +34,9 @@ const (
 func BtrfsUsageArgs(mnt string) []string       { return []string{"filesystem", "usage", "-b", mnt} }
 func BtrfsDeviceStatsArgs(mnt string) []string { return []string{"device", "stats", mnt} }
 func BtrfsScrubStatusArgs(mnt string) []string { return []string{"scrub", "status", mnt} }
+
+// BtrfsReplaceStatusArgs prints the device replace state once (-1) and exits.
+func BtrfsReplaceStatusArgs(mnt string) []string { return []string{"replace", "status", "-1", mnt} }
 func BtrfsSubvolumeListArgs(mnt string) []string {
 	return []string{"subvolume", "list", mnt}
 }
@@ -64,7 +68,9 @@ type BtrfsFilesystem struct {
 	Profiles   []BtrfsProfile `json:"profiles"`
 	Devices    []BtrfsDevice  `json:"devices"`
 	Scrub      BtrfsScrub     `json:"scrub"`
-	Subvolumes []BtrfsSubvol  `json:"subvolumes"`
+	// Replace is `btrfs replace status -1`; nil when it could not be read.
+	Replace    *BtrfsReplace `json:"replace,omitempty"`
+	Subvolumes []BtrfsSubvol `json:"subvolumes"`
 	// SubvolumesTruncated: more than MaxBtrfsSubvolumes were listed.
 	SubvolumesTruncated bool `json:"subvolumes_truncated,omitempty"`
 	// Errors are the commands that failed for this filesystem.
@@ -301,4 +307,45 @@ func ratio(s string) *float64 {
 		return nil
 	}
 	return &v
+}
+
+// BtrfsReplace is the one-line `btrfs replace status -1` report.
+type BtrfsReplace struct {
+	// State is never, running, finished, canceled or suspended.
+	State string `json:"state"`
+	// Percent is the copy progress while running.
+	Percent *float64 `json:"percent,omitempty"`
+	// Text is the line as btrfs-progs prints it.
+	Text string `json:"text"`
+}
+
+const maxBtrfsReplaceBytes = 512
+
+// ParseBtrfsReplace reads `btrfs replace status -1` (btrfs-progs
+// cmds/replace.c: "Never started", "<n>% done, ...", "Started on ...,
+// finished on ...", "... canceled on ... at ...", "... suspended on ...").
+func ParseBtrfsReplace(b []byte) (BtrfsReplace, error) {
+	if len(b) > maxBtrfsReplaceBytes {
+		return BtrfsReplace{}, errors.New("btrfs replace status output is too long")
+	}
+	line := strings.TrimSpace(string(b))
+	r := BtrfsReplace{Text: line}
+	switch {
+	case line == "Never started":
+		r.State = "never"
+	case strings.Contains(line, "% done"):
+		r.State = "running"
+		if f, err := strconv.ParseFloat(strings.TrimSpace(line[:strings.Index(line, "% done")]), 64); err == nil && f >= 0 && f <= 100 {
+			r.Percent = &f
+		}
+	case strings.Contains(line, ", finished on "):
+		r.State = "finished"
+	case strings.Contains(line, ", canceled on "):
+		r.State = "canceled"
+	case strings.Contains(line, ", suspended on "):
+		r.State = "suspended"
+	default:
+		return BtrfsReplace{}, errors.New("btrfs replace status output is not recognised")
+	}
+	return r, nil
 }

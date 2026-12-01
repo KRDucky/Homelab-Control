@@ -165,7 +165,7 @@ components:
         technology: { type: string, enum: [zfs, md, btrfs] }
         target: { type: string }
         member: { type: string }
-        new: { type: string, description: The replacement disk's /dev/disk/by-id name. }
+        new: { type: string, description: "The replacement disk's /dev/disk/by-id name, or its persistent identity (serial:... or wwn:...)." }
         token: { type: string }
         confirm_serial: { type: string }
     ReplaceReview:
@@ -1601,7 +1601,7 @@ components:
         status:
           type: object
           required: [available]
-          description: "Per-filesystem reports from the broker op btrfs.status: btrfs filesystem usage -b, device stats, scrub status and subvolume list, run by the read-only storage helper on a mountpoint it picks from its own mount table (one per filesystem; paths under /home, /root and /run/user are hidden from it and listed in skipped). Without kernel Btrfs or with the helper stopped, available is false with a reason."
+          description: "Per-filesystem reports from the broker op btrfs.status: btrfs filesystem usage -b, device stats, scrub status, replace status -1 and subvolume list, run by the read-only storage helper on a mountpoint it picks from its own mount table (one per filesystem; paths under /home, /root and /run/user are hidden from it and listed in skipped). Without kernel Btrfs or with the helper stopped, available is false with a reason."
           properties:
             available: { type: boolean }
             reason: { type: string }
@@ -1671,6 +1671,14 @@ components:
                           duration: { type: string }
                           error_summary: { type: string }
                           never_run: { type: boolean }
+                      replace:
+                        type: object
+                        description: btrfs replace status -1. Absent when it could not be read.
+                        required: [state, text]
+                        properties:
+                          state: { type: string, enum: [never, running, finished, canceled, suspended] }
+                          percent: { type: number, minimum: 0, maximum: 100, description: Copy progress while running. }
+                          text: { type: string, description: The line as btrfs-progs prints it. }
                       subvolumes:
                         type: array
                         maxItems: 1024
@@ -4188,6 +4196,57 @@ paths:
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Missing storage.read permission, or missing/invalid Origin or CSRF token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: The dry run could not be audited, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/replace/locate:
+    post:
+      summary: List the pools, arrays and Btrfs filesystems a disk serves. Nothing is run.
+      description: >
+        M9 guided swap. Finds where a whole disk, or one of its partitions, is a
+        member, from zpool status, mdadm --detail and the Btrfs reports, named
+        exactly as /storage/replace/plan takes them, so a replacement starts
+        from the failing drive with no typed pool or member names. Only the
+        technologies the session may read (zfs.read, mdadm.read, btrfs.read) are
+        checked; notes name the others. The storage probe runs when the session
+        has storage.probe, for members named by /dev/disk/by-id. Requires
+        storage.read and the session X-CSRF-Token header. The audit record is
+        the number of memberships.
+      security: [{ session: [] }]
+      x-required-scope: storage.read
+      parameters:
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [disk]
+              properties:
+                disk: { type: string, description: The whole disk's kernel name, such as sdb. }
+      responses:
+        '200':
+          description: Where the disk is a member. An empty list means none of the readable technologies uses it.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [memberships, notes]
+                properties:
+                  notes: { type: array, items: { type: string } }
+                  memberships:
+                    type: array
+                    items:
+                      type: object
+                      required: [technology, target, member]
+                      properties:
+                        technology: { type: string, enum: [zfs, md, btrfs] }
+                        target: { type: string }
+                        member: { type: string }
+                        state: { type: string, description: The member's state as zpool status or mdadm --detail words it. }
+        '400': { description: Malformed JSON, unknown fields or an invalid disk name, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing scope or CSRF token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: The storage inventory or the audit log is unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/replace/plan:
     post:
       summary: Plan a guided drive replacement (ZFS, mdraid or Btrfs). Nothing is run.
@@ -4224,7 +4283,7 @@ paths:
                 technology: { type: string, enum: [zfs, md, btrfs] }
                 target: { type: string, description: 'Pool name (zfs), array device such as /dev/md127 (md), or filesystem UUID (btrfs).' }
                 member: { type: string, description: The member as the tool reports it (zpool status vdev name, mdadm member device, btrfs device path). }
-                new: { type: string, description: The replacement disk's /dev/disk/by-id name, without the directory. }
+                new: { type: string, description: "The replacement disk's /dev/disk/by-id name, without the directory, or its persistent identity as the storage inventory shows it (serial:... or wwn:...), which the plan resolves to a by-id name." }
       responses:
         '200':
           description: The plan. A refused plan is HTTP 200 with ok false.
