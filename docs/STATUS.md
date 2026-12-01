@@ -126,6 +126,15 @@ with `PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX` and no network capa
 boundary. Reading the live ruleset with the distro tools needs a separate helper with network access,
 as M7 did for storage. That is new architecture and needs its own owner decision and ADR review.
 
+**Update 2026-11-27 (owner-authorized, ADR 0008 Amendment 20):** the Firewall page also shows the live kernel
+ruleset. The opt-in, socket-activated helper `hc-net-probe` runs `nft -j list ruleset` and `nft list ruleset`
+with `CAP_NET_ADMIN` in the host network namespace and no IP traffic. The broker parses the JSON (tables,
+chains, hooks, policies, rule counts) and passes `nft`'s own text through. On Debian and Ubuntu, ufw, firewalld
+and iptables-nft all keep their rules in nftables; iptables-legacy rules are not read. The package installs
+the helper but does not enable it. Without it, `live.available` is false with the reason.
+Disposable-VM end-to-end on Ubuntu 26.04.1 and Debian 13 with the Jenkins-built package passed 21/21 each
+([`evidence/m11/LIVE-RULESET.md`](evidence/m11/LIVE-RULESET.md)). Not M11 acceptance.
+
 ## M10 reverse proxy (Traefik): review note (2026-11-27; not M10 acceptance)
 
 The M6–M11 review found M10 talks to the services' own APIs (Traefik API, Docker Engine API over its

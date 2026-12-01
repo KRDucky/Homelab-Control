@@ -38,7 +38,8 @@ var forbiddenCalls = map[string]bool{
 
 // allowedExecRoots lists the only directories allowed to execute programs.
 // Adding an entry requires security review (ADR 0008).
-var allowedExecRoots = []string{"internal/broker/runner/", "internal/storageprobe/", "cmd/hc-mergerfs-apply/"}
+// internal/netprobe/: the M11 hc-net-probe helper runs only nft -j list ruleset and nft list ruleset.
+var allowedExecRoots = []string{"internal/broker/runner/", "internal/storageprobe/", "cmd/hc-mergerfs-apply/", "internal/netprobe/"}
 
 func TestNoProcessExecution(t *testing.T) {
 	root, err := filepath.Abs("../..")
@@ -228,6 +229,8 @@ func TestStorageProbeNoLinkPrivilegedCode(t *testing.T) {
 		"homelab-control/backend/internal/mergerfsapply",
 		"homelab-control/backend/cmd/hc-apt-apply",
 		"homelab-control/backend/internal/aptapply",
+		"homelab-control/backend/cmd/hc-net-probe",
+		"homelab-control/backend/internal/netprobe",
 	} {
 		visited := map[string]bool{}
 		queue := []string{start}
@@ -650,6 +653,44 @@ func TestAptApplyHelperConfined(t *testing.T) {
 	for l := range lines {
 		if strings.HasPrefix(l, "ReadWritePaths=") && l != "ReadWritePaths=/etc/apt" {
 			t.Errorf("unexpected writable path: %s", l)
+		}
+	}
+}
+
+// TestNetProbeHelperConfined keeps hc-net-probe a reader of the live firewall
+// ruleset: no network client code, and a unit with CAP_NET_ADMIN only, no IP
+// traffic, netlink and the activation socket only, and no writable path.
+func TestNetProbeHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-net-probe", "homelab-control/backend/internal/netprobe"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "net", "net/http", "syscall/js", "plugin":
+				t.Errorf("%s imports %s", p, imp)
+			}
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-net-probe@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{"CapabilityBoundingSet=CAP_NET_ADMIN", "AmbientCapabilities=CAP_NET_ADMIN", "NoNewPrivileges=yes",
+		"ProtectSystem=strict", "PrivateDevices=yes", "IPAddressDeny=any", "RestrictAddressFamilies=AF_NETLINK AF_UNIX",
+		"ConditionPathExists=/etc/homelab-control/net-probe.enabled", "RefuseManualStart=yes"} {
+		if !lines[want] {
+			t.Errorf("hc-net-probe unit lacks %q", want)
+		}
+	}
+	for l := range lines {
+		if strings.HasPrefix(l, "ReadWritePaths=") || strings.HasPrefix(l, "PrivateNetwork=") || strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "[Install]") {
+			t.Errorf("hc-net-probe unit must not set %s", l)
 		}
 	}
 }

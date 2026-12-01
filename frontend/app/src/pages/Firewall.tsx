@@ -8,6 +8,7 @@ import {
   type FirewalldView,
   type FirewallSnapshot,
   type IptablesView,
+  type LiveRuleset,
   type NftablesView,
   type UfwView,
 } from '../api';
@@ -52,8 +53,9 @@ export function FirewallView({ data, error }: { data: FirewallSnapshot; error: E
       <header className="page-head">
         <h1 className="page-title">Firewall</h1>
         <p className="page-sub">
-          Read-only. This page shows the saved configuration of the active firewall service. It does not read
-          the live kernel ruleset, and it cannot add, change or remove rules.
+          Read-only. This page shows the saved configuration of the active firewall service and, when the live
+          ruleset helper is enabled, the kernel's current nftables ruleset. It cannot add, change or remove
+          rules.
         </p>
       </header>
       {error && (
@@ -80,6 +82,7 @@ export function FirewallView({ data, error }: { data: FirewallSnapshot; error: E
           </p>
         )}
       </section>
+      {data.live && <LivePanel v={data.live} />}
       {data.ufw && <UfwPanel v={data.ufw} />}
       {data.firewalld && <FirewalldPanel v={data.firewalld} />}
       {data.nftables && <NftPanel v={data.nftables} />}
@@ -103,6 +106,86 @@ function Truncated({ on }: { on: boolean }) {
       The configuration hit a size limit; not every rule is shown.
     </p>
   ) : null;
+}
+
+function LivePanel({ v }: { v: LiveRuleset }) {
+  return (
+    <section className="panel" aria-labelledby="fw-live-heading">
+      <header className="panel-head">
+        <h2 id="fw-live-heading">Live ruleset</h2>
+        <span className="tag">{v.available ? 'observed' : 'unavailable'}</span>
+      </header>
+      {!v.available ? (
+        <p className="banner" role="status">
+          The live kernel ruleset was not read: {v.reason} To show it, enable the read-only helper with{' '}
+          <code>systemctl enable --now homelab-control-net-probe.socket</code>.
+        </p>
+      ) : (
+        <>
+          <p>
+            From <code>nft list ruleset</code>
+            {v.nftVersion ? ` (nftables ${v.nftVersion})` : ''}
+            {/* An oversized ruleset is not summarized: no tables does not mean an empty ruleset. */}
+            {v.truncated && v.tables.length === 0 ? '.' : `: ${v.tables.length} tables, ${v.rules} rules.`}
+            ufw, firewalld and iptables-nft all keep their rules here; rules made with iptables-legacy are not
+            shown.
+          </p>
+          {v.truncated && (
+            <p className="banner" role="status">
+              The ruleset hit a size limit; not all of it is shown.
+            </p>
+          )}
+          {v.errors.map((e) => (
+            <p key={e} className="banner" role="status">
+              {e}
+            </p>
+          ))}
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Table</th>
+                  <th scope="col">Chain</th>
+                  <th scope="col">Hook</th>
+                  <th scope="col">Policy</th>
+                  <th scope="col">Rules</th>
+                </tr>
+              </thead>
+              <tbody>
+                {v.tables.flatMap((t) =>
+                  t.chains.map((c) => (
+                    <tr key={`${t.family} ${t.name} ${c.name}`}>
+                      <td>
+                        <code>{`${t.family} ${t.name}`}</code>
+                      </td>
+                      <td>
+                        <code>{c.name}</code>
+                      </td>
+                      <td>
+                        {c.hook
+                          ? `${c.type ?? ''} ${c.hook} (priority ${c.priority ?? '?'})`
+                          : 'regular chain'}
+                      </td>
+                      <td>{c.policy ?? ''}</td>
+                      <td>{c.rules}</td>
+                    </tr>
+                  )),
+                )}
+              </tbody>
+            </table>
+          </div>
+          {v.text && (
+            <details>
+              <summary>
+                Full ruleset as <code>nft</code> prints it
+              </summary>
+              <pre aria-label="Live nftables ruleset">{v.text}</pre>
+            </details>
+          )}
+        </>
+      )}
+    </section>
+  );
 }
 
 function UfwPanel({ v }: { v: UfwView }) {

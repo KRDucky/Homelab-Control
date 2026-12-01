@@ -68,7 +68,10 @@ type FirewallSnapshot struct {
 	Ufw       *UfwView       `json:"ufw,omitempty"`
 	Nftables  *NftablesView  `json:"nftables,omitempty"`
 	Iptables  *IptablesView  `json:"iptables,omitempty"`
-	Notes     []string       `json:"notes"`
+	// Live is the kernel's current ruleset from hc-net-probe (nft), when the
+	// broker asked for it. Source above still describes the saved views.
+	Live  *LiveRuleset `json:"live,omitempty"`
+	Notes []string     `json:"notes"`
 }
 
 const (

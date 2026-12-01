@@ -81,8 +81,9 @@ func (s *Server) handleBonds(w http.ResponseWriter, r *http.Request, sess *auth.
 	writeJSON(w, http.StatusOK, snap)
 }
 
-// handleFirewall serves the active firewall backend and its saved
-// configuration from network.firewall.config.
+// handleFirewall serves the active firewall backend, its saved configuration
+// and (when hc-net-probe is enabled) the live nftables ruleset from
+// network.firewall.config.
 func (s *Server) handleFirewall(w http.ResponseWriter, r *http.Request, sess *auth.Session, _ string) {
 	if !s.networkProtectedGET(w, r, sess) {
 		return

@@ -1,0 +1,56 @@
+[Unit]
+Description=Homelab Control live firewall ruleset helper (nft list ruleset, read-only)
+Requires=homelab-control-net-probe.socket
+After=homelab-control-net-probe.socket
+ConditionPathExists=/etc/homelab-control/net-probe.enabled
+# Instances are started only by socket activation, never by hand.
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+# Runs exactly `nft -j list ruleset` and `nft list ruleset` (M11, owner
+# 2026-11-27). Reading the ruleset needs CAP_NET_ADMIN in the HOST network
+# namespace and netlink sockets, which is why this is not the broker (the
+# broker is PrivateNetwork=yes, AF_UNIX only, no network capability).
+ExecStart=/usr/lib/homelab-control/hc-net-probe
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+Group=root
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+# Host network namespace (no PrivateNetwork=), but no IP traffic at all and
+# only netlink (nft) and the activation socket.
+IPAddressDeny=any
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @swap @reboot @raw-io @module @obsolete @debug @cpu-emulation @clock
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/etc/homelab-control -/var/lib/homelab-control -/var/log/homelab-control -/var/log/homelab-control-broker
+UMask=0077
+TimeoutStartSec=30
+MemoryMax=64M
+TasksMax=8
+LimitCORE=0
+
+# No [Install] section: the helper cannot be enabled at boot.

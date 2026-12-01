@@ -45,6 +45,8 @@ var opTimeouts = map[string]time.Duration{
 	"services.unit.logs":    20 * time.Second,
 	// SnapRAID status loads the content file in the helper (broker budget 60s).
 	"mergerfs.snapraid.status": 75 * time.Second,
+	// M11: two nft runs in hc-net-probe (broker budget 30 s).
+	"network.firewall.config": 40 * time.Second,
 	// Pool and maintain applies wait on the helper (broker budget 90s).
 	"mergerfs.pool.apply":     110 * time.Second,
 	"mergerfs.maintain.apply": 110 * time.Second,

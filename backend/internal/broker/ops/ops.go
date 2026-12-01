@@ -21,6 +21,7 @@ import (
 	"fmt"
 	. "homelab-control/backend/internal/broker/types"
 	"homelab-control/backend/internal/mergerfsapply"
+	"homelab-control/backend/internal/netinfo"
 	"homelab-control/backend/internal/storagetools"
 	"io"
 	"os"
@@ -79,6 +80,9 @@ type Env struct {
 	// network.ports.list (list-sockets, then show Id,Listen) in tests; it
 	// receives the argv. Production leaves it nil and runs the runner.
 	PortsSystemctl func(ctx context.Context, args []string) (stdout []byte, exitCode int, err error)
+	// NetProbe overrides the hc-net-probe socket helper in tests. Production
+	// dials net-probe.sock. The broker never runs nft itself.
+	NetProbe func(ctx context.Context) (netinfo.NetProbeResult, error)
 	// FirewallShow overrides the firewall unit-state query in tests.
 	// Production leaves it nil and runs the fixed firewallShowArgs argv.
 	FirewallShow func(ctx context.Context) (stdout []byte, exitCode int, err error)
@@ -336,8 +340,10 @@ func Registry() map[string]Op {
 		// one fixed unprivileged systemctl show. No live ruleset, no writes.
 		{Name: "network.ports.list", Scope: "networking.ports.read", Privilege: PrivRootRead, Timeout: 10 * time.Second, Admission: AdmissionSystemRead,
 			Description: "Host-wide listening TCP and bound UDP sockets of the host network namespace with owning account, process, unit and container", Handle: networkPortsList},
-		{Name: "network.firewall.config", Scope: "networking.firewall.read", Privilege: PrivRootRead, Timeout: 10 * time.Second, Admission: AdmissionSystemRead,
-			Description: "Active firewall backend (firewalld, ufw, nftables or iptables) and its saved configuration; the live kernel ruleset is not read", Handle: networkFirewallConfig},
+		// The live ruleset comes from the opt-in hc-net-probe helper (nft);
+		// the broker only dials its socket (owner 2026-11-27).
+		{Name: "network.firewall.config", Scope: "networking.firewall.read", Privilege: PrivRootRead, Timeout: 30 * time.Second, Admission: AdmissionSystemRead,
+			Description: "Active firewall backend (firewalld, ufw, nftables or iptables), its saved configuration, and the live kernel ruleset from nft through hc-net-probe when that helper is enabled", Handle: networkFirewallConfig},
 		// ext4 format (owner 2026-11-23): the closed mkfs.ext4 template is
 		// this pair's apply, and only this pair's apply. Quiet, one by-id
 		// target, no -F. ext4.read does not grant it. The main broker unit

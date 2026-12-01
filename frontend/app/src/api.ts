@@ -2653,7 +2653,33 @@ export interface FirewallSnapshot {
   ufw?: UfwView;
   nftables?: NftablesView;
   iptables?: IptablesView;
+  /** Live kernel nftables ruleset from the opt-in hc-net-probe helper (`nft list ruleset`). */
+  live?: LiveRuleset;
   notes: string[];
+}
+
+export interface LiveChain {
+  name: string;
+  /** Base chains only; a regular chain (jump target) has no type, hook, priority or policy. */
+  type?: string;
+  hook?: string;
+  priority?: number;
+  policy?: string;
+  rules: number;
+}
+
+export interface LiveRuleset {
+  available: boolean;
+  /** Why available is false. */
+  reason?: string;
+  source: string;
+  nftVersion?: string;
+  tables: { family: string; name: string; chains: LiveChain[] }[];
+  rules: number;
+  /** nft's own rendering of the ruleset, as printed. */
+  text: string;
+  truncated: boolean;
+  errors: string[];
 }
 
 export function getFirewall(csrf: string): Promise<FirewallSnapshot> {
