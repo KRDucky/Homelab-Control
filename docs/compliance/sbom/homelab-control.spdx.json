@@ -1,15 +1,15 @@
 {
   "SPDXID": "SPDXRef-DOCUMENT",
   "creationInfo": {
-    "comment": "Inputs sha256 bd1f31b8b2109869f1728441cf2d54a83896ab3161445583db75ca631fd6bd41 over frontend/app/package-lock.json, backend/go.mod, backend/go.sum, backend/go-deps-allowlist.json, backend/audit-retention/Cargo.lock, backend/audit-retention/rust-deps-allowlist.json, scripts/gen-sbom.py. Build toolchain (CI): Go 1.27.4, Node.js 26.13.0, npm lockfileVersion 3, Vite 8.3.4, TypeScript 6.0.3. Package-payload inventories are produced per build by scripts/package-inventory.sh.",
-    "created": "2026-11-27T04:01:39Z",
+    "comment": "Inputs sha256 a48bfa071533bf1b6412f9805911c51a340957f56485f4416a5d0f50253cd4d9 over frontend/app/package-lock.json, backend/go.mod, backend/go.sum, backend/go-deps-allowlist.json, backend/audit-retention/Cargo.lock, backend/audit-retention/rust-deps-allowlist.json, scripts/gen-sbom.py. Build toolchain (CI): Go 1.27.4, Node.js 26.13.0, npm lockfileVersion 3, Vite 8.3.4, TypeScript 6.0.3. Package-payload inventories are produced per build by scripts/package-inventory.sh.",
+    "created": "2026-12-01T07:14:36Z",
     "creators": [
       "Person: Ian comings",
       "Tool: homelab-control-gen-sbom-1.0"
     ]
   },
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://github.com/KRDucky/Homelab-Control/spdx/bd1f31b8b2109869f1728441cf2d54a83896ab3161445583db75ca631fd6bd41",
+  "documentNamespace": "https://github.com/KRDucky/Homelab-Control/spdx/a48bfa071533bf1b6412f9805911c51a340957f56485f4416a5d0f50253cd4d9",
   "name": "homelab-control-source-sbom",
   "packages": [
     {
@@ -5989,20 +5989,20 @@
       "versionInfo": "2.0.0"
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-cross-spawn-7.0.6",
+      "SPDXID": "SPDXRef-Package-npm-cross-spawn-7.1.2",
       "checksums": [
         {
           "algorithm": "SHA512",
-          "checksumValue": "b95d903963f69d6ceccb668ca7c69189b862f5d9731791e0879487681f4e893184c834e2249cb1d2ecb9d505ddc966ed00736e6b85c9cd429c6b73b3294777bc"
+          "checksumValue": "f013cadabfac2960bcb038a74702f0ac532ada55d3041c33618101f4b882ce77ccbab3a2e053af41f96add738b186f873dd3125697be93fb3debe02d0c43a03e"
         }
       ],
       "comment": "Development/test only; not redistributed.",
       "copyrightText": "NOASSERTION",
-      "downloadLocation": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
+      "downloadLocation": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
-          "referenceLocator": "pkg:npm/cross-spawn@7.0.6",
+          "referenceLocator": "pkg:npm/cross-spawn@7.1.2",
           "referenceType": "purl"
         }
       ],
@@ -6010,7 +6010,7 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "MIT",
       "name": "cross-spawn",
-      "versionInfo": "7.0.6"
+      "versionInfo": "7.1.2"
     },
     {
       "SPDXID": "SPDXRef-Package-npm-css-tree-3.2.1",
@@ -10522,7 +10522,7 @@
     {
       "relatedSpdxElement": "SPDXRef-Package-homelab-control",
       "relationshipType": "DEV_DEPENDENCY_OF",
-      "spdxElementId": "SPDXRef-Package-npm-cross-spawn-7.0.6"
+      "spdxElementId": "SPDXRef-Package-npm-cross-spawn-7.1.2"
     },
     {
       "relatedSpdxElement": "SPDXRef-Package-homelab-control",
