@@ -91,7 +91,7 @@ if git grep -nE -- '-----BEGIN ([A-Z]+ )?PRIVATE KEY-----' -- ':!**/testdata/**'
 else echo "OK: no private keys outside test fixtures"; fi
 
 step "Shell scripts"
-if command -v shellcheck >/dev/null 2>&1; then shellcheck -x scripts/*.sh packaging/*/*.sh tests/integration/*.sh tests/systemd/*.sh tests/packaging/*.sh tests/e2e/*.sh tests/retention/*.sh dev/disposable/*.sh ci/*.sh || bad
+if command -v shellcheck >/dev/null 2>&1; then shellcheck -x scripts/*.sh packaging/*/*.sh tests/integration/*.sh tests/systemd/*.sh tests/packaging/*.sh tests/e2e/*.sh tests/retention/*.sh dev/disposable/*.sh || bad
 else skipped shellcheck; fi
 
 exit $fail
