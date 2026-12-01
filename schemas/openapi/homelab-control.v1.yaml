@@ -4114,7 +4114,11 @@ paths:
         (zpool status, mdadm --detail, or btrfs filesystem usage and device
         stats) and the storage graph, and returns preflight checks (pool or
         array state, a rebuild already running, redundancy left, the new disk
-        is a blank whole disk with a persistent identity and is large enough)
+        is a blank whole disk with a persistent identity and is large enough;
+        blank is certified only from probed signatures, so the call runs the
+        storage probe when the session also has storage.probe, and otherwise
+        refuses that check; for an md member that is a partition, the new disk
+        must hold the old disk's whole partition table)
         and the steps of the procedure as the distribution's own commands
         (zpool replace, mdadm --add/--replace/--remove, btrfs replace start).
         The response always has executes false, and every step has executable

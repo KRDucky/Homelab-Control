@@ -479,7 +479,11 @@ the read-only planner. `POST /api/v1/storage/replace/plan` (scope `storage.read`
 array, the member as the tool names it, and the replacement disk's `/dev/disk/by-id` name. It reads
 `zpool status`, `mdadm --detail` or the Btrfs reports through the existing read-only storage helper,
 and the storage graph. It checks for a running resilver or rebuild and the redundancy left, and that the
-new disk is a blank whole disk with a persistent identity and is large enough. It lists the procedure as
+new disk is a blank whole disk with a persistent identity and is large enough. Blank is certified only
+from probed signatures (`lsblk` through the storage helper, when the session has `storage.probe`); without
+a probe the check fails, because an unmounted filesystem has no edge in the unprobed graph. For an md
+member that is a partition, the new disk must hold the old disk's whole partition table, which the plan
+copies. It lists the procedure as
 the distribution's own commands: `zpool replace`; `mdadm --add` and `--replace --with`, or `--remove`
 then `--add` for a faulty member, with `sfdisk --dump` to copy a partition table; `btrfs replace start
 -r`. Every report has `executes: false` and every step `executable: false`. Nothing is run, and the

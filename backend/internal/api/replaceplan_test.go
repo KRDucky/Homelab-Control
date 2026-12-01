@@ -27,6 +27,8 @@ func replaceHarness(t *testing.T, scopes []string) *harness {
 			{Name: "vdb", Depth: 2, State: "ONLINE"},
 			{Name: "vdc", Depth: 2, State: "ONLINE"},
 		}}}, Datasets: []storagetools.ZFSDataset{}},
+		// The probe sees a filesystem on another disk only; the new disk is blank.
+		"storage.probe": storageProbeResult{Blocks: []storagetools.BlockDevice{{KName: "vdb", FSType: "zfs_member", UUID: "123"}}},
 	}}
 	h := harnessWith(t, fb, scopes)
 	h.srv.storageCollect = func(context.Context) (storageinfo.Graph, error) {
@@ -35,13 +37,13 @@ func replaceHarness(t *testing.T, scopes []string) *harness {
 				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "OLD"}}},
 			{ID: "d:vdx", Kind: "disk", Name: "vdx", SizeBytes: 20 << 30, PersistentID: "serial:NEW",
 				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "NEW"}, {Kind: "by-id", Value: "virtio-NEW"}}},
-		}}, nil
+		}, Notes: []string{storageinfo.NoteSignaturesNotProbed}}, nil
 	}
 	return h
 }
 
 func TestReplacePlanReturnsStepsAndRunsNothing(t *testing.T) {
-	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead})
+	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead, auth.ScopeStorageProbe})
 	body := `{"technology":"zfs","target":"tank","member":"vdb","new":"virtio-NEW"}`
 	rr := h.do("POST", "/api/v1/storage/replace/plan", body, packagesHeaders(h))
 	if rr.Code != http.StatusOK {
@@ -83,5 +85,25 @@ func TestReplacePlanRefusals(t *testing.T) {
 		if rr := h.do("POST", "/api/v1/storage/replace/plan", bad, packagesHeaders(h)); rr.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", bad, rr.Code)
 		}
+	}
+}
+
+// Without storage.probe the new disk's signatures are not probed, so the plan
+// does not certify it blank.
+func TestReplacePlanNeedsProbedSignatures(t *testing.T) {
+	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead})
+	rr := h.do("POST", "/api/v1/storage/replace/plan", `{"technology":"zfs","target":"tank","member":"vdb","new":"virtio-NEW"}`, packagesHeaders(h))
+	var rep replaceplan.Report
+	if err := json.Unmarshal(rr.Body.Bytes(), &rep); err != nil || rr.Code != http.StatusOK {
+		t.Fatalf("%d %s", rr.Code, rr.Body)
+	}
+	unused := ""
+	for _, c := range rep.Checks {
+		if c.ID == "new-unused" {
+			unused = c.Status + " " + c.Detail
+		}
+	}
+	if rep.OK || !strings.HasPrefix(unused, "fail") || !strings.Contains(unused, "not probed") {
+		t.Fatalf("ok=%v new-unused=%q", rep.OK, unused)
 	}
 }

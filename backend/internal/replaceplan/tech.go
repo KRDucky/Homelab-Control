@@ -176,7 +176,8 @@ func (p *planner) md(req Request, rep *storagetools.MdReport, nw *storageinfo.No
 		part := partNumber(member.Name)
 		newDev = byIDDir + req.New + "-part" + part
 		p.check("layout", "pass", "the member is partition %s of %s; the new disk gets the same partition table", part, oldWhole.Name)
-		p.size(member, nw)
+		// The whole table is copied, so the new disk must hold the old disk, not only the member.
+		p.size(oldWhole, nw)
 		p.step("command", "Save the old disk's partition table (read-only).", false, "sfdisk", "--dump", byIDDir+p.rep.Old.ByID)
 		p.step("command", "Write that table to the new disk (give the saved dump on standard input). The new disk's own table is replaced.", true, "sfdisk", byIDDir+req.New)
 	} else {

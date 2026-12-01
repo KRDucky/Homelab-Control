@@ -191,6 +191,10 @@ func (p *planner) candidate(byID string) *storageinfo.Node {
 		}
 	}
 	switch {
+	case slices.Contains(p.graph.Notes, storageinfo.NoteSignaturesNotProbed):
+		// No has-signature edge proves nothing until signatures were probed: an
+		// unmounted filesystem or array member has no edge or claim either.
+		p.check("new-unused", "fail", "on-disk signatures were not probed, so %s cannot be certified blank; probe storage first (needs storage.probe)", byID)
 	case n.Mountpoint != "":
 		p.check("new-unused", "fail", "%s is mounted at %s", byID, n.Mountpoint)
 	case len(used) > 0:

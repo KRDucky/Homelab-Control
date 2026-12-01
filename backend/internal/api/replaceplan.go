@@ -60,6 +60,17 @@ func (s *Server) handleReplacePlan(w http.ResponseWriter, r *http.Request, sess 
 		writeError(w, http.StatusServiceUnavailable, "storage_unavailable", "The storage inventory could not be read.")
 		return
 	}
+	// The planner certifies a blank disk only from probed signatures (lsblk
+	// through the read-only storage helper), as the Probe button does.
+	probeNote := ""
+	if sess.HasScope(auth.ScopeStorageProbe) && s.broker != nil {
+		var probe storageProbeResult
+		if err := s.broker.Call(r.Context(), "storage.probe", actorFor(sess), &probe); err == nil && probe.Code == "" {
+			mergeProbeSignatures(&g, probe.Blocks)
+		} else {
+			probeNote = "The storage probe did not answer, so the new disk could not be checked for signatures; try again in a minute."
+		}
+	}
 	facts := replaceplan.Facts{Graph: g}
 	reason := ""
 	switch req.Technology {
@@ -74,8 +85,10 @@ func (s *Server) handleReplacePlan(w http.ResponseWriter, r *http.Request, sess 
 		facts.Btrfs, reason = st.Report, st.Reason
 	}
 	report := replaceplan.Plan(req, facts)
-	if reason != "" {
-		report.Notes = append(report.Notes, reason)
+	for _, n := range []string{reason, probeNote} {
+		if n != "" {
+			report.Notes = append(report.Notes, n)
+		}
 	}
 	outcome := "rejected"
 	if report.OK {

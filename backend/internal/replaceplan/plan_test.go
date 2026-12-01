@@ -232,3 +232,40 @@ func TestUnknownTechnologyAndMissingReport(t *testing.T) {
 		t.Fatalf("%+v", r.Checks)
 	}
 }
+
+// The plan copies the old disk's whole partition table, so the new disk must
+// hold that table: compare it with the old whole disk, not the member.
+func TestMDPartitionMemberNeedsRoomForTheCopiedTable(t *testing.T) {
+	g := graph()
+	g.Nodes = append(g.Nodes,
+		disk("vdm", "virtio-oldmd", "OLDMD", 10*gib),
+		storageinfo.Node{ID: "part:vdm1", Kind: "partition", Name: "vdm1", SizeBytes: 1 * gib},
+		disk("vdn", "virtio-mid", "MID", 2*gib))
+	g.Edges = append(g.Edges, storageinfo.Edge{From: "disk:vdm", To: "part:vdm1", Kind: "contains"})
+	rep := &storagetools.MdReport{Arrays: []storagetools.MdArray{{
+		Device: "/dev/md5", Level: "raid1", State: "clean, degraded", RaidDevices: u(2), Active: u(1),
+		Members: []storagetools.MdMember{{State: "faulty", Device: "/dev/vdm1"}},
+	}}}
+	r := Plan(Request{Technology: TechMD, Target: "/dev/md5", Member: "/dev/vdm1", New: "virtio-mid"}, Facts{MD: rep, Graph: g})
+	if r.OK || status(r, "new-size") != "fail" {
+		t.Fatalf("a 2 GiB disk cannot take a 10 GiB disk's partition table: %+v", r.Checks)
+	}
+	// A disk as large as the old one fits, and the steps copy the table.
+	r = Plan(Request{Technology: TechMD, Target: "/dev/md5", Member: "/dev/vdm1", New: "virtio-newdisk"}, Facts{MD: rep, Graph: g})
+	if !r.OK || status(r, "new-size") != "pass" || !strings.Contains(strings.Join(commands(r), "|"), "sfdisk --dump /dev/disk/by-id/virtio-oldmd") {
+		t.Fatalf("%+v %q", r.Checks, commands(r))
+	}
+}
+
+func u(v uint64) *uint64 { return &v }
+
+// Without a signature probe, no edge or claim does not mean blank: a disk
+// with an unmounted filesystem has none either. The plan must not certify it.
+func TestCandidateIsNotBlankWithoutASignatureProbe(t *testing.T) {
+	g := graph()
+	g.Notes = append(g.Notes, storageinfo.NoteSignaturesNotProbed)
+	r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "virtio-newdisk"}, Facts{ZFS: zfsReport(t), Graph: g})
+	if r.OK || status(r, "new-unused") != "fail" {
+		t.Fatalf("%+v", r.Checks)
+	}
+}
