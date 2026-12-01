@@ -132,6 +132,8 @@ with `CAP_NET_ADMIN` in the host network namespace and no IP traffic. The broker
 chains, hooks, policies, rule counts) and passes `nft`'s own text through. On Debian and Ubuntu, ufw, firewalld
 and iptables-nft all keep their rules in nftables; iptables-legacy rules are not read. The package installs
 the helper but does not enable it. Without it, `live.available` is false with the reason.
+Disposable-VM end-to-end on Ubuntu 26.04.1 and Debian 13 with the Jenkins-built package passed 21/21 each
+([`evidence/m11/LIVE-RULESET.md`](evidence/m11/LIVE-RULESET.md)). Not M11 acceptance.
 
 ## M10 reverse proxy (Traefik): review note (2026-11-27; not M10 acceptance)
 
