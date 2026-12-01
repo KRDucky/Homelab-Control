@@ -170,8 +170,8 @@ func (p *planner) candidate(byID string) *storageinfo.Node {
 	}
 	p.rep.New = p.disk(n)
 	p.rep.New.ByID = byID
-	if n.Kind != "disk" {
-		p.check("new-whole-disk", "fail", "%s is a %s, not a whole disk", byID, n.Kind)
+	if n.Kind != storageinfo.KindBlock {
+		p.check("new-whole-disk", "fail", "%s is a %s device, not a whole disk", byID, n.Kind)
 		return n
 	}
 	if n.PersistentID == "" {
@@ -200,7 +200,7 @@ func (p *planner) candidate(byID string) *storageinfo.Node {
 	case len(used) > 0:
 		p.check("new-unused", "fail", "%s is not blank (%s); clear it deliberately first, this planner never wipes a disk", byID, strings.Join(slices.Compact(used), ", "))
 	default:
-		p.check("new-unused", "pass", "%s has no partitions, signatures, holders or mounts", byID)
+		p.check("new-unused", "pass", "lsblk shows no partitions, signatures, holders or mounts on %s; the disk itself is read again at review and before anything runs", byID)
 	}
 	return n
 }
@@ -222,7 +222,7 @@ func (p *planner) size(old, nw *storageinfo.Node) {
 // disk that contains a member partition).
 func (p *planner) oldDisk(member string) (*storageinfo.Node, *storageinfo.Node) {
 	m := p.node(member)
-	if m == nil || m.Kind == "disk" {
+	if m == nil || m.Kind == storageinfo.KindBlock {
 		return m, m
 	}
 	for _, e := range p.graph.Edges {

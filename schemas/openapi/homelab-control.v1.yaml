@@ -56,7 +56,7 @@ components:
       required: [username, scopes, csrf_token, version]
       properties:
         username: { type: string, pattern: '^[a-z_][a-z0-9_-]{0,31}$' }
-        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read] } }
+        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read] } }
         csrf_token: { type: string }
         version: { type: string }
         step_up_until: { type: string, format: date-time, description: 'When the password re-entry of this session (D-3) lapses; absent when there is none' }
@@ -157,6 +157,47 @@ components:
         exit_status: { type: integer, description: "smartctl exit bitmask (smartctl(8) RETURN VALUES)" }
         unavailable: { type: string, enum: [nvme-needs-cap-sys-admin], description: "The kernel refused the NVMe SMART/Health log, which it allows only with CAP_SYS_ADMIN (granted by the helper unit; seen when the installed unit or AppArmor profile is older)" }
         messages: { type: array, maxItems: 8, items: { type: string } }
+    ReplaceRequest:
+      type: object
+      additionalProperties: false
+      required: [technology, target, member, new]
+      properties:
+        technology: { type: string, enum: [zfs, md, btrfs] }
+        target: { type: string }
+        member: { type: string }
+        new: { type: string, description: The replacement disk's /dev/disk/by-id name. }
+        token: { type: string }
+        confirm_serial: { type: string }
+    ReplaceReview:
+      type: object
+      required: [report, commands, risk, step_up_required, confirm_serial, consequences]
+      properties:
+        report: { type: object, description: The plan from POST /storage/replace/plan, recomputed by the helper. }
+        commands: { type: array, items: { type: array, items: { type: string } } }
+        refused: { type: string }
+        risk: { type: string, enum: [destructive] }
+        step_up_required: { type: boolean }
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+        confirm_serial: { type: boolean, description: The apply needs the new disk's label serial typed in. }
+        consequences: { type: array, items: { type: string } }
+    ReplaceOutcome:
+      type: object
+      required: [operation_id, outcome, message, steps]
+      properties:
+        operation_id: { type: string }
+        outcome: { type: string, enum: [succeeded, failed, uncertain] }
+        message: { type: string }
+        recovery: { type: array, items: { type: string } }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [argv, exit_code]
+            properties:
+              argv: { type: array, items: { type: string } }
+              exit_code: { type: integer }
+              output: { type: string }
     ReplaceDisk:
       type: object
       description: The identity shown to a person so the drive label can be checked.
@@ -4272,6 +4313,68 @@ paths:
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Missing storage.partition, step-up required, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: The disk or layout changed since review, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/replace/review:
+    post:
+      summary: Review running a drive replacement (scope storage.replace). Nothing is run.
+      description: >
+        M9-2. The broker asks hc-storage-replace, which reads the storage
+        tools' reports and lsblk signatures afresh, re-plans, and returns the
+        plan and the exact commands (zpool replace; mdadm --add, --replace
+        --with, --remove; btrfs replace start -r). An accepted plan gets a
+        single-use plan token bound to a digest of the request, both disks'
+        identities and the commands. A refused plan has no token. A plan that
+        needs a partition table copied is refused. storage.read and the read
+        scopes do not grant this. The audit record is the technology.
+      security: [{ session: [] }]
+      x-required-scope: storage.replace
+      parameters:
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReplaceRequest' }
+      responses:
+        '200': { description: 'The review. token is absent when the plan is refused.', content: { application/json: { schema: { $ref: '#/components/schemas/ReplaceReview' } } } }
+        '400': { description: Malformed body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing storage.replace, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: The replacement helper (homelab-control-storage-replace.socket) is not enabled or did not answer, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/replace/apply:
+    post:
+      summary: Run a reviewed drive replacement (scope storage.replace; step-up and the new disk's typed serial).
+      description: >
+        Requires the plan token, a recent password re-entry and confirm_serial,
+        the new disk's label serial as typed by the person who checked the
+        label. hc-storage-replace re-plans from fresh evidence and runs the
+        commands only if the plan still passes, its digest equals the reviewed
+        one and the serial matches; the first failing command stops the run.
+        succeeded means every command exited 0; the rebuild then runs in the
+        background. A failure after an earlier command ran is uncertain. Not
+        retried; the new disk is overwritten.
+      security: [{ session: [] }]
+      x-required-scope: storage.replace
+      parameters:
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/ReplaceRequest' }
+                - type: object
+                  required: [token, confirm_serial]
+                  properties:
+                    token: { type: string }
+                    confirm_serial: { type: string }
+      responses:
+        '200': { description: The outcome and every command that ran., content: { application/json: { schema: { $ref: '#/components/schemas/ReplaceOutcome' } } } }
+        '400': { description: Malformed token, missing serial or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing storage.replace, step-up required, invalid token, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: Another replacement on this pool or array is in progress, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: The helper did not return a result; the replacement may have started, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/layout:
     get:
       summary: Stored manual drive-bay layout (M2-5 Stage A). Application state only; no collection or host access.

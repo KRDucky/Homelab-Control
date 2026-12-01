@@ -1,0 +1,66 @@
+[Unit]
+Description=Homelab Control drive replacement helper (zpool replace, mdadm, btrfs replace; opt-in)
+Requires=homelab-control-storage-replace.socket
+After=homelab-control-storage-replace.socket
+ConditionPathExists=/etc/homelab-control/storage-replace.enabled
+# Instances are started only by socket activation, never by hand.
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+# M9-2 (owner 2026-11-27, ADR 0008 Amendment 21). One request per connection:
+# re-plan from fresh tool output and lsblk signatures, read the new disk itself
+# (exclusive open, wipefs --no-act, sysfs, first and last MiB), then run only the
+# reviewed commands (replaceexec's closed grammar) when the digest and the
+# typed serial match. This is the only Homelab Control unit that writes to a
+# disk of a pool or array.
+ExecStart=/usr/lib/homelab-control/hc-storage-replace
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+Group=root
+# zpool, mdadm and btrfs need block devices read-write and the ZFS control
+# device; smartctl in the fresh probe reads SMART. device-mapper stays read-only.
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=block-sd rw
+DeviceAllow=block-blkext rw
+DeviceAllow=block-virtblk rw
+DeviceAllow=block-md rw
+DeviceAllow=block-device-mapper r
+DeviceAllow=/dev/zfs rw
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO
+AmbientCapabilities=CAP_SYS_ADMIN CAP_SYS_RAWIO
+NoNewPrivileges=yes
+# /usr, /boot and /etc read-only; zpool updates /etc/zfs/zpool.cache. Data
+# mounts stay writable: btrfs replace acts through the filesystem's mountpoint.
+ProtectSystem=full
+ReadWritePaths=-/etc/zfs
+PrivateTmp=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @swap @reboot @module @obsolete @debug @cpu-emulation @clock
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/etc/homelab-control -/var/lib/homelab-control -/var/log/homelab-control -/var/log/homelab-control-broker
+UMask=0077
+TimeoutStartSec=10min
+MemoryMax=256M
+TasksMax=32
+LimitCORE=0
+
+# No [Install] section: the helper cannot be enabled at boot.

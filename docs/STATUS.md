@@ -496,8 +496,15 @@ copies. It lists the procedure as
 the distribution's own commands: `zpool replace`; `mdadm --add` and `--replace --with`, or `--remove`
 then `--add` for a faulty member, with `sfdisk --dump` to copy a partition table; `btrfs replace start
 -r`. Every report has `executes: false` and every step `executable: false`. Nothing is run, and the
-Storage page panel has no button that runs anything. Running the procedure is the next checkpoint
-(M9-2: a helper write under ADR 0011, verified on virtual disks in disposable VMs). Tested with the real
+Storage page panel has no button that runs anything.
+
+**M9-2 (2026-12-01, ADR 0008 Amendment 21):** running the plan. `POST /api/v1/storage/replace/review` and
+`/apply` (scope `storage.replace`, not a default; apply needs step-up and the new disk's typed label serial)
+go through the broker to the opt-in helper `hc-storage-replace`, which re-plans from fresh tool output and
+`lsblk` signatures on every call and runs only the reviewed `zpool replace`, `mdadm` or `btrfs replace`
+commands (closed grammar, digest-bound plan token, first failure stops). The Storage page panel offers
+"Review running this replacement" to sessions with `storage.replace`. Copying a partition table for an md
+member that is a partition is not run. Tested with the real
 OpenZFS 2.4, mdadm 4.5 and btrfs-progs 6.17 fixtures of the storage-tools parsers; not VM-tested.
 
 ## M6 partition planner (first checkpoint; not acceptance)

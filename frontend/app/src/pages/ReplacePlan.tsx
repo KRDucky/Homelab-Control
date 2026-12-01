@@ -2,7 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import { useState } from 'react';
-import { ApiError, planReplacement, type ReplacePlanReport, type ReplacePlanRequest } from '../api';
+import {
+  ApiError,
+  applyReplacement,
+  planReplacement,
+  reviewReplacement,
+  stepUp,
+  type ReplaceOutcome,
+  type ReplacePlanReport,
+  type ReplacePlanRequest,
+  type ReplaceReview,
+} from '../api';
 import { formatBytes } from '../format';
 import type { StorageNode } from '../storageModel';
 
@@ -26,10 +36,13 @@ export function ReplacePlan({
   disk,
   csrf,
   onUnauthorized,
+  canRun = false,
 }: {
   disk: StorageNode;
   csrf: string;
   onUnauthorized: () => void;
+  /** The session has storage.replace (M9-2): offer to review and run the plan. */
+  canRun?: boolean;
 }) {
   const byID = (disk.identifiers ?? []).find((i) => i.kind === 'by-id')?.value;
   const [tech, setTech] = useState<ReplacePlanRequest['technology']>('zfs');
@@ -96,7 +109,7 @@ export function ReplacePlan({
         <label>
           {t.member} <input value={member} onChange={(e) => setMember(e.target.value)} required />
         </label>{' '}
-        <button type="submit" className="btn" disabled={busy}>
+        <button type="submit" disabled={busy}>
           Check plan
         </button>
       </form>
@@ -106,6 +119,14 @@ export function ReplacePlan({
         </p>
       )}
       {report && <ReplaceReport report={report} />}
+      {report?.ok && canRun && byID && (
+        <RunReplacement
+          key={JSON.stringify([tech, target, member, byID])}
+          request={{ technology: tech, target: target.trim(), member: member.trim(), new: byID }}
+          csrf={csrf}
+          onUnauthorized={onUnauthorized}
+        />
+      )}
     </details>
   );
 }
@@ -173,6 +194,156 @@ function ReplaceReport({ report }: { report: ReplacePlanReport }) {
           {n}
         </p>
       ))}
+    </div>
+  );
+}
+
+/**
+ * M9-2: review the plan with the helper, then run it after the new disk's label serial is typed and the
+ * password is entered again. The helper checks everything again before it runs anything.
+ */
+function RunReplacement({
+  request,
+  csrf,
+  onUnauthorized,
+}: {
+  request: ReplacePlanRequest;
+  csrf: string;
+  onUnauthorized: () => void;
+}) {
+  const [review, setReview] = useState<ReplaceReview | null>(null);
+  const [serial, setSerial] = useState('');
+  const [password, setPassword] = useState('');
+  const [outcome, setOutcome] = useState<ReplaceOutcome | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const fail = (e: unknown) => {
+    if (e instanceof ApiError && e.status === 401) onUnauthorized();
+    else setError(e instanceof Error ? e.message : String(e));
+  };
+  const doReview = async () => {
+    setBusy(true);
+    setError(null);
+    setOutcome(null);
+    try {
+      setReview(await reviewReplacement(csrf, request));
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const run = async () => {
+    if (!review?.token) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (review.step_up_required) await stepUp(password, csrf);
+      setOutcome(
+        await applyReplacement(csrf, { ...request, token: review.token, confirm_serial: serial.trim() }),
+      );
+      setReview(null);
+      setPassword('');
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="replace-run">
+      {!review && !outcome && (
+        <button type="button" disabled={busy} onClick={() => void doReview()}>
+          Review running this replacement
+        </button>
+      )}
+      {review && (
+        <div>
+          {review.refused ? (
+            <p className="banner" role="status">
+              The helper will not run this plan: {review.refused}.
+            </p>
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void run();
+              }}
+            >
+              <p>These commands will run, in order:</p>
+              <ol aria-label="Commands to run">
+                {review.commands.map((c, i) => (
+                  <li key={i}>
+                    <code>{c.join(' ')}</code>
+                  </li>
+                ))}
+              </ol>
+              <ul>
+                {review.consequences.map((c) => (
+                  <li key={c}>{c}</li>
+                ))}
+              </ul>
+              <label>
+                Type the serial printed on the new disk&apos;s label{' '}
+                <input
+                  value={serial}
+                  onChange={(e) => setSerial(e.target.value)}
+                  autoComplete="off"
+                  required
+                />
+              </label>{' '}
+              {review.step_up_required && (
+                <label>
+                  Password{' '}
+                  <input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                </label>
+              )}{' '}
+              <button type="submit" disabled={busy || serial.trim() === ''}>
+                Run replacement
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+      {outcome && (
+        <div role="status">
+          <p>
+            {outcome.outcome === 'succeeded'
+              ? 'Started.'
+              : outcome.outcome === 'failed'
+                ? 'Not run.'
+                : 'Uncertain.'}{' '}
+            {outcome.message}
+          </p>
+          {outcome.steps.length > 0 && (
+            <ol aria-label="Commands that ran">
+              {outcome.steps.map((s, i) => (
+                <li key={i}>
+                  <code>{s.argv.join(' ')}</code> exited {s.exit_code}
+                </li>
+              ))}
+            </ol>
+          )}
+          {(outcome.recovery ?? []).map((r) => (
+            <p key={r} className="banner" role="alert">
+              {r}
+            </p>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p className="banner" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

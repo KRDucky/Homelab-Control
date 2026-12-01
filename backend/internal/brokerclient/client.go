@@ -30,7 +30,10 @@ type Client struct {
 // They exceed the broker's own op timeout so the broker's answer (including
 // an "uncertain" outcome) is received rather than cut off.
 var opTimeouts = map[string]time.Duration{
-	"services.unit.apply": 75 * time.Second,
+	// M9-2: the replacement helper probes afresh on both calls (broker 2 min and 8 min).
+	"storage.replace.plan":  150 * time.Second,
+	"storage.replace.apply": 9 * time.Minute,
+	"services.unit.apply":   75 * time.Second,
 	// M2-3: plan 15 s and apply 55 s in the broker (revalidation including the
 	// boot-pull walk, the root template, read-back).
 	"services.enablement.plan":  20 * time.Second,

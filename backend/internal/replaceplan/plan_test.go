@@ -43,7 +43,7 @@ func mdReport(t *testing.T, file, dev string) *storagetools.MdReport {
 const gib = 1 << 30
 
 func disk(name, byID, serial string, size uint64) storageinfo.Node {
-	n := storageinfo.Node{ID: "disk:" + name, Kind: "disk", Name: name, SizeBytes: size, Identifiers: []storageinfo.Identifier{}}
+	n := storageinfo.Node{ID: "disk:" + name, Kind: storageinfo.KindBlock, Name: name, SizeBytes: size, Identifiers: []storageinfo.Identifier{}}
 	if serial != "" {
 		n.PersistentID = "serial:" + serial
 		n.Identifiers = append(n.Identifiers, storageinfo.Identifier{Kind: storageinfo.KindSerial, Value: serial})
@@ -267,5 +267,25 @@ func TestCandidateIsNotBlankWithoutASignatureProbe(t *testing.T) {
 	r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "virtio-newdisk"}, Facts{ZFS: zfsReport(t), Graph: g})
 	if r.OK || status(r, "new-unused") != "fail" {
 		t.Fatalf("%+v", r.Checks)
+	}
+}
+
+// The planner must accept the whole-disk nodes the real inventory builds
+// (storageinfo.Collect gives them Kind "block"), not only hand-made graphs.
+// VM finding 2026-12-01: every plan said "virtio-... is a block, not a whole disk".
+func TestPlanAcceptsTheInventorysWholeDiskNodes(t *testing.T) {
+	g := storageinfo.Build([]storageinfo.Block{
+		{Name: "vdb", DeviceNumber: "252:16", Kind: "block", Serial: "OLDVDB", ByID: []string{"virtio-oldvdb"}, SizeBytes: 10 * gib},
+		{Name: "vdc", DeviceNumber: "252:32", Kind: "block", Serial: "OLDVDC", ByID: []string{"virtio-oldvdc"}, SizeBytes: 10 * gib},
+		{Name: "vdx", DeviceNumber: "252:48", Kind: "block", Serial: "NEWDISK", ByID: []string{"virtio-newdisk"}, SizeBytes: 20 * gib},
+		{Name: "vdz", DeviceNumber: "252:64", Kind: "block", Serial: "USED", ByID: []string{"virtio-used"}, SizeBytes: 20 * gib},
+		{Name: "vdz1", DeviceNumber: "252:65", Kind: "partition", Parent: "252:64", SizeBytes: 20 * gib},
+	}, nil)
+	rep := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "virtio-newdisk"}, Facts{Graph: g, ZFS: zfsReport(t)})
+	if status(rep, "new-whole-disk") == "fail" || status(rep, "new-identity") != "pass" || status(rep, "new-size") != "pass" {
+		t.Fatalf("%+v", rep.Checks)
+	}
+	if rep := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "virtio-used"}, Facts{Graph: g, ZFS: zfsReport(t)}); status(rep, "new-unused") != "fail" {
+		t.Fatalf("a disk with a partition is not blank: %+v", rep.Checks)
 	}
 }
