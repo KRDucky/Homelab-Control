@@ -94,10 +94,12 @@ func TestApplyRunsTheReviewedCommand(t *testing.T) {
 
 func TestApplyRefusesAndRunsNothing(t *testing.T) {
 	cases := map[string]func(w *world, r *replaceexec.Request){
-		"changed state":       func(w *world, r *replaceexec.Request) { r.Digest = strings.Repeat("0", 64) },
-		"wrong serial":        func(w *world, r *replaceexec.Request) { r.ConfirmSerial = "OLD" },
-		"no serial":           func(w *world, r *replaceexec.Request) { r.ConfirmSerial = "" },
-		"disk now in use":     func(w *world, r *replaceexec.Request) { w.blocks = append(w.blocks, storagetools.BlockDevice{KName: "vdx", FSType: "ext4", UUID: "9"}) },
+		"changed state": func(w *world, r *replaceexec.Request) { r.Digest = strings.Repeat("0", 64) },
+		"wrong serial":  func(w *world, r *replaceexec.Request) { r.ConfirmSerial = "OLD" },
+		"no serial":     func(w *world, r *replaceexec.Request) { r.ConfirmSerial = "" },
+		"disk now in use": func(w *world, r *replaceexec.Request) {
+			w.blocks = append(w.blocks, storagetools.BlockDevice{KName: "vdx", FSType: "ext4", UUID: "9"})
+		},
 		"signatures unprobed": func(w *world, r *replaceexec.Request) { w.blocks = nil },
 		"disk too small":      func(w *world, r *replaceexec.Request) { w.newSize = 1 << 30 },
 		"unknown technology":  func(w *world, r *replaceexec.Request) { r.Plan.Technology = "lvm" },
