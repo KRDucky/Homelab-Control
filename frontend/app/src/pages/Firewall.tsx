@@ -124,7 +124,9 @@ function LivePanel({ v }: { v: LiveRuleset }) {
         <>
           <p>
             From <code>nft list ruleset</code>
-            {v.nftVersion ? ` (nftables ${v.nftVersion})` : ''}: {v.tables.length} tables, {v.rules} rules.
+            {v.nftVersion ? ` (nftables ${v.nftVersion})` : ''}
+            {/* An oversized ruleset is not summarized: no tables does not mean an empty ruleset. */}
+            {v.truncated && v.tables.length === 0 ? '.' : `: ${v.tables.length} tables, ${v.rules} rules.`}
             ufw, firewalld and iptables-nft all keep their rules here; rules made with iptables-legacy are not
             shown.
           </p>

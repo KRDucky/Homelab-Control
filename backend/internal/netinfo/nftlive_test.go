@@ -77,3 +77,21 @@ func TestLiveFromProbe(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 }
+
+// A ruleset whose nft -j output is over the helper's cap is readable but too
+// large to summarize: it is reported as truncated, never as unavailable.
+func TestLiveFromProbeReportsAnOversizedRulesetAsTruncated(t *testing.T) {
+	j, _ := os.ReadFile("testdata/nft-ruleset.json")
+	txt, _ := os.ReadFile("testdata/nft-ruleset.txt")
+	// What the helper sends when nft -j passed the cap: no JSON, the flag, and the text.
+	l := LiveFromProbe(NetProbeResult{Version: 1, JSONTruncated: true, Truncated: true, Text: string(txt)}, nil)
+	if !l.Available || !l.Truncated || len(l.Tables) != 0 || !strings.Contains(l.Text, "chain input") ||
+		len(l.Errors) == 0 || !strings.Contains(l.Errors[0], "too large") {
+		t.Fatalf("%+v", l)
+	}
+	// An older helper that still sends cut-off JSON with truncated set is not "unavailable" either.
+	l = LiveFromProbe(NetProbeResult{Version: 1, JSON: string(j[:len(j)/2]), Truncated: true, Text: string(txt)}, nil)
+	if !l.Available || !l.Truncated || l.Reason != "" {
+		t.Fatalf("cut-off JSON: %+v", l)
+	}
+}

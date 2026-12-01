@@ -22,11 +22,14 @@ type NetProbeRequest struct {
 type NetProbeResult struct {
 	Version int `json:"version"`
 	// Unavailable is set when nft could not be found or run; the outputs are then empty.
-	Unavailable string   `json:"unavailable,omitempty"`
-	JSON        string   `json:"json,omitempty"`
-	Text        string   `json:"text,omitempty"`
-	Truncated   bool     `json:"truncated,omitempty"`
-	Errors      []string `json:"errors,omitempty"`
+	Unavailable string `json:"unavailable,omitempty"`
+	JSON        string `json:"json,omitempty"`
+	Text        string `json:"text,omitempty"`
+	Truncated   bool   `json:"truncated,omitempty"`
+	// JSONTruncated: nft -j output passed the cap, so JSON is empty (cut-off
+	// JSON cannot be parsed). Text is still sent, cut at its own cap.
+	JSONTruncated bool     `json:"jsonTruncated,omitempty"`
+	Errors        []string `json:"errors,omitempty"`
 }
 
 // LiveRuleset is the kernel's current nftables ruleset as `nft` reports it.
@@ -158,8 +161,15 @@ func LiveFromProbe(res NetProbeResult, probeErr error) *LiveRuleset {
 	case unavailable != "":
 		return none(cleanText(unavailable, 300))
 	}
+	// nft -j output over the helper's cap was read but cannot be summarized:
+	// truncated, not unavailable. An older helper sent it cut off instead.
+	oversized := LiveRuleset{Available: true, Source: liveSource, Tables: []LiveTable{}, Truncated: true,
+		Errors: []string{"the ruleset is too large to summarize (nft -j output is over 1 MiB); only the start of nft's text is shown"}}
 	live, err := ParseNftJSON([]byte(jsonOut))
-	if err != nil {
+	switch {
+	case res.JSONTruncated, err != nil && truncated:
+		live = oversized
+	case err != nil:
 		return none(err.Error())
 	}
 	if len(text) > maxTextBytes {

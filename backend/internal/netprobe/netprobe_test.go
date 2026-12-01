@@ -58,8 +58,8 @@ func TestRunReportsUnavailableAndFailure(t *testing.T) {
 func TestRunMarksLargeOutputTruncated(t *testing.T) {
 	lookup, _ := fakeNft(t, `head -c 1100000 /dev/zero | tr '\0' 'x'`)
 	res := Run(context.Background(), lookup)
-	if !res.Truncated || len(res.JSON) != MaxOutput {
-		t.Fatalf("truncated=%v len=%d", res.Truncated, len(res.JSON))
+	if !res.Truncated || !res.JSONTruncated || res.JSON != "" || len(res.Text) != MaxOutput {
+		t.Fatalf("truncated=%v jsonTruncated=%v json=%d text=%d", res.Truncated, res.JSONTruncated, len(res.JSON), len(res.Text))
 	}
 }
 
@@ -71,5 +71,14 @@ func TestUnmarshalRequestIsClosed(t *testing.T) {
 		if _, err := UnmarshalRequest([]byte(bad)); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
+	}
+}
+
+// Cut-off JSON cannot be parsed, so the helper sends none and says so.
+func TestRunNeverSendsPartialJSON(t *testing.T) {
+	lookup, _ := fakeNft(t, `if [ "$1" = -j ]; then head -c 1100000 /dev/zero | tr '\0' 'x'; else echo 'table inet filter {'; fi`)
+	res := Run(context.Background(), lookup)
+	if res.JSON != "" || !res.JSONTruncated || !res.Truncated || !strings.HasPrefix(res.Text, "table inet filter") {
+		t.Fatalf("json=%d jsonTruncated=%v truncated=%v text=%q", len(res.JSON), res.JSONTruncated, res.Truncated, res.Text)
 	}
 }

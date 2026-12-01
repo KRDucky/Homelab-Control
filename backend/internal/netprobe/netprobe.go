@@ -77,7 +77,12 @@ func Run(ctx context.Context, lookup func([]string) (string, error)) Result {
 		res.Unavailable = "nft -j list ruleset failed: " + err.Error()
 		return res
 	}
-	res.JSON, res.Truncated = out, trunc
+	if trunc {
+		// Cut-off JSON cannot be parsed; send none and say why.
+		res.JSONTruncated, res.Truncated = true, true
+	} else {
+		res.JSON = out
+	}
 	out, trunc, err = run(ctx, nft, textArgs)
 	if err != nil {
 		res.Errors = append(res.Errors, "nft list ruleset failed: "+err.Error())

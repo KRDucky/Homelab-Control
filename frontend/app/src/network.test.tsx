@@ -298,6 +298,27 @@ describe('Firewall page', () => {
     expect(screen.queryAllByRole('button')).toHaveLength(0);
   });
 
+  it('does not report zero tables for a ruleset too large to summarize', async () => {
+    vi.mocked(getFirewall).mockResolvedValue({
+      ...ufw,
+      live: {
+        available: true,
+        source: 'live kernel ruleset (nft list ruleset)',
+        rules: 0,
+        truncated: true,
+        errors: [
+          "the ruleset is too large to summarize (nft -j output is over 1 MiB); only the start of nft's text is shown",
+        ],
+        text: 'table inet filter {\n',
+        tables: [],
+      },
+    });
+    render(<Firewall csrf="t" onUnauthorized={onUnauthorized} />);
+    expect(await screen.findByText(/too large to summarize/)).toBeTruthy();
+    expect(screen.getByText(/not all of it is shown/)).toBeTruthy();
+    expect(screen.queryByText(/0 tables/)).toBeNull();
+  });
+
   it('says how to enable the live ruleset helper when it is off', async () => {
     vi.mocked(getFirewall).mockResolvedValue({
       ...ufw,

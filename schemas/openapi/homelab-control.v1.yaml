@@ -2098,7 +2098,9 @@ components:
             Live kernel nftables ruleset. On Debian and Ubuntu, ufw, firewalld
             and iptables-nft keep their rules in nftables, so this is the live
             state of the active backend. Rules made with iptables-legacy are not
-            included. text is nft's own rendering, capped at 256 KiB.
+            included. text is nft's own rendering, capped at 256 KiB. A ruleset whose
+            nft -j output is over 1 MiB is available and truncated, with tables empty and
+            an error saying it is too large to summarize.
           required: [available, source, tables, rules, text, truncated, errors]
           properties:
             available: { type: boolean }
