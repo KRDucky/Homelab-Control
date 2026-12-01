@@ -59,6 +59,11 @@ SystemCallErrorNumber=EPERM
 InaccessiblePaths=-/etc/homelab-control -/var/lib/homelab-control -/var/log/homelab-control -/var/log/homelab-control-broker
 UMask=0077
 TimeoutStartSec=10min
+# btrfs replace start (without -B) daemonizes: a child process does the whole
+# copy inside its ioctl, and killing it cancels the replace. When the helper
+# exits, stop only the helper; that child finishes under this unit's sandbox
+# and limits. zpool and mdadm leave no process behind (the kernel rebuilds).
+KillMode=process
 MemoryMax=256M
 TasksMax=32
 LimitCORE=0

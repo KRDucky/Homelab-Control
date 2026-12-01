@@ -729,7 +729,11 @@ func TestStorageReplaceHelperConfined(t *testing.T) {
 	}
 	for _, want := range []string{"CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO", "NoNewPrivileges=yes", "DevicePolicy=closed",
 		"PrivateNetwork=yes", "IPAddressDeny=any", "ProtectSystem=full",
-		"ConditionPathExists=/etc/homelab-control/storage-replace.enabled", "RefuseManualStart=yes"} {
+		"ConditionPathExists=/etc/homelab-control/storage-replace.enabled", "RefuseManualStart=yes",
+		// btrfs replace start (without -B) daemonizes a child that does the
+		// copy inside its ioctl; killing it cancels the replace (VM finding
+		// 2026-12-01: "canceled ... at 0.0%"). Only the main process is stopped.
+		"KillMode=process"} {
 		if !lines[want] {
 			t.Errorf("hc-storage-replace unit lacks %q", want)
 		}
