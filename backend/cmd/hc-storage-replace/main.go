@@ -26,6 +26,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -122,6 +123,10 @@ func handle(ctx context.Context, req replaceexec.Request, d deps) replaceexec.Re
 	}
 	facts := replaceplan.Facts{Graph: g, ZFS: tech.ZFS, MD: tech.Md, Btrfs: tech.Btrfs}
 	res.Report = replaceplan.Plan(req.Plan, facts)
+	// Say why a report or signatures are missing instead of only failing.
+	for _, e := range append(append([]string{}, full.Errors...), tech.Errors...) {
+		res.Report.Notes = append(res.Report.Notes, "Storage tools: "+e)
+	}
 	// lsblk alone never certifies the new disk blank: read the disk itself.
 	if res.Report.New != nil && res.Report.New.Node != "" {
 		replaceplan.ApplyDeviceEvidence(&res.Report, d.inspect(ctx, res.Report.New.Node))
@@ -166,7 +171,26 @@ func probe(ctx context.Context, scope string) storagetools.Result {
 	if err := storageprobe.ResolveToolPaths(); err != nil {
 		return storagetools.Result{Version: storagetools.ProtocolVersion, Errors: []string{err.Error()}}
 	}
-	return storageprobe.Run(ctx, storagetools.Request{Version: storagetools.ProtocolVersion, Scope: scope})
+	return probeWith(ctx, scope, storageprobe.Run, storageprobe.MinRunInterval())
+}
+
+// probeWith runs one scoped probe. storageprobe admits one Run per interval
+// in a process and the helper probes twice per request, so a refusal for
+// that reason is retried once after the interval.
+func probeWith(ctx context.Context, scope string, runProbe func(context.Context, storagetools.Request) storagetools.Result, interval time.Duration) storagetools.Result {
+	req := storagetools.Request{Version: storagetools.ProtocolVersion, Scope: scope}
+	res := runProbe(ctx, req)
+	if !slices.Contains(res.Errors, storageprobe.RateLimited) {
+		return res
+	}
+	t := time.NewTimer(interval + interval/10)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return res
+	case <-t.C:
+	}
+	return runProbe(ctx, req)
 }
 
 // run executes one grammar-checked argv with a trusted binary, a fixed
