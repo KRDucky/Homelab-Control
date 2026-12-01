@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"homelab-control/backend/internal/broker/proto"
 	"net/http"
 	"strings"
 	"testing"
@@ -33,9 +34,9 @@ func replaceHarness(t *testing.T, scopes []string) *harness {
 	h := harnessWith(t, fb, scopes)
 	h.srv.storageCollect = func(context.Context) (storageinfo.Graph, error) {
 		return storageinfo.Graph{Nodes: []storageinfo.Node{
-			{ID: "d:vdb", Kind: "disk", Name: "vdb", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
+			{ID: "d:vdb", Kind: storageinfo.KindBlock, Name: "vdb", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
 				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "OLD"}}},
-			{ID: "d:vdx", Kind: "disk", Name: "vdx", SizeBytes: 20 << 30, PersistentID: "serial:NEW",
+			{ID: "d:vdx", Kind: storageinfo.KindBlock, Name: "vdx", SizeBytes: 20 << 30, PersistentID: "serial:NEW",
 				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "NEW"}, {Kind: "by-id", Value: "virtio-NEW"}}},
 		}, Notes: []string{storageinfo.NoteSignaturesNotProbed}}, nil
 	}
@@ -115,9 +116,9 @@ func TestReplacePlanFindsTheNewDiskThroughTheProbesByIDLinks(t *testing.T) {
 	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead, auth.ScopeStorageProbe})
 	h.srv.storageCollect = func(context.Context) (storageinfo.Graph, error) {
 		return storageinfo.Graph{Nodes: []storageinfo.Node{
-			{ID: "d:vdb", Kind: "disk", Name: "vdb", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
+			{ID: "d:vdb", Kind: storageinfo.KindBlock, Name: "vdb", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
 				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "OLD"}}},
-			{ID: "d:vdx", Kind: "disk", Name: "vdx", SizeBytes: 20 << 30, PersistentID: "serial:NEW",
+			{ID: "d:vdx", Kind: storageinfo.KindBlock, Name: "vdx", SizeBytes: 20 << 30, PersistentID: "serial:NEW",
 				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "NEW"}}},
 		}, Notes: []string{storageinfo.NoteSignaturesNotProbed}}, nil
 	}
@@ -130,5 +131,37 @@ func TestReplacePlanFindsTheNewDiskThroughTheProbesByIDLinks(t *testing.T) {
 	var rep replaceplan.Report
 	if err := json.Unmarshal(rr.Body.Bytes(), &rep); err != nil || !rep.OK {
 		t.Fatalf("%d ok=%v %+v", rr.Code, rep.OK, rep.Checks)
+	}
+}
+
+// The broker allows one full probe per 30 s. A second plan inside that
+// window must reuse the last probe, not lose the by-id names and signatures
+// (VM finding 2026-12-01: the next plan said "no disk named ... is present").
+func TestReplacePlanReusesARecentProbeWhenRateLimited(t *testing.T) {
+	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead, auth.ScopeStorageProbe})
+	h.srv.storageCollect = func(context.Context) (storageinfo.Graph, error) {
+		return storageinfo.Graph{Nodes: []storageinfo.Node{
+			{ID: "d:vdb", Kind: storageinfo.KindBlock, Name: "vdb", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
+				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "OLD"}}},
+			{ID: "d:vdx", Kind: storageinfo.KindBlock, Name: "vdx", SizeBytes: 20 << 30, PersistentID: "serial:NEW",
+				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "NEW"}}},
+		}, Notes: []string{storageinfo.NoteSignaturesNotProbed}}, nil
+	}
+	fb := h.srv.broker.(*fakeBroker)
+	fb.results["storage.probe"] = storageProbeResult{
+		Blocks: []storagetools.BlockDevice{{KName: "vdb", FSType: "zfs_member", UUID: "123"}, {KName: "vdx"}},
+		ByID:   map[string][]string{"vdx": {"virtio-NEW"}},
+	}
+	body := `{"technology":"zfs","target":"tank","member":"vdb","new":"virtio-NEW"}`
+	for i, limited := range []bool{false, true} {
+		if limited {
+			fb.errs = map[string]error{}
+			fb.errs["storage.probe"] = &proto.Error{Code: proto.CodeRateLimited, Message: "storage probe rate-limited; retry shortly"}
+		}
+		rr := h.do("POST", "/api/v1/storage/replace/plan", body, packagesHeaders(h))
+		var rep replaceplan.Report
+		if err := json.Unmarshal(rr.Body.Bytes(), &rep); err != nil || !rep.OK {
+			t.Fatalf("plan %d: %d ok=%v %+v %v", i, rr.Code, rep.OK, rep.Checks, rep.Notes)
+		}
 	}
 }

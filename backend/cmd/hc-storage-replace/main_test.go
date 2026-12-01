@@ -52,9 +52,9 @@ func (w *world) deps(t *testing.T) deps {
 		},
 		graph: func(context.Context) (storageinfo.Graph, error) {
 			return storageinfo.Graph{Notes: []string{storageinfo.NoteSignaturesNotProbed}, Nodes: []storageinfo.Node{
-				{ID: "d:vdb", Kind: "disk", Name: "vdb", DeviceNumber: "252:16", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
+				{ID: "d:vdb", Kind: storageinfo.KindBlock, Name: "vdb", DeviceNumber: "252:16", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
 					Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "OLD"}}},
-				{ID: "d:vdx", Kind: "disk", Name: "vdx", DeviceNumber: "252:48", SizeBytes: w.newSize, PersistentID: "serial:NEW1",
+				{ID: "d:vdx", Kind: storageinfo.KindBlock, Name: "vdx", DeviceNumber: "252:48", SizeBytes: w.newSize, PersistentID: "serial:NEW1",
 					Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "NEW1"}, {Kind: "by-id", Value: "virtio-NEW1"}}},
 			}}, nil
 		},

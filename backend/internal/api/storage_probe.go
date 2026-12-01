@@ -7,12 +7,15 @@ package api
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/broker/proto"
 	"homelab-control/backend/internal/storageinfo"
 	"homelab-control/backend/internal/storagetools"
 )
@@ -75,6 +78,9 @@ func (s *Server) handleStorageProbe(w http.ResponseWriter, r *http.Request, sess
 		_ = s.auditLog("storage.probe", sess.Username, r, "unavailable", "")
 		brokerError(w, err)
 		return
+	}
+	if probe.Code == "" {
+		s.lastProbe.put(probe)
 	}
 	// A typed helper refusal is an HTTP 503, not a 200 with graph.status.
 	if probe.Code == "device_policy_unresolved" {
@@ -159,4 +165,46 @@ func statusRank(s string) int {
 	default:
 		return 0 // "ok" and empty
 	}
+}
+
+// probeCache holds the last successful full probe. The broker allows one full
+// probe per 30 s (it wakes disks for SMART), so a replacement plan made right
+// after another plan or the Probe button would otherwise lose the by-id names
+// and signatures.
+type probeCache struct {
+	mu  sync.Mutex
+	at  time.Time
+	res storageProbeResult
+}
+
+// probeReuseWindow bounds how old a reused probe may be. The plan is advisory:
+// hc-storage-replace probes and reads the new disk itself before anything runs.
+const probeReuseWindow = 2 * time.Minute
+
+func (c *probeCache) put(res storageProbeResult) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.at, c.res = time.Now(), res
+}
+
+func (c *probeCache) recent() (storageProbeResult, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.res, !c.at.IsZero() && time.Since(c.at) < probeReuseWindow
+}
+
+// probeForPlan runs the full probe for a replacement plan. When the broker
+// rate-limits it, the last successful probe is reused if it is recent.
+func (s *Server) probeForPlan(ctx context.Context, sess *auth.Session) (storageProbeResult, bool) {
+	var probe storageProbeResult
+	err := s.broker.Call(ctx, "storage.probe", actorFor(sess), &probe)
+	if err == nil && probe.Code == "" {
+		s.lastProbe.put(probe)
+		return probe, true
+	}
+	var pe *proto.Error
+	if errors.As(err, &pe) && pe.Code == proto.CodeRateLimited {
+		return s.lastProbe.recent()
+	}
+	return storageProbeResult{}, false
 }

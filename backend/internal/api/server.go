@@ -77,6 +77,8 @@ type Config struct {
 
 // Server wires handlers, sessions and collectors.
 type Server struct {
+	// lastProbe is the last successful full storage probe (see probeForPlan).
+	lastProbe         probeCache
 	traefik           traefikclient.Helper
 	traefikDynamicDir string
 	composeApplyDir   string
