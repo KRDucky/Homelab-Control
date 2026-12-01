@@ -4,9 +4,9 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Graphify impact review of the commit under test (Jenkins "graphify" stage, ci/README.md).
+"""Graphify impact review of the commit under test, run locally before a pull request.
 
-    python3 ci/graphify_review.py --base REV --out DIR [--expect SHA]
+    python3 scripts/graphify_review.py --base REV --out DIR [--expect SHA]
 
 Indexes the checked-out commit (HEAD, without compat/) with Graphify's AST extraction, which needs
 no model and no network, and lists for every file changed since --base the definitions in it, the
