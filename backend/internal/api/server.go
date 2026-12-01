@@ -302,6 +302,9 @@ func (s *Server) routes() {
 	s.handle("POST /api/v1/storage/plan/dry-run", auth.ScopeStorageRead, s.handlePartitionDryRun)
 	// M9: guided drive replacement plan (read-only; runs nothing).
 	s.handle("POST /api/v1/storage/replace/plan", auth.ScopeStorageRead, s.handleReplacePlan)
+	// M9-2: review and run a replacement (storage.replace; apply needs step-up).
+	s.handle("POST /api/v1/storage/replace/review", auth.ScopeStorageReplace, s.handleReplaceReview)
+	s.handle("POST /api/v1/storage/replace/apply", auth.ScopeStorageReplace, s.handleReplaceApply)
 	s.handle("POST /api/v1/storage/partition/plan", auth.ScopeStoragePartition, s.handlePartitionApplyPlan)
 	s.handle("POST /api/v1/storage/partition/apply", auth.ScopeStoragePartition, s.handlePartitionApplyApply)
 	s.handle("GET /api/v1/files/roots", auth.ScopeFilesRead, s.handleFilesRoots)

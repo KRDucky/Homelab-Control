@@ -634,3 +634,37 @@ network namespace.
   view covers the active backend. Rules made with iptables-legacy are not read. Nothing writes a rule.
 - **Guards:** `internal/netprobe/` is added to the exec allowlist; `TestNetProbeHelperConfined` pins the unit
   and forbids network client imports; the helper may not link broker packages.
+
+## Amendment 21 (2026-12-01, M9-2, owner-authorized): guided drive replacement through hc-storage-replace
+
+The owner authorized M9 on 2026-11-27 ("For M9 create the code and build it"). Amendment 20 is the M11
+live-ruleset helper (PR #205).
+
+- **Helper:** `hc-storage-replace`, socket-activated (`homelab-control-storage-replace.socket`, root-only
+  `0600`, `Accept=yes`, `MaxConnections=1`), opt-in through `/etc/homelab-control/storage-replace.enabled`,
+  not enabled by the package, no `[Install]` on the service. One closed `replaceexec.Request`.
+- **Fresh evidence on every call:** the helper runs the storage tools through `storageprobe` (`lsblk` for
+  on-disk signatures, and `zpool status`, `mdadm --detail` or the Btrfs reports), collects the storage graph
+  and re-runs the M9-1 planner. It never trusts a plan it is handed.
+- **Review → plan token:** a review returns the plan, the commands and a digest of the request, both disks'
+  identities and the commands. The broker (`storage.replace.plan`, scope `storage.replace`, not a default)
+  mints a single-use plan token bound to that digest. A refused plan gets no token.
+- **Apply:** `storage.replace.apply` needs the token, a recent password re-entry and the new disk's label
+  serial typed by the person who checked it. The broker takes the per-target lock
+  `storage-replace:<technology>:<target>` and journals intent and outcome. The helper re-plans and runs only
+  when the plan still passes, its digest equals the reviewed one and the serial matches.
+- **Closed grammar:** `zpool replace <pool> <vdev> /dev/disk/by-id/<new>`; `mdadm /dev/md<X> --add
+  /dev/disk/by-id/<new>`, `--remove /dev/<member>`, `--replace /dev/<member> --with /dev/disk/by-id/<new>`;
+  `btrfs replace start -r /dev/<member> /dev/disk/by-id/<new> /<mountpoint>`. No force flag, no shell. Tools
+  pass the root-owned-binary check. Each command has a 2-minute timeout; the first non-zero exit stops the
+  run. All exit 0 is `succeeded` (the rebuild then runs in the background); a failure after an earlier
+  command ran is `uncertain` with recovery guidance; a refusal is `failed` with nothing run. Not retried.
+- **Not run:** copying a partition table for an md member that is a partition (a pipe of two `sfdisk`
+  commands); the plan says to do it by hand first.
+- **Unit:** read-write on `block-sd`, `block-blkext`, `block-virtblk`, `block-md` and `/dev/zfs`,
+  `block-device-mapper` read-only, no character devices, no mknod; `CAP_SYS_ADMIN CAP_SYS_RAWIO`;
+  `ProtectSystem=full` with `/etc/zfs` writable (`zpool.cache`); data mounts writable (btrfs replace acts
+  through the mountpoint); no network. No AppArmor profile (owner stance).
+- **Guards:** `cmd/hc-storage-replace/` is in the exec allowlist; `TestStorageReplaceHelperConfined` pins the
+  unit; the helper and `replaceexec` may not link broker packages; the op registry and admission tables
+  list both ops.

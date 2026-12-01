@@ -161,6 +161,11 @@ const (
 	// DefaultScopes and implied by nothing, including storage.read and
 	// ext4.format.
 	ScopeStoragePartition = "storage.partition"
+	// ScopeStorageReplace allows storage.replace plan/apply (M9-2): running a
+	// reviewed zpool replace, mdadm or btrfs replace through
+	// hc-storage-replace. It overwrites the new disk. Not in DefaultScopes and
+	// implied by nothing, including storage.read and the read scopes.
+	ScopeStorageReplace = "storage.replace"
 	// ScopeMdadmRead allows the read-only Linux software RAID inventory:
 	// /proc/mdstat array lines and mdadm binary presence, with no writes, no
 	// broker ops, and no mdadm execution. Not in DefaultScopes and implied by
@@ -202,6 +207,7 @@ var KnownScopes = map[string]bool{
 	ScopeStorageRead:            true,
 	ScopeStorageProbe:           true,
 	ScopeStoragePartition:       true,
+	ScopeStorageReplace:         true,
 	ScopeSystemRead:             true,
 	ScopeServicesRead:           true,
 	ScopeHardwareRead:           true,

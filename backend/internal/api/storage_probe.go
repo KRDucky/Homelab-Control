@@ -103,26 +103,9 @@ func (s *Server) handleStorageProbe(w http.ResponseWriter, r *http.Request, sess
 	writeJSON(w, http.StatusOK, storageResponse{CollectedAt: collectedAt, ReadOnly: true, Graph: g})
 }
 
-// mergeProbeSignatures folds lsblk FSTYPE/UUID into the graph as signature
-// nodes, claims and has-signature edges (consistent with storageinfo.Build).
+// mergeProbeSignatures is storageinfo.MergeProbedSignatures (kept as a name for the callers here).
 func mergeProbeSignatures(g *storageinfo.Graph, blocks []storagetools.BlockDevice) {
-	sigs := make(map[string]storageinfo.Signature, len(blocks))
-	for _, b := range blocks {
-		if b.FSType != "" && b.UUID != "" {
-			sigs[b.KName] = storageinfo.Signature{FSType: b.FSType, UUID: b.UUID}
-		}
-	}
-	storageinfo.MergeSignatures(g, sigs, "lsblk")
-	if len(blocks) == 0 {
-		return
-	}
-	notes := g.Notes[:0]
-	for _, n := range g.Notes {
-		if n != storageinfo.NoteSignaturesNotProbed {
-			notes = append(notes, n)
-		}
-	}
-	g.Notes = notes
+	storageinfo.MergeProbedSignatures(g, blocks)
 }
 
 // addProbeLVM decodes the helper's pvs/lvs --readonly reports. They are

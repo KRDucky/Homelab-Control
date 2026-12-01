@@ -1,0 +1,20 @@
+[Unit]
+Description=Homelab Control drive replacement helper socket (opt-in)
+# Opt-in marker shipped by the package; remove it to turn the helper off.
+ConditionPathExists=/etc/homelab-control/storage-replace.enabled
+
+[Socket]
+ListenStream=/run/homelab-control/storage-replace.sock
+Accept=yes
+MaxConnections=1
+SocketMode=0600
+SocketUser=root
+SocketGroup=root
+DirectoryMode=0755
+RemoveOnStop=yes
+
+# The package does not enable the socket. An administrator enables it with
+#   systemctl enable --now homelab-control-storage-replace.socket
+# Each accepted connection starts one helper instance.
+[Install]
+WantedBy=sockets.target

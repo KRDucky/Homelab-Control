@@ -768,6 +768,41 @@ export interface ReplacePlanRequest {
   new: string;
 }
 
+export interface ReplaceReview {
+  report: ReplacePlanReport;
+  commands: string[][];
+  /** Why the helper will not run this plan; there is no token then. */
+  refused?: string;
+  risk: 'destructive';
+  step_up_required: boolean;
+  token?: string;
+  expires_at?: string;
+  /** The apply needs the new disk's label serial typed in. */
+  confirm_serial: boolean;
+  consequences: string[];
+}
+
+export interface ReplaceOutcome {
+  operation_id: string;
+  outcome: 'succeeded' | 'failed' | 'uncertain';
+  message: string;
+  steps: { argv: string[]; exit_code: number; output?: string }[];
+  recovery?: string[];
+}
+
+/** M9-2: review running a replacement. storage.replace. The helper re-plans; nothing runs. */
+export function reviewReplacement(csrf: string, body: ReplacePlanRequest): Promise<ReplaceReview> {
+  return postJSON<ReplaceReview>('/api/v1/storage/replace/review', csrf, body);
+}
+
+/** M9-2: run a reviewed replacement. storage.replace, step-up and the typed serial. */
+export function applyReplacement(
+  csrf: string,
+  body: ReplacePlanRequest & { token: string; confirm_serial: string },
+): Promise<ReplaceOutcome> {
+  return postJSON<ReplaceOutcome>('/api/v1/storage/replace/apply', csrf, body);
+}
+
 /** Plan a drive replacement. storage.read plus zfs.read, mdadm.read or btrfs.read. Runs nothing. */
 export function planReplacement(csrf: string, body: ReplacePlanRequest): Promise<ReplacePlanReport> {
   return postJSON<ReplacePlanReport>('/api/v1/storage/replace/plan', csrf, body);

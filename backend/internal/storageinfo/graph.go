@@ -436,3 +436,27 @@ func OverlapClaims(g Graph) bool {
 	}
 	return false
 }
+
+// MergeProbedSignatures folds lsblk FSTYPE/UUID into the graph as signature
+// nodes, claims and has-signature edges, and drops NoteSignaturesNotProbed
+// once the probe listed block devices. hc-api's Probe and hc-storage-replace
+// both use it, so both certify "blank" from the same evidence.
+func MergeProbedSignatures(g *Graph, blocks []storagetools.BlockDevice) {
+	sigs := make(map[string]Signature, len(blocks))
+	for _, b := range blocks {
+		if b.FSType != "" && b.UUID != "" {
+			sigs[b.KName] = Signature{FSType: b.FSType, UUID: b.UUID}
+		}
+	}
+	MergeSignatures(g, sigs, "lsblk")
+	if len(blocks) == 0 {
+		return
+	}
+	notes := g.Notes[:0]
+	for _, n := range g.Notes {
+		if n != NoteSignaturesNotProbed {
+			notes = append(notes, n)
+		}
+	}
+	g.Notes = notes
+}

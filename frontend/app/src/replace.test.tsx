@@ -115,4 +115,78 @@ describe('drive replacement plan', () => {
     render(<ReplacePlan disk={{ ...disk, identifiers: [] }} csrf="c" onUnauthorized={() => {}} />);
     expect(screen.getByText(/no \/dev\/disk\/by-id name/)).toBeTruthy();
   });
+
+  it('reviews and runs the plan only with storage.replace, the typed serial and the password', async () => {
+    const plan = {
+      ok: true,
+      executes: false,
+      checks: [],
+      steps: [],
+      new: { node: 'vdx', serial: 'NEW1', by_id: 'virtio-NEW1' },
+      notes: [],
+    };
+    const token = 'hcp1.abc.' + 'A'.repeat(43);
+    const calls: [string, unknown][] = [];
+    const fetchMock = vi.fn((path: string, init: RequestInit) => {
+      calls.push([path, init.body ? JSON.parse(init.body as string) : null]);
+      if (path.endsWith('/replace/plan')) return reply(plan);
+      if (path.endsWith('/replace/review'))
+        return reply({
+          report: plan,
+          commands: [['zpool', 'replace', 'tank', 'vdb', '/dev/disk/by-id/virtio-NEW1']],
+          risk: 'destructive',
+          step_up_required: true,
+          confirm_serial: true,
+          token,
+          consequences: ['The new disk is overwritten.'],
+        });
+      if (path.endsWith('/auth/step-up')) return reply({ step_up_until: '2026-12-01T00:00:00Z' });
+      return reply({
+        operation_id: 'op-1',
+        outcome: 'succeeded',
+        message: 'The replacement started.',
+        steps: [{ argv: ['zpool', 'replace'], exit_code: 0 }],
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(<ReplacePlan disk={disk} csrf="c" onUnauthorized={() => {}} canRun />);
+    fireEvent.change(screen.getByLabelText('Pool name'), { target: { value: 'tank' } });
+    fireEvent.change(screen.getByLabelText('Device as zpool status names it'), { target: { value: 'vdb' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check plan' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review running this replacement' }));
+    expect(await screen.findByText('zpool replace tank vdb /dev/disk/by-id/virtio-NEW1')).toBeTruthy();
+    const run = screen.getByRole('button', { name: 'Run replacement' }) as HTMLButtonElement;
+    expect(run.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText(/serial printed on the new disk/), { target: { value: 'NEW1' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
+    fireEvent.click(run);
+    expect(await screen.findByText(/The replacement started/)).toBeTruthy();
+    expect(calls.map((c) => c[0])).toEqual([
+      '/api/v1/storage/replace/plan',
+      '/api/v1/storage/replace/review',
+      '/api/v1/auth/step-up',
+      '/api/v1/storage/replace/apply',
+    ]);
+    expect(calls[3]?.[1]).toEqual({
+      technology: 'zfs',
+      target: 'tank',
+      member: 'vdb',
+      new: 'virtio-NEW1',
+      token,
+      confirm_serial: 'NEW1',
+    });
+  });
+
+  it('does not offer to run without storage.replace', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => reply({ ok: true, executes: false, checks: [], steps: [], notes: [] })),
+    );
+    render(<ReplacePlan disk={disk} csrf="c" onUnauthorized={() => {}} />);
+    fireEvent.change(screen.getByLabelText('Pool name'), { target: { value: 'tank' } });
+    fireEvent.change(screen.getByLabelText('Device as zpool status names it'), { target: { value: 'vdb' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check plan' }));
+    expect(await screen.findByText(/The checks pass/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Review running this replacement' })).toBeNull();
+  });
 });

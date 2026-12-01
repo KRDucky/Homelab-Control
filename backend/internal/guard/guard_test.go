@@ -39,7 +39,8 @@ var forbiddenCalls = map[string]bool{
 // allowedExecRoots lists the only directories allowed to execute programs.
 // Adding an entry requires security review (ADR 0008).
 // internal/netprobe/: the M11 hc-net-probe helper runs only nft -j list ruleset and nft list ruleset.
-var allowedExecRoots = []string{"internal/broker/runner/", "internal/storageprobe/", "cmd/hc-mergerfs-apply/", "internal/netprobe/"}
+// cmd/hc-storage-replace/: the M9-2 helper runs only replaceexec.ValidArgv commands.
+var allowedExecRoots = []string{"internal/broker/runner/", "internal/storageprobe/", "cmd/hc-mergerfs-apply/", "internal/netprobe/", "cmd/hc-storage-replace/"}
 
 func TestNoProcessExecution(t *testing.T) {
 	root, err := filepath.Abs("../..")
@@ -231,6 +232,8 @@ func TestStorageProbeNoLinkPrivilegedCode(t *testing.T) {
 		"homelab-control/backend/internal/aptapply",
 		"homelab-control/backend/cmd/hc-net-probe",
 		"homelab-control/backend/internal/netprobe",
+		"homelab-control/backend/cmd/hc-storage-replace",
+		"homelab-control/backend/internal/replaceexec",
 	} {
 		visited := map[string]bool{}
 		queue := []string{start}
@@ -693,6 +696,50 @@ func TestNetProbeHelperConfined(t *testing.T) {
 	for l := range lines {
 		if strings.HasPrefix(l, "ReadWritePaths=") || strings.HasPrefix(l, "PrivateNetwork=") || strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "[Install]") {
 			t.Errorf("hc-net-probe unit must not set %s", l)
+		}
+	}
+}
+
+// TestStorageReplaceHelperConfined pins the M9-2 helper unit: read-write only
+// on the reviewed block-device classes and /dev/zfs (never mknod, never a
+// character device), CAP_SYS_ADMIN and CAP_SYS_RAWIO only, no network, opt-in,
+// socket-activated only. The helper imports no network client.
+func TestStorageReplaceHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-storage-replace", "homelab-control/backend/internal/replaceexec"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "net", "net/http", "syscall/js", "plugin":
+				t.Errorf("%s imports %s", p, imp)
+			}
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-storage-replace@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{"CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO", "NoNewPrivileges=yes", "DevicePolicy=closed",
+		"PrivateNetwork=yes", "IPAddressDeny=any", "ProtectSystem=full",
+		"ConditionPathExists=/etc/homelab-control/storage-replace.enabled", "RefuseManualStart=yes"} {
+		if !lines[want] {
+			t.Errorf("hc-storage-replace unit lacks %q", want)
+		}
+	}
+	allowed := map[string]bool{"DeviceAllow=block-sd rw": true, "DeviceAllow=block-blkext rw": true, "DeviceAllow=block-virtblk rw": true,
+		"DeviceAllow=block-md rw": true, "DeviceAllow=block-device-mapper r": true, "DeviceAllow=/dev/zfs rw": true}
+	for l := range lines {
+		if strings.HasPrefix(l, "DeviceAllow=") && !allowed[l] {
+			t.Errorf("unreviewed device rule: %s", l)
+		}
+		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") {
+			t.Errorf("hc-storage-replace unit must not set %s", l)
 		}
 	}
 }

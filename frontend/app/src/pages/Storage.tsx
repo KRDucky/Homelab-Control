@@ -528,6 +528,7 @@ export function Storage({
               disk={current}
               csrf={csrf}
               onUnauthorized={onUnauthorized}
+              canRun={scopes.includes('storage.replace')}
             />
           )}
           <dl className="facts">

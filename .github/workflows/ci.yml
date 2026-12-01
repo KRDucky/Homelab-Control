@@ -92,6 +92,7 @@ jobs:
             build/hc-mergerfs-apply
             build/hc-apt-apply
             build/hc-net-probe
+            build/hc-storage-replace
             build/hlctl
             build/SHA256SUMS
             build/*.deb
