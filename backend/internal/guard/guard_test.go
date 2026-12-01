@@ -397,6 +397,8 @@ var sfdiskTemplateFiles = map[string]bool{
 	"internal/partplan/readback.go": true,
 	// Names sfdisk in a printed md replacement step; it runs nothing.
 	"internal/replaceplan/tech.go": true,
+	// Names sfdisk only to refuse the partition-table copy step.
+	"internal/replaceexec/replaceexec.go": true,
 }
 
 func TestSfdiskTemplateConfined(t *testing.T) {

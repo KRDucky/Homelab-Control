@@ -90,6 +90,10 @@ type Env struct {
 	// MergerFSApply overrides the socket helper in tests. Production dials
 	// mergerfs-apply.sock. The broker never executes mergerfs or snapraid sync.
 	MergerFSApply func(ctx context.Context, req mergerfsapply.Request) (mergerfsapply.Result, error)
+	// ReplaceHelper overrides the hc-storage-replace socket helper in tests.
+	// Production dials storage-replace.sock. The broker never runs zpool,
+	// mdadm or btrfs itself.
+	ReplaceHelper func(ctx context.Context, req replaceexec.Request) (replaceexec.Result, error)
 	// AptApply overrides the hc-apt-apply socket helper in tests. Production
 	// dials apt-apply.sock. The broker never writes APT files itself.
 	AptApply func(ctx context.Context, req aptapply.Request) (aptapply.Result, error)
@@ -289,6 +293,17 @@ func Registry() map[string]Op {
 		// MergerFS writes go to the opt-in helper socket. The broker does not
 		// mount and does not run snapraid sync/scrub/fix. mergerfs.read does
 		// not grant these. configure and maintain do not grant each other.
+		// M9-2 guided drive replacement (owner 2026-11-27; ADR 0008 Amendment
+		// 21). storage.replace is not a default and is not implied by any read
+		// scope. hc-storage-replace re-plans and runs the reviewed commands.
+		{Name: "storage.replace.plan", Scope: "storage.replace", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlPlan,
+			Description: "Review a drive replacement (zpool replace, mdadm, btrfs replace) through hc-storage-replace. Nothing is run",
+			Handle:      replacePlan, AuditArgs: replaceAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-replace:<technology>:<target>"}},
+		{Name: "storage.replace.apply", Scope: "storage.replace", Privilege: PrivNone, Timeout: 8 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Run a reviewed drive replacement through hc-storage-replace after the checks pass again and the new disk's serial is typed",
+			Handle:      replaceApply, AuditArgs: replaceAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-replace:<technology>:<target>"}},
 		{Name: "mergerfs.pool.plan", Scope: "mergerfs.configure", Privilege: PrivNone, Timeout: 10 * time.Second, Admission: AdmissionControlPlan,
 			Description: "Review mounting existing directories or saving an fstab line and snapraid.conf. Nothing is changed",
 			Handle:      mergerfsPlan(mergerfsPoolPlan), AuditArgs: mergerfsAuditArgs,
