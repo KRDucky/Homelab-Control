@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"homelab-control/backend/internal/auth"
 	"homelab-control/backend/internal/replaceplan"
@@ -184,5 +185,72 @@ func TestReplaceLocateNamesTheFailingDisksPool(t *testing.T) {
 		if rr := h.do("POST", "/api/v1/storage/replace/locate", body, packagesHeaders(h)); rr.Code != 400 {
 			t.Errorf("%s: %d", body, rr.Code)
 		}
+	}
+}
+
+// probeScript answers storage.probe from a script and everything else from
+// the fake broker.
+type probeScript struct {
+	*fakeBroker
+	answers []func(out any) error
+	calls   int
+}
+
+func (p *probeScript) Call(ctx context.Context, op string, actor proto.Actor, out any) error {
+	if op != "storage.probe" {
+		return p.fakeBroker.Call(ctx, op, actor, out)
+	}
+	p.calls++
+	a := p.answers[min(p.calls, len(p.answers))-1]
+	return a(out)
+}
+
+// The guided swap plans seconds after the new drive appears, within the
+// broker's 30 s probe window. A reused probe taken before the drive was
+// inserted has no by-id name for it, so the plan must wait for a fresh probe
+// instead of failing "probe storage first".
+func TestReplacePlanWaitsForAProbeThatSeesTheNewDisk(t *testing.T) {
+	oldEvery, oldFor := probeRetryEvery, probeRetryFor
+	probeRetryEvery, probeRetryFor = time.Millisecond, time.Second
+	defer func() { probeRetryEvery, probeRetryFor = oldEvery, oldFor }()
+
+	h := replaceHarness(t, []string{auth.ScopeStorageRead, auth.ScopeZFSRead, auth.ScopeStorageProbe})
+	inserted := false
+	h.srv.storageCollect = func(context.Context) (storageinfo.Graph, error) {
+		nodes := []storageinfo.Node{{ID: "d:vdb", Kind: storageinfo.KindBlock, Name: "vdb", SizeBytes: 10 << 30, PersistentID: "serial:OLD",
+			Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "OLD"}}}}
+		if inserted {
+			nodes = append(nodes, storageinfo.Node{ID: "d:vdx", Kind: storageinfo.KindBlock, Name: "vdx", SizeBytes: 20 << 30, PersistentID: "serial:NEW",
+				Identifiers: []storageinfo.Identifier{{Kind: storageinfo.KindSerial, Value: "NEW"}}})
+		}
+		return storageinfo.Graph{Nodes: nodes, Notes: []string{storageinfo.NoteSignaturesNotProbed}}, nil
+	}
+	answer := func(res storageProbeResult) func(any) error {
+		return func(out any) error {
+			b, _ := json.Marshal(res)
+			return json.Unmarshal(b, out)
+		}
+	}
+	limited := func(any) error {
+		return &proto.Error{Code: proto.CodeRateLimited, Message: "storage probe rate-limited; retry shortly"}
+	}
+	before := storageProbeResult{Blocks: []storagetools.BlockDevice{{KName: "vdb", FSType: "zfs_member", UUID: "1"}}, ByID: map[string][]string{"vdb": {"virtio-OLD"}}}
+	after := storageProbeResult{Blocks: []storagetools.BlockDevice{{KName: "vdb", FSType: "zfs_member", UUID: "1"}, {KName: "vdx"}},
+		ByID: map[string][]string{"vdb": {"virtio-OLD"}, "vdx": {"virtio-NEW"}}}
+	ps := &probeScript{fakeBroker: h.srv.broker.(*fakeBroker), answers: []func(any) error{answer(before), limited, limited, answer(after)}}
+	h.srv.broker = ps
+
+	// The guide's lookup probes first (the drive is not in yet).
+	if rr := h.do("POST", "/api/v1/storage/replace/locate", `{"disk":"vdb"}`, packagesHeaders(h)); rr.Code != 200 {
+		t.Fatalf("locate %d", rr.Code)
+	}
+	inserted = true
+	rr := h.do("POST", "/api/v1/storage/replace/plan", `{"technology":"zfs","target":"tank","member":"vdb","new":"serial:NEW"}`, packagesHeaders(h))
+	var rep replaceplan.Report
+	if err := json.Unmarshal(rr.Body.Bytes(), &rep); err != nil || !rep.OK || rep.New == nil || rep.New.ByID != "virtio-NEW" {
+		t.Fatalf("%d ok=%v %+v notes=%q", rr.Code, rep.OK, rep.Checks, rep.Notes)
+	}
+	if ps.calls != 4 {
+		t.Fatalf("probe calls %d, want 4 (one, then two refusals, then a fresh probe)", ps.calls)
 	}
 }

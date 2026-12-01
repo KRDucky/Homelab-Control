@@ -59,7 +59,7 @@ func (s *Server) handleReplaceLocate(w http.ResponseWriter, r *http.Request, ses
 	resp := replaceLocateResponse{Memberships: []replaceplan.Membership{}, Notes: []string{}}
 	// Pools often name members by /dev/disk/by-id, which only the probe sees.
 	if sess.HasScope(auth.ScopeStorageProbe) && s.broker != nil {
-		if probe, ok := s.probeForPlan(r.Context(), sess); ok {
+		if probe, ok := s.probeForPlan(r.Context(), sess, g); ok {
 			mergeProbe(&g, probe)
 		} else {
 			resp.Notes = append(resp.Notes, "The storage probe did not answer, so members named by /dev/disk/by-id may be missed; try again in a minute.")

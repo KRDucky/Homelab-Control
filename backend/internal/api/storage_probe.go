@@ -181,6 +181,13 @@ type probeCache struct {
 // hc-storage-replace probes and reads the new disk itself before anything runs.
 const probeReuseWindow = 2 * time.Minute
 
+// probeRetryEvery and probeRetryFor bound the wait for a fresh probe when
+// the reused one is stale (test seams).
+var (
+	probeRetryEvery = 3 * time.Second
+	probeRetryFor   = 35 * time.Second
+)
+
 func (c *probeCache) put(res storageProbeResult) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -194,17 +201,46 @@ func (c *probeCache) recent() (storageProbeResult, bool) {
 }
 
 // probeForPlan runs the full probe for a replacement plan. When the broker
-// rate-limits it, the last successful probe is reused if it is recent.
-func (s *Server) probeForPlan(ctx context.Context, sess *auth.Session) (storageProbeResult, bool) {
-	var probe storageProbeResult
-	err := s.broker.Call(ctx, "storage.probe", actorFor(sess), &probe)
-	if err == nil && probe.Code == "" {
-		s.lastProbe.put(probe)
-		return probe, true
+// rate-limits it, the last successful probe is reused if it is recent and
+// lists every whole disk in g. A drive inserted since that probe has no by-id
+// name in it, so the call then waits (up to probeRetryFor) for a fresh probe.
+func (s *Server) probeForPlan(ctx context.Context, sess *auth.Session, g storageinfo.Graph) (storageProbeResult, bool) {
+	deadline := time.Now().Add(probeRetryFor)
+	for {
+		var probe storageProbeResult
+		err := s.broker.Call(ctx, "storage.probe", actorFor(sess), &probe)
+		if err == nil && probe.Code == "" {
+			s.lastProbe.put(probe)
+			return probe, true
+		}
+		var pe *proto.Error
+		if !errors.As(err, &pe) || pe.Code != proto.CodeRateLimited {
+			return storageProbeResult{}, false
+		}
+		if cached, ok := s.lastProbe.recent(); ok && coversDisks(cached, g) {
+			return cached, true
+		}
+		if time.Now().After(deadline) {
+			return storageProbeResult{}, false
+		}
+		select {
+		case <-ctx.Done():
+			return storageProbeResult{}, false
+		case <-time.After(probeRetryEvery):
+		}
 	}
-	var pe *proto.Error
-	if errors.As(err, &pe) && pe.Code == proto.CodeRateLimited {
-		return s.lastProbe.recent()
+}
+
+// coversDisks reports whether a probe listed every whole disk of g.
+func coversDisks(p storageProbeResult, g storageinfo.Graph) bool {
+	seen := make(map[string]bool, len(p.Blocks))
+	for _, b := range p.Blocks {
+		seen[b.KName] = true
 	}
-	return storageProbeResult{}, false
+	for _, n := range g.Nodes {
+		if n.Kind == storageinfo.KindBlock && !seen[n.Name] {
+			return false
+		}
+	}
+	return true
 }

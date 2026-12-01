@@ -64,7 +64,7 @@ func (s *Server) handleReplacePlan(w http.ResponseWriter, r *http.Request, sess 
 	// through the read-only storage helper), as the Probe button does.
 	probeNote := ""
 	if sess.HasScope(auth.ScopeStorageProbe) && s.broker != nil {
-		if probe, ok := s.probeForPlan(r.Context(), sess); ok {
+		if probe, ok := s.probeForPlan(r.Context(), sess, g); ok {
 			mergeProbe(&g, probe)
 		} else {
 			probeNote = "The storage probe did not answer, so the new disk could not be checked for signatures; try again in a minute."
