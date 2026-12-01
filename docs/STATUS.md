@@ -501,11 +501,15 @@ Storage page panel has no button that runs anything.
 **M9-2 (2026-12-01, ADR 0008 Amendment 21):** running the plan. `POST /api/v1/storage/replace/review` and
 `/apply` (scope `storage.replace`, not a default; apply needs step-up and the new disk's typed label serial)
 go through the broker to the opt-in helper `hc-storage-replace`, which re-plans from fresh tool output and
-`lsblk` signatures on every call and runs only the reviewed `zpool replace`, `mdadm` or `btrfs replace`
-commands (closed grammar, digest-bound plan token, first failure stops). The Storage page panel offers
+`lsblk` signatures on every call, reads the new disk itself (exclusive open, `wipefs --no-act`, sysfs, first
+and last MiB) so `lsblk` alone never certifies it blank, and runs only the reviewed `zpool replace`, `mdadm`
+or `btrfs replace` commands (closed grammar, digest-bound plan token, first failure stops). The Storage page panel offers
 "Review running this replacement" to sessions with `storage.replace`. Copying a partition table for an md
 member that is a partition is not run. Tested with the real
-OpenZFS 2.4, mdadm 4.5 and btrfs-progs 6.17 fixtures of the storage-tools parsers; not VM-tested.
+OpenZFS 2.4, mdadm 4.5 and btrfs-progs 6.17 fixtures of the storage-tools parsers, and end to end on
+disposable VMs with the installed CI build (#210 at `1b98a8bd`): Ubuntu 26.04 31/31 (md, Btrfs, ZFS) and
+Debian 13 27/27 (md, Btrfs), including a disk `lsblk` called blank that was refused
+(`docs/evidence/m9/REPLACE.md`). Validated, not owner-accepted.
 
 ## M6 partition planner (first checkpoint; not acceptance)
 
