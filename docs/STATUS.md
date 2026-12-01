@@ -514,8 +514,11 @@ stays in), confirm the new drive's label serial, review and run the replacement,
 old drive by its serial and its manual bay, if assigned. It waits until the drive is gone. A drive that disappears when it must stay in raises an
 alarm at once. `POST /api/v1/storage/replace/locate` (storage.read) finds the pool, array or filesystem a
 disk serves, and the plan accepts the new disk by its persistent identity. The guide needs a free bay or port
-for the new drive; swapping in the same bay (old drive removed first) is not covered yet. Unit and
-component-flow tested; not VM-tested.
+for the new drive; swapping in the same bay (old drive removed first) is not covered yet. VM-tested
+end to end with real hot-plug (the new disk attached live at "insert", the old one detached live at "remove")
+on Ubuntu 26.04 (md, Btrfs, ZFS: 37/37) and Debian 13 (md, Btrfs: 26/26) at `6eb9b8a9`; evidence in
+`docs/evidence/m9/GUIDED.md`. The browser UI itself was exercised by component-flow tests, not in a browser on
+the VMs. Not M9 acceptance.
 
 ## M6 partition planner (first checkpoint; not acceptance)
 
