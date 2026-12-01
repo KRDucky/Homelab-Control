@@ -7,7 +7,9 @@
 //
 // Every call re-plans from fresh evidence: the storage tools' own reports
 // (zpool status, mdadm --detail or the Btrfs reports, and lsblk for on-disk
-// signatures, all through storageprobe) and the storage graph. A review
+// signatures, all through storageprobe) and the storage graph, and the new
+// disk is read directly (inspect.go: exclusive open, wipefs --no-act, sysfs,
+// its first and last MiB), so lsblk alone never certifies it blank. A review
 // returns the plan and the digest of its commands. An apply re-plans, and runs
 // the commands only when the plan is still accepted, its digest equals the
 // reviewed one and the typed serial is the new disk's label serial. Each
@@ -45,6 +47,9 @@ var toolCandidates = map[string][]string{
 	"zpool": {"/usr/sbin/zpool", "/sbin/zpool"},
 	"mdadm": {"/usr/sbin/mdadm", "/sbin/mdadm"},
 	"btrfs": {"/usr/bin/btrfs", "/bin/btrfs", "/usr/sbin/btrfs", "/sbin/btrfs"},
+	// wipefs runs only as "wipefs --no-act --json /dev/<new disk>" (inspect.go);
+	// it is not in replaceexec's grammar, so no reviewed command can call it.
+	"wipefs": {"/usr/sbin/wipefs", "/sbin/wipefs"},
 }
 
 // deps is the helper's I/O, replaced in tests.
@@ -52,10 +57,15 @@ type deps struct {
 	probe func(ctx context.Context, scope string) storagetools.Result
 	graph func(ctx context.Context) (storageinfo.Graph, error)
 	run   func(ctx context.Context, argv []string) (int, string, error)
+	// inspect reads the new disk itself (exclusive open, wipefs, sysfs, data).
+	inspect func(ctx context.Context, kname string) replaceplan.DeviceEvidence
 }
 
 func main() {
 	d := deps{probe: probe, graph: func(ctx context.Context) (storageinfo.Graph, error) { return storageinfo.Collect(ctx, "/") }, run: run}
+	d.inspect = func(ctx context.Context, kname string) replaceplan.DeviceEvidence {
+		return inspectDisk(ctx, kname, run)
+	}
 	if err := serve(os.Stdin, os.Stdout, d); err != nil {
 		fmt.Fprintln(os.Stderr, "hc-storage-replace:", err)
 		os.Exit(1)
@@ -112,6 +122,10 @@ func handle(ctx context.Context, req replaceexec.Request, d deps) replaceexec.Re
 	}
 	facts := replaceplan.Facts{Graph: g, ZFS: tech.ZFS, MD: tech.Md, Btrfs: tech.Btrfs}
 	res.Report = replaceplan.Plan(req.Plan, facts)
+	// lsblk alone never certifies the new disk blank: read the disk itself.
+	if res.Report.New != nil && res.Report.New.Node != "" {
+		replaceplan.ApplyDeviceEvidence(&res.Report, d.inspect(ctx, res.Report.New.Node))
+	}
 	cmds, err := replaceexec.Commands(res.Report)
 	switch {
 	case !res.Report.OK:

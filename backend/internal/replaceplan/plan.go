@@ -200,7 +200,7 @@ func (p *planner) candidate(byID string) *storageinfo.Node {
 	case len(used) > 0:
 		p.check("new-unused", "fail", "%s is not blank (%s); clear it deliberately first, this planner never wipes a disk", byID, strings.Join(slices.Compact(used), ", "))
 	default:
-		p.check("new-unused", "pass", "%s has no partitions, signatures, holders or mounts", byID)
+		p.check("new-unused", "pass", "lsblk shows no partitions, signatures, holders or mounts on %s; the disk itself is read again at review and before anything runs", byID)
 	}
 	return n
 }

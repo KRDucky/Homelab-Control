@@ -32,6 +32,8 @@ type world struct {
 	exit    int
 	blocks  []storagetools.BlockDevice
 	newSize uint64
+	ev      replaceplan.DeviceEvidence
+	read    []string
 }
 
 // fakes serve the real OpenZFS 2.4 fixture (pool tank: mirror vdb, vdc), a
@@ -59,6 +61,10 @@ func (w *world) deps(t *testing.T) deps {
 		run: func(_ context.Context, argv []string) (int, string, error) {
 			w.ran = append(w.ran, argv)
 			return w.exit, "", nil
+		},
+		inspect: func(_ context.Context, kname string) replaceplan.DeviceEvidence {
+			w.read = append(w.read, kname)
+			return w.ev
 		},
 	}
 }
@@ -143,4 +149,49 @@ func TestServeReadsOneClosedRequest(t *testing.T) {
 	if err := serve(strings.NewReader(strings.Repeat(" ", maxRequestBytes+1)), &out, w.deps(t)); err == nil {
 		t.Fatal("oversized request accepted")
 	}
+}
+
+// lsblk (the udev database) can miss a signature: an md 1.0 or ZFS label at
+// the end of the disk, a stale udev cache, or a disk held by device-mapper.
+// The helper reads the new disk itself and refuses on any direct evidence,
+// even when lsblk says the disk is blank.
+func TestTheNewDiskIsReadDirectlyNotOnlyThroughLsblk(t *testing.T) {
+	for name, ev := range map[string]replaceplan.DeviceEvidence{
+		"signature lsblk missed": {Signatures: []string{"linux_raid_member@0x4fffe000"}},
+		"busy":                   {Busy: true},
+		"partition":              {Partitions: []string{"vdx1"}},
+		"holder":                 {Holders: []string{"dm-0"}},
+		"unreadable":             {Err: "open: permission denied"},
+	} {
+		w := newWorld()
+		w.ev = ev
+		res := review(t, w)
+		if res.Refused == "" || res.Digest != "" || len(w.read) != 1 || w.read[0] != "vdx" {
+			t.Fatalf("%s: refused=%q digest=%q read=%v", name, res.Refused, res.Digest, w.read)
+		}
+		dig := review(t, newWorld()).Digest
+		w = newWorld()
+		w.ev = ev
+		res = handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeApply, Plan: plan, Digest: dig, ConfirmSerial: "NEW1"}, w.deps(t))
+		if res.Refused == "" || len(w.ran) != 0 {
+			t.Fatalf("%s: apply ran %v (refused %q)", name, w.ran, res.Refused)
+		}
+	}
+	w := newWorld()
+	w.ev = replaceplan.DeviceEvidence{DataAtEnds: true}
+	if res := review(t, w); res.Refused != "" || !hasCheck(res.Report, "new-blank-direct", "warn") {
+		t.Fatalf("leftover data without a signature is a warning: %q %+v", res.Refused, res.Report.Checks)
+	}
+	if res := review(t, newWorld()); !hasCheck(res.Report, "new-blank-direct", "pass") {
+		t.Fatalf("a blank disk passes the direct check: %+v", res.Report.Checks)
+	}
+}
+
+func hasCheck(r replaceplan.Report, id, status string) bool {
+	for _, c := range r.Checks {
+		if c.ID == id && c.Status == status {
+			return true
+		}
+	}
+	return false
 }

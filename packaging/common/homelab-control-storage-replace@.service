@@ -9,7 +9,8 @@ RefuseManualStart=yes
 [Service]
 Type=oneshot
 # M9-2 (owner 2026-11-27, ADR 0008 Amendment 21). One request per connection:
-# re-plan from fresh tool output and lsblk signatures, then run only the
+# re-plan from fresh tool output and lsblk signatures, read the new disk itself
+# (exclusive open, wipefs --no-act, sysfs, first and last MiB), then run only the
 # reviewed commands (replaceexec's closed grammar) when the digest and the
 # typed serial match. This is the only Homelab Control unit that writes to a
 # disk of a pool or array.
