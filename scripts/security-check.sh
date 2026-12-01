@@ -5,14 +5,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Basic security gate run by `make security` and CI. Fails on any finding.
-# CI mode (GitHub Actions, or HC_CI=1 as the Jenkinsfile sets it): every scanner must be installed
+# CI mode (GitHub Actions): every scanner must be installed
 # and the RustSec database is fetched, so no check is skipped. Locally a missing tool is skipped.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 fail=0
 cur=""
 step() { cur="$*"; printf '\n== %s\n' "$*"; }
-ci_mode() { [ -n "${GITHUB_ACTIONS:-}${HC_CI:-}" ]; }
+ci_mode() { [ -n "${GITHUB_ACTIONS:-}" ]; }
 # skipped TOOL: a skip locally, a failure in CI mode.
 skipped() {
   if ci_mode; then echo "FAIL: $1 must be installed in CI"; bad "$1 not installed"

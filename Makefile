@@ -64,11 +64,8 @@ build: frontend backend
 
 test: test-go test-rust test-frontend test-release
 
-# GO_TEST_FLAGS and VITEST_FLAGS add report files in CI (ci/README.md); both are empty by default.
-GO_TEST_FLAGS ?=
-VITEST_FLAGS ?=
 test-go:
-	cd backend && $(GO) test -count=1 -cover $(GO_TEST_FLAGS) ./...
+	cd backend && $(GO) test -count=1 -cover ./...
 
 # Rust unit and fixture tests, including the Go golden digest vectors.
 test-rust:
@@ -79,7 +76,7 @@ test-retention-xcheck:
 	tests/retention/go-cross-check.sh $(OUT)/hc-audit-retention $(OUT)/hlctl
 
 test-frontend: deps
-	cd frontend/app && npm test -- $(VITEST_FLAGS)
+	cd frontend/app && npm test
 	node --test sdk/theme/tdk.test.mjs
 	node --test sdk/plugin/tdk.test.mjs
 	node --test scripts/build-extensions.test.mjs
