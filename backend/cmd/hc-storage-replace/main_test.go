@@ -5,9 +5,12 @@
 package main
 
 import (
+	"time"
+
 	"bytes"
 	"context"
 	"encoding/json"
+	"homelab-control/backend/internal/storageprobe"
 	"os"
 	"strings"
 	"testing"
@@ -194,4 +197,28 @@ func hasCheck(r replaceplan.Report, id, status string) bool {
 		}
 	}
 	return false
+}
+
+// storageprobe admits one Run per interval in a process, and the helper
+// probes twice per request (lsblk, then the technology's report). The second
+// call must wait for the interval instead of returning an empty report
+// (VM finding 2026-12-01: every review said "no mdadm --detail report").
+func TestProbeWaitsOutTheInProcessRateLimit(t *testing.T) {
+	var last time.Time
+	calls := 0
+	runProbe := func(_ context.Context, req storagetools.Request) storagetools.Result {
+		calls++
+		if !last.IsZero() && time.Since(last) < 50*time.Millisecond {
+			return storagetools.Result{Errors: []string{storageprobe.RateLimited}, Partial: true}
+		}
+		last = time.Now()
+		return storagetools.Result{Md: &storagetools.MdReport{}}
+	}
+	ctx := context.Background()
+	if r := probeWith(ctx, "", runProbe, 50*time.Millisecond); r.Md == nil {
+		t.Fatal("first probe")
+	}
+	if r := probeWith(ctx, storagetools.ScopeMd, runProbe, 50*time.Millisecond); r.Md == nil || calls != 3 {
+		t.Fatalf("second probe was not retried after the interval: %+v calls=%d", r, calls)
+	}
 }
