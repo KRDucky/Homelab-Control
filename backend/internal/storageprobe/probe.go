@@ -547,6 +547,13 @@ func runBtrfs(ctx context.Context, res *Result, fail func(string)) {
 		} else if fs.UUID, fs.Scrub, err = storagetools.ParseBtrfsScrub(b); err != nil {
 			bad("scrub status", err)
 		}
+		if b, err := get(storagetools.MaxBtrfsBytes, storagetools.BtrfsReplaceStatusArgs(t.mountpoint)); err != nil {
+			bad("replace status", err)
+		} else if r, err := storagetools.ParseBtrfsReplace(b); err != nil {
+			bad("replace status", err)
+		} else {
+			fs.Replace = &r
+		}
 		if b, err := get(storagetools.MaxBtrfsSubvolBytes, storagetools.BtrfsSubvolumeListArgs(t.mountpoint)); err != nil {
 			bad("subvolume list", err)
 		} else if fs.Subvolumes, fs.SubvolumesTruncated, err = storagetools.ParseBtrfsSubvolumes(b); err != nil {

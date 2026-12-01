@@ -17,7 +17,8 @@ const observation: StorageInventory = {
     nodes: [
       {
         id: 'disk-A',
-        kind: 'disk',
+        // The collector's whole-disk kind (storageinfo.KindBlock); there is no 'disk' kind.
+        kind: 'block',
         name: 'sda',
         device_number: '8:0',
         persistent_id: 'wwn:WWN-A',
@@ -84,6 +85,13 @@ describe('Storage read-only interface', () => {
     expect(within(table).getByText('mounted-as')).toBeTruthy();
     expect(within(table).getByText('/fixture-data')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /format|wipe|create raid/i })).toBeNull();
+  });
+  it('offers the guided swap and the replacement planner on a whole disk', async () => {
+    render(<Storage csrf="example-csrf" onUnauthorized={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspect SERIAL-A' }));
+    expect(screen.getByRole('button', { name: 'Start the guided swap' })).toBeTruthy();
+    // The planner panel renders (this fixture has no by-id name, so it says why it cannot plan).
+    expect(screen.getByText(/no \/dev\/disk\/by-id name, so it cannot be planned/)).toBeTruthy();
   });
   it('sends the session CSRF token on the audited storage read', async () => {
     render(<Storage csrf="example-csrf" onUnauthorized={() => undefined} />);

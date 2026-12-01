@@ -63,6 +63,7 @@ func fixture(t *testing.T) (argLog string) {
 		"'filesystem usage') printf 'Overall:\\n    Device size:\\t\\t 1000\\n    Used:\\t\\t 10\\n\\nData,single: Size:100, Used:10 (10.00%%)\\n   /dev/vdd\\t 100\\n';;\n"+
 		"'device stats') printf '[/dev/vdd].write_io_errs    0\\n[/dev/vdd].corruption_errs  2\\n';;\n"+
 		"'scrub status') printf 'UUID:             u-1\\nStatus:           finished\\nError summary:    no errors found\\n';;\n"+
+		"'replace status') printf ' 42.5%% done, 0 write errs, 0 uncorr. read errs\\n';;\n"+
 		"'subvolume list') printf 'ID 256 gen 9 top level 5 path @data\\n'; if [ \"$3\" = /srv/b ]; then exit 1; fi;;\n"+
 		"esac\n")
 	writeScript(t, filepath.Join(bin, "mdadm"), "#!/bin/sh\n"+logArgs+
@@ -428,7 +429,8 @@ func TestRunBtrfsScopeNamesItsOwnMountpoints(t *testing.T) {
 	}
 	a, b := rep.Filesystems[0], rep.Filesystems[1]
 	if a.Mountpoint != "/srv/a" || strings.Join(a.Mounts, ",") != "/srv/a,/srv/a-snap" || a.UUID != "u-1" || *a.Overall.DeviceSize != 1000 ||
-		a.Profiles[0].Profile != "single" || *a.Devices[0].CorruptionErrs != 2 || a.Scrub.Status != "finished" || len(a.Subvolumes) != 1 || len(a.Errors) != 0 {
+		a.Profiles[0].Profile != "single" || *a.Devices[0].CorruptionErrs != 2 || a.Scrub.Status != "finished" || len(a.Subvolumes) != 1 || len(a.Errors) != 0 ||
+		a.Replace == nil || a.Replace.State != "running" || *a.Replace.Percent != 42.5 {
 		t.Fatalf("a: %+v", a)
 	}
 	// A failing command is recorded on its filesystem; the rest is reported.
@@ -444,7 +446,7 @@ func TestRunBtrfsScopeNamesItsOwnMountpoints(t *testing.T) {
 	got, _ := os.ReadFile(argLog)
 	var want strings.Builder
 	for _, m := range []string{"/srv/a", "/srv/b"} {
-		for _, args := range [][]string{storagetools.BtrfsUsageArgs(m), storagetools.BtrfsDeviceStatsArgs(m), storagetools.BtrfsScrubStatusArgs(m), storagetools.BtrfsSubvolumeListArgs(m)} {
+		for _, args := range [][]string{storagetools.BtrfsUsageArgs(m), storagetools.BtrfsDeviceStatsArgs(m), storagetools.BtrfsScrubStatusArgs(m), storagetools.BtrfsReplaceStatusArgs(m), storagetools.BtrfsSubvolumeListArgs(m)} {
 			want.WriteString("btrfs " + strings.Join(args, " ") + "\n")
 		}
 	}

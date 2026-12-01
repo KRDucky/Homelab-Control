@@ -511,6 +511,19 @@ disposable VMs with the installed CI build (#210 at `1b98a8bd`): Ubuntu 26.04 31
 Debian 13 27/27 (md, Btrfs), including a disk `lsblk` called blank that was refused
 (`docs/evidence/m9/REPLACE.md`). Validated, not owner-accepted.
 
+**M9 guided drive swap (2026-12-01):** the Storage page's "Replace this drive" guide starts from the failing
+drive and tells the user when to act, after the host confirms each step: insert the new drive (the old one
+stays in), confirm the new drive's label serial, review and run the replacement, wait for the rebuild
+(`zpool status`, `mdadm --detail`, or `btrfs replace status -1`, now read by the storage probe), then remove the
+old drive by its serial and its manual bay, if assigned. It waits until the drive is gone. A drive that disappears when it must stay in raises an
+alarm at once. `POST /api/v1/storage/replace/locate` (storage.read) finds the pool, array or filesystem a
+disk serves, and the plan accepts the new disk by its persistent identity. The guide needs a free bay or port
+for the new drive; swapping in the same bay (old drive removed first) is not covered yet. VM-tested
+end to end with real hot-plug (the new disk attached live at "insert", the old one detached live at "remove")
+on Ubuntu 26.04 (md, Btrfs, ZFS: 37/37) and Debian 13 (md, Btrfs: 26/26) at `6eb9b8a9`; evidence in
+`docs/evidence/m9/GUIDED.md`. The browser UI itself was exercised by component-flow tests, not in a browser on
+the VMs. Not M9 acceptance.
+
 ## M6 partition planner (first checkpoint; not acceptance)
 
 Partition nodes in the storage graph include `start_bytes` when sysfs `start` is readable
