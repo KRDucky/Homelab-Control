@@ -3,14 +3,18 @@
 package composediscovery
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 )
 
 const maxComposeBytes = 1 << 20
@@ -18,6 +22,7 @@ const maxComposeFiles = 64
 const maxComposeDepth = 4
 
 var (
+	ErrComposeValidation    = errors.New("Compose YAML lint failed or validator unavailable")
 	ErrComposeApply         = errors.New("invalid Traefik compose label apply")
 	ErrComposeNotFound      = errors.New("compose file for the selected project was not found")
 	ErrComposeAmbiguous     = errors.New("multiple compose files match the selected project")
@@ -101,6 +106,10 @@ func FindComposeFile(root, project, service string) (string, error) {
 // in the file at path. Other keys are left untouched. List or flow-style labels
 // are rejected. It is a thin wrapper over PatchLabelsText that adds file I/O.
 func PatchServiceLabels(path, service string, labels map[string]string) (int, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, ErrComposeApply
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil || len(raw) == 0 || len(raw) > maxComposeBytes || strings.ContainsRune(string(raw), 0) {
 		return 0, ErrComposeApply
@@ -109,7 +118,13 @@ func PatchServiceLabels(path, service string, labels map[string]string) (int, er
 	if err != nil {
 		return 0, err
 	}
-	if err = writeAtomic(path, patched); err != nil {
+	if added == 0 {
+		return 0, nil
+	}
+	if err = LintComposeYAML(context.Background(), patched); err != nil {
+		return 0, err
+	}
+	if err = writeAtomic(path, patched, info); err != nil {
 		return 0, err
 	}
 	return added, nil
@@ -373,7 +388,7 @@ func confinedFile(root, path string) (string, error) {
 	return resolved, nil
 }
 
-func writeAtomic(path, body string) error {
+func writeAtomic(path, body string, info fs.FileInfo) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
@@ -390,15 +405,55 @@ func writeAtomic(path, body string) error {
 	if _, err = tmp.WriteString(body); err != nil {
 		return ErrComposeApply
 	}
-	if err = tmp.Chmod(0644); err != nil {
+	// Preserve ownership before mode, since chown can clear special mode bits.
+	owner, valid := info.Sys().(*syscall.Stat_t)
+	if !valid {
+		return ErrComposeApply
+	}
+	current, err := tmp.Stat()
+	if err != nil {
+		return ErrComposeApply
+	}
+	tmpOwner, valid := current.Sys().(*syscall.Stat_t)
+	if !valid {
+		return ErrComposeApply
+	}
+	if tmpOwner.Uid != owner.Uid || tmpOwner.Gid != owner.Gid {
+		if err = tmp.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
+			return ErrComposeApply
+		}
+	}
+	// Never widen access to a Compose file that was private before this update.
+	if err = tmp.Chmod(info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)); err != nil {
 		return ErrComposeApply
 	}
 	if err = tmp.Close(); err != nil {
+		return ErrComposeApply
+	}
+	latest, err := os.Lstat(path)
+	if err != nil || !os.SameFile(info, latest) || latest.Mode() != info.Mode() || latest.Size() != info.Size() || !latest.ModTime().Equal(info.ModTime()) {
 		return ErrComposeApply
 	}
 	if err = os.Rename(tmpName, path); err != nil {
 		return ErrComposeApply
 	}
 	ok = true
+	return nil
+}
+
+// LintComposeYAML validates the proposed document without writing it or
+// exposing its contents in diagnostics. Missing validators fail closed.
+func LintComposeYAML(ctx context.Context, body string) error {
+	if len(body) == 0 || len(body) > maxComposeBytes {
+		return ErrComposeValidation
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/yamllint", "--strict", "-d", "{extends: default, rules: {document-start: disable, line-length: disable}}", "-")
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
+	cmd.Stdin = strings.NewReader(body)
+	if err := cmd.Run(); err != nil {
+		return ErrComposeValidation
+	}
 	return nil
 }

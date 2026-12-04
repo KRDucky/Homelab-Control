@@ -147,6 +147,9 @@ func (c *Client) GetCompose(ctx context.Context, projectID string) (Compose, err
 // UpdateCompose writes composeContent for one project and returns the stored
 // Compose (used for the wrote name). envContent is deliberately omitted.
 func (c *Client) UpdateCompose(ctx context.Context, projectID, composeContent string) (Compose, error) {
+	if err := composediscovery.LintComposeYAML(ctx, composeContent); err != nil {
+		return Compose{}, err
+	}
 	var compose Compose
 	err := c.do(ctx, http.MethodPut, "/api/environments/"+c.env+"/projects/"+projectID, 15*time.Second,
 		map[string]string{"composeContent": composeContent}, &compose)
