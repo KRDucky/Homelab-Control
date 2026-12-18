@@ -825,3 +825,65 @@ func TestStorageReplaceHelperConfined(t *testing.T) {
 		}
 	}
 }
+
+// TestFilesPermsHelperConfined pins the M12-2 ownership helper (ADR 0008
+// Amendment 23, Proposed): only file-ownership capabilities, no network, no
+// device access, opt-in and socket-activated only, and the walk engine is
+// linked by hc-files-perms alone, never by hc-api, hlctl or the broker.
+func TestFilesPermsHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-files-perms", "homelab-control/backend/internal/filesperms", "homelab-control/backend/internal/filesperms/walk"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "os/exec", "net", "net/http", "crypto/tls", "plugin", "net/rpc", "syscall/js":
+				t.Errorf("%s imports %s", p, imp)
+			}
+		}
+	}
+	for _, start := range []string{"homelab-control/backend/cmd/hc-api", "homelab-control/backend/cmd/hlctl", "homelab-control/backend/cmd/hc-broker"} {
+		visited := map[string]bool{}
+		queue := []string{start}
+		for len(queue) > 0 {
+			p := queue[0]
+			queue = queue[1:]
+			if visited[p] {
+				continue
+			}
+			visited[p] = true
+			if p == "homelab-control/backend/internal/filesperms/walk" {
+				t.Errorf("%s links the ownership walk engine internal/filesperms/walk", start)
+			}
+			for _, imp := range moduleImports(t, root, p) {
+				if strings.HasPrefix(imp, "homelab-control/backend/") {
+					queue = append(queue, imp)
+				}
+			}
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-files-perms@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{
+		"CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH",
+		"AmbientCapabilities=CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH",
+		"NoNewPrivileges=yes", "ProtectSystem=full", "ProtectHome=yes", "PrivateDevices=yes", "PrivateNetwork=yes", "IPAddressDeny=any",
+		"RestrictAddressFamilies=AF_UNIX", "ConditionPathExists=/etc/homelab-control/files-perms.enabled", "RefuseManualStart=yes",
+	} {
+		if !lines[want] {
+			t.Errorf("hc-files-perms unit lacks %q", want)
+		}
+	}
+	for l := range lines {
+		if strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "SupplementaryGroups=") || strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "ReadWritePaths=") {
+			t.Errorf("hc-files-perms unit must not set %s", l)
+		}
+	}
+}

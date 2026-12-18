@@ -8,7 +8,11 @@
 **Date:** 2026-12-18
 **Implementation:** M12-1 (read-only views and the onboarding detect step) is implemented on branch
 `feat/m12-1-docker-readonly` and awaits owner acceptance; see [`../m12/M12-1-READ-ONLY-DOCKER.md`](../m12/M12-1-READ-ONLY-DOCKER.md)
-and ADR 0008 Amendment 22 (Proposed). M12-2 onward are not started.
+and ADR 0008 Amendment 22 (Proposed). M12-2 part 1 (onboarding apply and presets, directory picker,
+chown/chmod and Tools → Fix permissions through the opt-in `hc-files-perms` helper; ADR 0008 Amendment 23,
+Proposed) is implemented on branch `feat/m12-2-onboarding-permissions` for isolated testing and awaits owner
+acceptance; see [`../evidence/m12/M12-2-ONBOARDING-PERMISSIONS.md`](../evidence/m12/M12-2-ONBOARDING-PERMISSIONS.md).
+Other M12-2 parts are tracked on their own branches.
 **Related:** ADR 0001, 0006, 0008, 0011, 0015; design [`../m12/APP-STORE-AND-COMPOSE-MANAGER.md`](../m12/APP-STORE-AND-COMPOSE-MANAGER.md).
 **Replaces:** the 2026-11-12 "defer to Arcane/Dockhand" rule in `docs/project/05-FEATURE-CATALOG.md` and
 `docs/m2/CAPABILITY-MATRIX.md`.

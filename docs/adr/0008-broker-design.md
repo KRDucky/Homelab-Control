@@ -711,3 +711,48 @@ ADR 0011 review.
   keeps `internal/dockerinfo` a pure model package, and fails if `hc-api`, `hlctl` or `hc-broker` link
   `internal/dockerprobe`. The helper may not link broker packages; the op registry and admission tables list
   the three ops.
+
+## Amendment 23 (2026-12-18, M12-2 part 1, Proposed): ownership and permission changes through hc-files-perms
+
+The owner authorized M12-2 implementation and isolated testing on 2026-12-18 and asked that HomeControl "run
+Chown and Chmod" for container folders (ADR 0017 item 8). Acceptance and production activation stay separate
+owner decisions. Parallel M12-2 work (Docker install, Compose lifecycle) may add its own amendment; numbers are
+reconciled at merge.
+
+- **Why a helper:** the broker runs as its own user with CAP_SETUID/CAP_SETGID only and `ProtectSystem=strict`;
+  it cannot change owners. Changing an owner needs CAP_CHOWN (and CAP_FOWNER for modes of entries root does not
+  own), which the broker should not hold. One small opt-in helper does it instead of widening the broker.
+- **Helper:** `hc-files-perms`, socket-activated (`homelab-control-files-perms.socket`, root-only `0600`,
+  `Accept=yes`), opt-in through `/etc/homelab-control/files-perms.enabled` (shipped), socket not enabled by the
+  package, `RefuseManualStart=yes`, no `[Install]` on the service. One closed JSON request (64 KiB cap, unknown
+  fields refused), actions `scan`, `apply`, `dirscan`, `mkdir`. Paths are `{root, path}` against the
+  root-owned file manager roots (`/etc/homelab-control/files.json`, ADR 0012); the helper re-resolves them and
+  never accepts a host path.
+- **Walk:** every component is opened with `openat(O_NOFOLLOW)` from the root's descriptor; symlinks are never
+  followed (skipped inside a tree, refused as a target); each entry is changed through its own descriptor after
+  its device and inode match the `lstat` taken during the walk. Mount points are not entered unless asked;
+  entries owned by another non-root user are skipped with their subtree unless asked; `.env` and
+  `homecontrol.json` can be kept private. At most 32 targets, 250 000 entries, depth 128.
+- **Refused:** the shared parents themselves (`/`, `/var`, `/var/lib`, `/srv`, `/mnt`, `/media`, `/opt`, `/tmp`,
+  `/var/tmp`; folders inside them are allowed, as is a TRaSH-style `/data`) and everything inside the system
+  trees `/bin /boot /dev /etc /lib* /proc /root /run /sbin /snap /sys /usr /home /lost+found
+  /var/lib/{docker,containerd,containers,homelab-control,dpkg,apt,rpm,pacman,systemd,snapd} /var/log /var/cache
+  /var/spool`; a recursive target that contains one; modes with set-user-ID or write for others; file modes
+  with set-group-ID or sticky. UID or GID 0 needs an explicit acknowledgement in the request
+  (`acknowledge_root_owner: "root"`).
+- **Unit:** `CapabilityBoundingSet`/`AmbientCapabilities` = `CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE
+  CAP_DAC_READ_SEARCH`, `NoNewPrivileges`, `PrivateNetwork`, `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX`,
+  `ProtectSystem=full` (roots may be anywhere outside `/usr`, `/boot`, `/etc`), `ProtectHome=yes`,
+  `PrivateDevices`, the system-call filter and kernel protections of the other helpers, state and log
+  directories inaccessible. No `RestrictSUIDSGID`: shared media folders need set-group-ID (2775). No AppArmor
+  profile (owner stance).
+- **Broker:** `files.permissions.check` (scope `files.read`, read-only), `files.permissions.plan`/`apply`
+  (`files.write`, ADR 0011 risk `disruptive`: password re-entry, digest-bound token, lock `files-permissions`,
+  journal intent and outcome, a scanned-state check per target so a change after the review is refused);
+  `docker.onboarding.plan`/`apply` (new scope `docker.configure`, risk `reversible`, lock `docker-onboarding`;
+  creates only missing directories with the identity preset as owner, never changes an existing one, rescans
+  before creating). Audit records counts and root ids, never paths. No rollback is claimed: the outcome reports
+  changed, skipped and failed counts and up to 20 failed relative paths.
+- **Guards:** `TestFilesPermsHelperConfined` pins the unit, forbids `os/exec` and network packages in the helper
+  and its packages, and fails if `hc-api`, `hlctl` or `hc-broker` link the walk engine
+  (`internal/filesperms/walk`). They link only the request model (`internal/filesperms`).

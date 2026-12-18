@@ -94,6 +94,13 @@ func TestRegistryIsClosed(t *testing.T) {
 		"docker.endpoints.list":    {PrivNone, "docker.read", ""},
 		"docker.inventory":         {PrivNone, "docker.read", ""},
 		"docker.onboarding.detect": {PrivNone, "docker.read", ""},
+		// M12-2 (ADR 0008 Amendment 23, Proposed): no broker privilege; the
+		// ops dial hc-files-perms.
+		"docker.onboarding.plan":  {PrivNone, "docker.configure", "plan"},
+		"docker.onboarding.apply": {PrivNone, "docker.configure", "apply"},
+		"files.permissions.check": {PrivNone, "files.read", ""},
+		"files.permissions.plan":  {PrivNone, "files.write", "plan"},
+		"files.permissions.apply": {PrivNone, "files.write", "apply"},
 		// ext4 format: destructive, not granted by ext4.read.
 		"ext4.format.plan":        {PrivRootRead, "ext4.format", "plan"},
 		"ext4.format.apply":       {PrivRootExec, "ext4.format", "apply"},
@@ -118,7 +125,7 @@ func TestRegistryIsClosed(t *testing.T) {
 		phase := ""
 		if op.Write != nil {
 			phase = op.Write.Phase
-			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "ext4-format:<identity>+ext4-format-dev:<rdev>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-partition:<identity>+ext4-format-dev:<rdev>", "storage.replace": "storage-replace:<technology>:<target>"}[strings.TrimSuffix(strings.TrimSuffix(name, ".plan"), ".apply")]
+			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "ext4-format:<identity>+ext4-format-dev:<rdev>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-partition:<identity>+ext4-format-dev:<rdev>", "storage.replace": "storage-replace:<technology>:<target>", "docker.onboarding": "docker-onboarding", "files.permissions": "files-permissions"}[strings.TrimSuffix(strings.TrimSuffix(name, ".plan"), ".apply")]
 			if op.Write.LockDomain != wantLock || len(op.Write.Risks) == 0 || op.AuditArgs == nil {
 				t.Errorf("%s: incomplete write spec %+v", name, op.Write)
 			}
@@ -385,6 +392,11 @@ func TestAdmissionClasses(t *testing.T) {
 		"docker.endpoints.list":      AdmissionSystemRead,
 		"docker.inventory":           AdmissionServicesRead,
 		"docker.onboarding.detect":   AdmissionServicesRead,
+		"docker.onboarding.plan":     AdmissionControlPlan,
+		"docker.onboarding.apply":    AdmissionControlApply,
+		"files.permissions.check":    AdmissionServicesRead,
+		"files.permissions.plan":     AdmissionControlPlan,
+		"files.permissions.apply":    AdmissionControlApply,
 		"packages.aptconfig.read":    AdmissionPackages,
 		"packages.aptconfig.plan":    AdmissionControlPlan,
 		"packages.aptconfig.apply":   AdmissionControlApply,

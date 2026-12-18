@@ -67,6 +67,9 @@ case "$pkg" in
     check "docker probe helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-docker-probe ] && echo 1 || echo 0) $([ -e /etc/homelab-control/docker-probe.enabled ] && echo 1 || echo 0)"
     check "docker probe marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/docker-probe.enabled)"
     check "docker probe socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-docker-probe.socket 2>/dev/null || true)"
+    check "files perms helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-files-perms ] && echo 1 || echo 0) $([ -e /etc/homelab-control/files-perms.enabled ] && echo 1 || echo 0)"
+    check "files perms marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/files-perms.enabled)"
+    check "files perms socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-files-perms.socket 2>/dev/null || true)"
     check "storage replace helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-storage-replace ] && echo 1 || echo 0) $([ -e /etc/homelab-control/storage-replace.enabled ] && echo 1 || echo 0)"
     check "storage replace socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-storage-replace.socket 2>/dev/null || true)" ;;
   *) check "mergerfs apparmor drop-in absent" 0 "$aa" ;;

@@ -93,6 +93,7 @@ jobs:
             build/hc-apt-apply
             build/hc-net-probe
             build/hc-docker-probe
+            build/hc-files-perms
             build/hc-storage-replace
             build/hlctl
             build/SHA256SUMS

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	. "homelab-control/backend/internal/broker/types"
 	"homelab-control/backend/internal/dockerinfo"
+	"homelab-control/backend/internal/filesperms"
 	"homelab-control/backend/internal/mergerfsapply"
 	"homelab-control/backend/internal/netinfo"
 	"homelab-control/backend/internal/replaceexec"
@@ -89,6 +90,10 @@ type Env struct {
 	// Production dials docker-probe.sock. The broker never opens a Docker
 	// socket itself.
 	DockerProbe func(ctx context.Context, req dockerinfo.ProbeRequest) (dockerinfo.ProbeResult, error)
+	// FilesPerms overrides the hc-files-perms socket helper in tests.
+	// Production dials files-perms.sock. The broker never changes file
+	// ownership itself (it holds no CAP_CHOWN).
+	FilesPerms func(ctx context.Context, req filesperms.Request) (filesperms.Result, error)
 	// FirewallShow overrides the firewall unit-state query in tests.
 	// Production leaves it nil and runs the fixed firewallShowArgs argv.
 	FirewallShow func(ctx context.Context) (stdout []byte, exitCode int, err error)
@@ -375,6 +380,29 @@ func Registry() map[string]Op {
 			Handle:      dockerInventory, AuditArgs: dockerInventoryAuditArgs},
 		{Name: "docker.onboarding.detect", Scope: "docker.read", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
 			Description: "Docker onboarding detect step: installed components, reachable daemons, existing Compose projects and suggested presets (appdata and stacks roots, PUID/PGID/TZ/UMASK, proxy networks). Changes nothing", Handle: dockerOnboardingDetect},
+		// M12-2 (owner 2026-12-18; ADR 0008 Amendment 23, Proposed): onboarding
+		// directories and ownership/permission fixes. No broker privilege: the
+		// ops dial the opt-in hc-files-perms helper, which alone holds
+		// CAP_CHOWN/CAP_FOWNER and re-resolves every {root, path} selection.
+		{Name: "docker.onboarding.plan", Scope: "docker.configure", Privilege: PrivNone, Timeout: filesPermsHelperBudget + 20*time.Second, Admission: AdmissionControlPlan,
+			Description: "Review the Docker onboarding directories (stacks, appdata, data tree, extra roots) with their planned owner and mode; nothing is created",
+			Handle:      dockerOnboardingPlan, AuditArgs: dockerOnboardingAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskReversible}, LockDomain: dockerOnboardingLock}},
+		{Name: "docker.onboarding.apply", Scope: "docker.configure", Privilege: PrivNone, Timeout: 2*filesPermsHelperBudget + 20*time.Second, Admission: AdmissionControlApply,
+			Description: "Create the reviewed missing onboarding directories with the preset owner and mode through hc-files-perms and verify them; existing directories are not changed",
+			Handle:      dockerOnboardingApply, AuditArgs: dockerOnboardingAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskReversible}, LockDomain: dockerOnboardingLock}},
+		{Name: "files.permissions.check", Scope: "files.read", Privilege: PrivNone, Timeout: filesPermsHelperBudget + 20*time.Second, Admission: AdmissionServicesRead,
+			Description: "Read-only ownership and permission report for selections under the file manager's roots: entries that match, would change or are skipped (symlinks, mount points, other owners). Changes nothing",
+			Handle:      filesPermsCheck, AuditArgs: filesPermsAuditArgs},
+		{Name: "files.permissions.plan", Scope: "files.write", Privilege: PrivNone, Timeout: filesPermsHelperBudget + 20*time.Second, Admission: AdmissionControlPlan,
+			Description: "Review changing owner, group and mode under the file manager's roots (optionally recursive); protected system paths and symlinks are refused. Nothing is changed",
+			Handle:      filesPermsPlan, AuditArgs: filesPermsAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDisruptive}, LockDomain: filesPermsLock}},
+		{Name: "files.permissions.apply", Scope: "files.write", Privilege: PrivNone, Timeout: filesPermsHelperBudget + 20*time.Second, Admission: AdmissionControlApply,
+			Description: "Change owner, group and mode of the reviewed selections through hc-files-perms after password re-entry; reports changed, skipped and failed counts (no rollback)",
+			Handle:      filesPermsApply, AuditArgs: filesPermsAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDisruptive}, LockDomain: filesPermsLock}},
 		// ext4 format (owner 2026-11-23): the closed mkfs.ext4 template is
 		// this pair's apply, and only this pair's apply. Quiet, one by-id
 		// target, no -F. ext4.read does not grant it. The main broker unit

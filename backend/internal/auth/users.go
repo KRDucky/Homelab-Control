@@ -196,6 +196,10 @@ const (
 	// inventory, onboarding detect) through hc-docker-probe. It grants no
 	// Docker change and is not a default scope.
 	ScopeDockerRead = "docker.read"
+	// ScopeDockerConfigure allows Docker onboarding (presets and the
+	// directories they name) and the directory picker (M12-2). It does not
+	// include docker.read and is not a default scope.
+	ScopeDockerConfigure = "docker.configure"
 )
 
 // KnownScopes lists every scope the server understands. Unknown scopes in the
@@ -244,6 +248,7 @@ var KnownScopes = map[string]bool{
 	ScopeNetworkingBondsRead:    true,
 	ScopeNetworkingFirewallRead: true,
 	ScopeDockerRead:             true,
+	ScopeDockerConfigure:        true,
 }
 
 // DefaultScopes are granted by `hlctl user add` when --scopes is not given.
