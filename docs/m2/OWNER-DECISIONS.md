@@ -595,6 +595,30 @@ Recorded here:
 - Implementation (owner): "go ahead and do the work". M12 implementation and isolated testing are authorized in the
   phase order of the M12 design, one pull request per phase, each with Graphify review and Debian/Ubuntu VM
   evidence before it is called complete.
+- UI hints (owner): "be sure to leave hints for Claude Design so that it can make the UI properly that matches the
+  features". Every M12 phase pull request updates `docs/m12/UI-HANDOFF.md`: screens, the API calls and fields
+  behind them, loading/empty/error/forbidden/unavailable states, confirmation flows, HCIS components to use, and
+  what is not available yet.
+- Docker install source (owner): "add the docker apt repo as the primary source." Docker's apt repository is the
+  primary source for Docker Engine and Compose, distribution packages the fallback. Key verified 2026-12-18:
+  fingerprint `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88`, signing subkey
+  `D330 6A01 8370 199E 527A E799 7EA0 A9C3 F273 FCD8`; `trixie` and `resolute` `InRelease` good signatures. This is
+  the first approved third-party repository (ADR 0015) and authorizes package writes only for the Docker packages
+  listed in the M12 design ("Installing Docker"). It narrows the 2026-11-21 "packages stay out" rule for those
+  packages only.
+- GPUs (owner): "add a gpu driver installer that also handles docker stuff i.e cuda/amd/intel docker stuff and if
+  they have a gpu for stuff like encodes/ai etc factor that into the compose stuff." Design: "GPU drivers and GPU
+  containers" in the M12 design, phase M12-7. NVIDIA Container Toolkit repository key verified 2026-12-18:
+  `C95B 321B 61E8 8C18 09C4 F759 DDCA E044 F796 ECB0` (matches the owner's MediaMouse keyring); enrolled as the
+  second third-party source for `nvidia-container-toolkit` and its `libnvidia-container` packages only. No AMD,
+  Intel or CUDA repository is added.
+- Vendor repositories (owner): "the nvidia repo is fine. if proper support requires the manufacturer repo, add it."
+  Distribution packages first; a manufacturer repository is added when the distribution cannot properly support
+  the hardware or feature, decided from a reviewed GPU-generation table. First case: NVIDIA's CUDA repository for
+  the driver on Debian 13 (Debian has 550; RTX 50-series needs ≥ 570), key `0218 2E60 104F CDC2 6EAE 1B85 97A5 D4CB
+  8793 F200` verified 2026-12-18, driver packages only.
+- Ubuntu interim releases (owner): "add support for .10 ubuntu releases". The current Ubuntu interim release (26.10
+  `stonking` today, the owner's MediaMouse release) is a supported target alongside the LTS releases and Debian.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.

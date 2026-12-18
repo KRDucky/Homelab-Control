@@ -48,11 +48,139 @@ re-adopts. HomeControl does not call another manager's API to do its own work; t
 - **Rootful (default):** the broker (through the helper) talks to `/var/run/docker.sock`. Access to it is root-equivalent; the
   operations are a closed list, never a pass-through of Engine API paths or CLI arguments.
 - **Rootless (option):** a guided setup that checks `docker-ce-rootless-extras` / `rootlesskit` and subuid ranges,
-  installs only from distro or already-configured repositories (no `curl | sh`, no new repository without
-  ADR 0015 approval), and runs `dockerd-rootless-setuptool.sh install` for a chosen user. The broker then uses
+  installs `docker-ce-rootless-extras` from Docker's repository (see [Installing Docker](#installing-docker); no
+  `curl | sh`), and runs `dockerd-rootless-setuptool.sh install` for a chosen user. The broker then uses
   `/run/user/<uid>/docker.sock` for that user. The existing `hc-docker-metadata` rootless reader stays.
 - One host may have both; each is a separate **endpoint** with its own label, and the UI always shows which
   endpoint a project runs on.
+
+## Installing Docker
+
+The owner decided (2026-12-18): "add the docker apt repo as the primary source." Docker's own apt repository is
+the primary source for Docker Engine and Compose; the distribution's packages are the fallback.
+
+**Repository, verified 2026-12-18.**
+
+| Item | Value |
+|---|---|
+| URL | `https://download.docker.com/linux/debian` and `https://download.docker.com/linux/ubuntu` |
+| Suite | The host's `VERSION_CODENAME` (verified present: Debian 13 `trixie`; Ubuntu 26.04 `resolute`, 24.04 `noble`, and the interim release 26.10 `stonking`) |
+| Component | `stable` only |
+| Signing key | `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` ("Docker Release (CE deb)"), signing subkey `D330 6A01 8370 199E 527A E799 7EA0 A9C3 F273 FCD8`; the same key file for Debian and Ubuntu (SHA-256 `1500c1f5…b3a570`); both suites' `InRelease` checked with `gpgv`: good signature |
+| Packages | `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`; `docker-ce-rootless-extras` for rootless endpoints |
+
+**How it is added.**
+- The key ships inside the HomeControl package (`/usr/share/homelab-control/keys/docker.asc`); nothing is
+  downloaded to decide trust. The plan checks the shipped key's fingerprint against the pinned value before it
+  writes anything.
+- The plan writes `/etc/apt/keyrings/docker.asc` and one deb822 file, `/etc/apt/sources.list.d/docker.sources`,
+  with `Signed-By:` pointing at that keyring only (no global trust, no `trusted=yes`), then runs
+  `apt-get update` and installs the packages above through closed argv templates. apt's own signature checks stay
+  on throughout.
+- An existing `docker.sources` or `docker.list` with the same URL and key is reused; one with another key or URL
+  stops the plan and is shown, never overwritten.
+- Reference host: the owner's MediaMouse (Ubuntu 26.10) already runs Docker CE from this repository with exactly
+  this layout (`docker.sources`, `Signed-By: /etc/apt/keyrings/docker.asc`, a byte-identical key; checked
+  read-only 2026-12-18), so the install plan there is "already installed, source reused, no change".
+
+**Conflicting distribution packages.** Docker's packages conflict with `docker.io`, `docker-doc`,
+`docker-compose`, `docker-compose-v2`, `podman-docker`, `containerd` and `runc`. When any is installed, the plan
+lists them and the switch needs a typed confirmation: the daemon restarts, so running containers stop and are
+started again by their restart policies. Images, containers and volumes under `/var/lib/docker` are kept; the plan
+says so and does not claim a rollback.
+
+**Fallback.** If Docker's repository has no suite for the host's release (a new release before Docker publishes
+it), or the operator chooses it, the plan installs the distribution packages instead (`docker.io` and the
+distribution's Compose v2 package). Onboarding shows which source is in use.
+
+**Authorization.** This is HomeControl's first package write and its first third-party repository. It is limited
+to this repository, this key and these packages, uses the ADR 0014 transaction rules (plan bound to the source,
+key fingerprint and candidate versions, revalidated before apply) and enrolls Docker's repository as the first
+owner-approved source under ADR 0015. No other package or repository is authorized by it.
+
+## GPU drivers and GPU containers
+
+The owner asked (2026-12-18): "add a gpu driver installer that also handles docker stuff i.e cuda/amd/intel docker
+stuff and if they have a gpu for stuff like encodes/ai etc factor that into the compose stuff."
+
+### Detect (read-only)
+
+- GPUs from sysfs and PCI IDs (vendor, model, PCI address), their `/dev/dri/by-path` card and render nodes, `/dev/kfd`
+  for AMD compute, the loaded kernel driver (`nvidia`, `amdgpu`, `i915`, `xe`), and the host groups that own the nodes
+  (`video`, `render`).
+- NVIDIA: driver version (`nvidia-smi`), whether the Container Toolkit is installed and whether Docker has the
+  `nvidia` runtime or CDI specs.
+- Secure Boot state, because unsigned kernel modules will not load under it.
+- Reference host (MediaMouse, read-only 2026-12-18): NVIDIA RTX 5060 Ti on Ubuntu's `nvidia-driver-620-server-open`,
+  NVIDIA Container Toolkit 1.20.2 from NVIDIA's repository, `nvidia` runtime in `/etc/docker/daemon.json` next to a
+  custom `data-root` and address pools, plus an AMD Radeon iGPU on Mesa VA-API. Detection must handle two GPU vendors
+  on one host.
+
+### Install plans (writes, each planned and confirmed)
+
+| Vendor | Host driver | Container support | Source |
+|---|---|---|---|
+| NVIDIA | Distribution driver: Ubuntu's recommended `nvidia-driver-<ver>[-server][-open]` with its signed, precompiled kernel modules; Debian's `nvidia-driver` from `non-free` (offers to enable `contrib non-free non-free-firmware` through the existing APT settings feature) | `nvidia-container-toolkit`, then `nvidia-ctk runtime configure --runtime=docker`, which **merges** `daemon.json` (existing keys such as `data-root` are kept; verified in VM tests), and CDI specs (`nvidia-ctk cdi generate`) | Driver: distribution archive. Toolkit: NVIDIA's repository (below) |
+| AMD | In-kernel `amdgpu`; firmware (`linux-firmware`, Debian `firmware-amd-graphics`) | None needed on the host: ROCm and VA-API libraries come in the image; containers get `/dev/dri` and, for compute, `/dev/kfd` | Distribution archive only |
+| Intel | In-kernel `i915`/`xe`; firmware (`linux-firmware`, Debian `firmware-misc-nonfree`) | None needed on the host: VA-API/QSV and oneAPI libraries come in the image; containers get `/dev/dri` | Distribution archive only |
+
+Optional host tools (`mesa-va-drivers`, `intel-media-va-driver-non-free`, `vainfo`, `rocm-smi`) come from the
+distribution, for the check step only.
+
+**NVIDIA Container Toolkit repository** (verified 2026-12-18): `https://nvidia.github.io/libnvidia-container/stable/deb/$(ARCH)`
+(one flat repository for every Debian/Ubuntu release), key fingerprint `C95B 321B 61E8 8C18 09C4 F759 DDCA E044 F796 ECB0`
+("NVIDIA CORPORATION (Open Source Projects)"), `InRelease` good signature; the reference host's installed keyring has
+the same fingerprint. Added like Docker's: key shipped in the HomeControl package and pinned, one source file with
+its own `Signed-By`, `stable` only (never `experimental`), packages `nvidia-container-toolkit` and its
+`libnvidia-container` dependencies only. An existing `nvidia-container-toolkit.list` with this URL and key is reused.
+
+**Vendor repository rule** (owner, 2026-12-18): "the nvidia repo is fine. if proper support requires the
+manufacturer repo, add it." The distribution's packages come first; a manufacturer's repository is added when the
+distribution cannot properly support the hardware or the feature. The decision is data, not guesswork: a reviewed
+table maps each GPU generation to the minimum driver branch it needs, and the plan compares that with the
+distribution's candidate version. Each manufacturer repository is verified, pinned and shipped like Docker's.
+
+| Case | Distribution candidate (2026-12-18) | Result |
+|---|---|---|
+| NVIDIA driver, Ubuntu 26.04 / 26.10 | `nvidia-driver-595` … `615` (`-open`, `-server`) on 26.04; `620` on 26.10 | Distribution driver |
+| NVIDIA driver, Debian 13 | `nvidia-driver` 550.163 (`trixie` and `trixie-backports`); RTX 50-series (Blackwell) needs ≥ 570 open modules | **NVIDIA CUDA repository** when the GPU needs a newer branch than Debian has: `https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/`, key from NVIDIA's `cuda-keyring` package, fingerprint `0218 2E60 104F CDC2 6EAE 1B85 97A5 D4CB 8793 F200` ("Kitmaker (Debian 13 Trixie)"), `InRelease` good signature; driver packages only (`nvidia-open` 620.70.10 offered), never the CUDA toolkit. NVIDIA uses a different key per distribution; each is pinned separately |
+| NVIDIA containers, all | Not packaged by Debian or Ubuntu | NVIDIA Container Toolkit repository (above) |
+| AMD and Intel, containers | In-kernel drivers and distribution firmware suffice | No vendor repository |
+
+AMD's ROCm and Intel's graphics repositories published only for Ubuntu 24.04 on 2026-12-18. If a future GPU needs
+them on a supported release, they are added under this rule with a verified key in the pull request that needs
+them.
+
+**Plan rules.**
+- Driver changes need a reboot. The plan says so and offers the existing host reboot operation; it never reboots on
+  its own. Under Secure Boot, a driver without signed modules is refused with the reason (Ubuntu's precompiled
+  NVIDIA modules are signed; Debian's DKMS build needs MOK enrollment, which HomeControl does not automate).
+- Registering the NVIDIA runtime restarts Docker; running containers stop and restart by policy (typed
+  confirmation, as for the Docker install).
+- **Check** after apply: `nvidia-smi` on the host, `vainfo` for VA-API, and an optional, operator-confirmed test
+  container (pulls a small image) that lists the GPU.
+
+### GPUs in templates and the wizard
+
+- **Template field** `gpu`: `none`, `optional` or `required`, with `uses`: `transcode` (NVENC/NVDEC, VA-API, QSV)
+  and/or `compute` (CUDA, ROCm, oneAPI), and the vendors the image supports (with image variants such as `:rocm`).
+- **Matching** (CI translators and host matcher): `runtime: nvidia`, `deploy.resources.reservations.devices`
+  with `driver: nvidia`, `NVIDIA_VISIBLE_DEVICES`/`NVIDIA_DRIVER_CAPABILITIES`, Unraid `--runtime=nvidia` or
+  `--gpus` in `ExtraParams`, `/dev/dri` and `/dev/kfd` device entries, LinuxServer.io `devices`; known families
+  (Jellyfin, Plex, Emby, Tdarr, Immich machine learning, Frigate, Ollama, ComfyUI, Stable Diffusion UIs) are
+  marked in the reviewed family table.
+- **GPU preset** (set in onboarding, changeable): the default device for transcoding and for compute. With two
+  GPUs, onboarding suggests the iGPU for transcoding and the discrete GPU for compute; the operator decides.
+- **Wizard GPU step** (shown when the host has a GPU and the app uses one): choose the device per app. Compose output:
+  - NVIDIA: `deploy.resources.reservations.devices: [{driver: nvidia, device_ids: [<GPU UUID>], capabilities:
+    [gpu, compute, video, utility]}]` (capabilities trimmed to what the app uses) and
+    `NVIDIA_DRIVER_CAPABILITIES` to match.
+  - Intel and AMD transcoding: `devices: [/dev/dri/by-path/<card>-render:/dev/dri/renderD128]` and `group_add`
+    with the host's `render` and `video` GIDs, resolved by name.
+  - AMD compute: also `/dev/kfd`, and the image's ROCm variant when the template lists one.
+  - The app's in-app setting to enable hardware acceleration is listed in the install result (for example
+    Jellyfin's transcoding page), like the uniform data paths.
+- A `required` GPU app on a host without a usable GPU is shown but cannot be installed, with the reason.
 
 ## Views and operations
 
@@ -152,9 +280,9 @@ separately.
      `appdataRoot` and `stacksRoot`), the most used `PUID`/`PGID`/`TZ` values, existing networks named like a proxy
      network.
    - The host timezone.
-   - If Docker or the Compose plugin is missing, onboarding stops and says which distro packages provide them
-     (`docker.io` and `docker-compose-v2` on Debian and Ubuntu). It does not install them: package writes are not
-     authorized (owner 2026-11-21).
+   - If Docker or the Compose plugin is missing, onboarding offers an install plan from Docker's repository (see
+     [Installing Docker](#installing-docker)), with the distribution packages as the fallback. If the distribution's
+     `docker.io` is installed, it offers the switch to Docker's packages as a separate, optional plan.
 2. **Endpoint:** rootful (default) or a rootless endpoint (M12-6).
 3. **Compose file storage (`stacksRoot`):** where HomeControl writes `compose.yaml`, `.env` (0600) and
    `homecontrol.json` for each project, one directory per project. HomeControl ownership is evidence-based on this
@@ -409,7 +537,9 @@ only through `.env`.
 | Phase | Scope | Gate |
 |---|---|---|
 | M12-0 | This design, ADR 0017, decision record, `catalog/sources.json` | Owner review |
-| M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints; onboarding detect step. **Implemented, awaiting acceptance:** [notes](M12-1-READ-ONLY-DOCKER.md), [UI handoff](UI-HANDOFF.md) | Debian 13 and Ubuntu 26.04 VM runs |
+| M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints; onboarding detect step. **Implemented, awaiting acceptance:** [notes](M12-1-READ-ONLY-DOCKER.md), [UI handoff](UI-HANDOFF.md) | Debian 13, Ubuntu 26.04 and 26.10 VM runs, distribution Docker and Docker CE |
+| M12-2a | Install Docker from Docker's apt repository (fallback: distribution packages), including switching from `docker.io` | ADR 0014/0015 review; VM runs on clean Debian 13 and Ubuntu 26.04, on hosts with `docker.io`, and on a release without a Docker suite (fallback) |
+| M12-7 | GPU detect, driver and container-runtime install plans, GPU preset, wizard GPU step and template GPU matching | VM runs (no GPU passthrough: detection and plans with fixtures, toolkit install and `daemon.json` merge on real guests); live check on a GPU host only with owner approval |
 | M12-2 | Docker onboarding apply (presets, directories, proxy network); ownership and permission fixes, Tools → Fix permissions; Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
 | M12-3 | Networks manager | ADR 0011 review; VM runs |
 | M12-4 | Catalog schema, curated templates, CI sync job, signed index, host fetch timer | Index signature and schema tests; license review per imported source |
