@@ -113,7 +113,7 @@ pool_path() { v pool-dumpxml "$POOL" | sed -n 's|.*<path>\(.*\)</path>.*|\1|p' |
 
 make_seed() {
   local name=$1 out=$2 d
-  d=$(mktemp -d); trap 'rm -rf "$d"' RETURN
+  d=$(mktemp -d); trap 'rm -rf "$d"; trap - RETURN' RETURN   # one-shot: a RETURN trap outlives the function and would fire, with d unset, when create returns
   [ -f "$state/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C "hc-vm-test" -f "$state/id_ed25519"
   cat > "$d/user-data" <<EOF
 #cloud-config
