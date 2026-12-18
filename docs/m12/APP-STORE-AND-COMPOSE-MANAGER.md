@@ -62,7 +62,7 @@ the primary source for Docker Engine and Compose; the distribution's packages ar
 | Item | Value |
 |---|---|
 | URL | `https://download.docker.com/linux/debian` and `https://download.docker.com/linux/ubuntu` |
-| Suite | The host's `VERSION_CODENAME` (verified present: Debian 13 `trixie`; Ubuntu 26.04 `resolute`, 24.04 `noble`, 26.10 `stonking`) |
+| Suite | The host's `VERSION_CODENAME` (verified present: Debian 13 `trixie`; Ubuntu 26.04 `resolute`, 24.04 `noble`, and the interim release 26.10 `stonking`) |
 | Component | `stable` only |
 | Signing key | `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` ("Docker Release (CE deb)"), signing subkey `D330 6A01 8370 199E 527A E799 7EA0 A9C3 F273 FCD8`; the same key file for Debian and Ubuntu (SHA-256 `1500c1f5…b3a570`); both suites' `InRelease` checked with `gpgv`: good signature |
 | Packages | `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`; `docker-ce-rootless-extras` for rootless endpoints |
@@ -132,9 +132,22 @@ the same fingerprint. Added like Docker's: key shipped in the HomeControl packag
 its own `Signed-By`, `stable` only (never `experimental`), packages `nvidia-container-toolkit` and its
 `libnvidia-container` dependencies only. An existing `nvidia-container-toolkit.list` with this URL and key is reused.
 
-**Not used:** AMD's ROCm repository and Intel's graphics repository publish only for Ubuntu 24.04 (`noble`); on
-2026-12-18 they had no suite for Debian 13 or Ubuntu 26.04, and containers do not need them. NVIDIA's CUDA repository
-is not needed either: CUDA comes in the image.
+**Vendor repository rule** (owner, 2026-12-18): "the nvidia repo is fine. if proper support requires the
+manufacturer repo, add it." The distribution's packages come first; a manufacturer's repository is added when the
+distribution cannot properly support the hardware or the feature. The decision is data, not guesswork: a reviewed
+table maps each GPU generation to the minimum driver branch it needs, and the plan compares that with the
+distribution's candidate version. Each manufacturer repository is verified, pinned and shipped like Docker's.
+
+| Case | Distribution candidate (2026-12-18) | Result |
+|---|---|---|
+| NVIDIA driver, Ubuntu 26.04 / 26.10 | `nvidia-driver-595` … `615` (`-open`, `-server`) on 26.04; `620` on 26.10 | Distribution driver |
+| NVIDIA driver, Debian 13 | `nvidia-driver` 550.163 (`trixie` and `trixie-backports`); RTX 50-series (Blackwell) needs ≥ 570 open modules | **NVIDIA CUDA repository** when the GPU needs a newer branch than Debian has: `https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/`, key from NVIDIA's `cuda-keyring` package, fingerprint `0218 2E60 104F CDC2 6EAE 1B85 97A5 D4CB 8793 F200` ("Kitmaker (Debian 13 Trixie)"), `InRelease` good signature; driver packages only (`nvidia-open` 620.70.10 offered), never the CUDA toolkit. NVIDIA uses a different key per distribution; each is pinned separately |
+| NVIDIA containers, all | Not packaged by Debian or Ubuntu | NVIDIA Container Toolkit repository (above) |
+| AMD and Intel, containers | In-kernel drivers and distribution firmware suffice | No vendor repository |
+
+AMD's ROCm and Intel's graphics repositories published only for Ubuntu 24.04 on 2026-12-18. If a future GPU needs
+them on a supported release, they are added under this rule with a verified key in the pull request that needs
+them.
 
 **Plan rules.**
 - Driver changes need a reboot. The plan says so and offers the existing host reboot operation; it never reboots on

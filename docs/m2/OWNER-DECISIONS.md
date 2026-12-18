@@ -612,6 +612,13 @@ Recorded here:
   `C95B 321B 61E8 8C18 09C4 F759 DDCA E044 F796 ECB0` (matches the owner's MediaMouse keyring); enrolled as the
   second third-party source for `nvidia-container-toolkit` and its `libnvidia-container` packages only. No AMD,
   Intel or CUDA repository is added.
+- Vendor repositories (owner): "the nvidia repo is fine. if proper support requires the manufacturer repo, add it."
+  Distribution packages first; a manufacturer repository is added when the distribution cannot properly support
+  the hardware or feature, decided from a reviewed GPU-generation table. First case: NVIDIA's CUDA repository for
+  the driver on Debian 13 (Debian has 550; RTX 50-series needs ≥ 570), key `0218 2E60 104F CDC2 6EAE 1B85 97A5 D4CB
+  8793 F200` verified 2026-12-18, driver packages only.
+- Ubuntu interim releases (owner): "add support for .10 ubuntu releases". The current Ubuntu interim release (26.10
+  `stonking` today, the owner's MediaMouse release) is a supported target alongside the LTS releases and Debian.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
