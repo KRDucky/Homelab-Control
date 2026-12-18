@@ -219,16 +219,26 @@ container configs or media like how unraid can fix permissions (docker safe perm
 to `files.permissions.plan/apply` with ready-made profiles. Every run starts with **Check** (a read-only scan
 report: what is wrong, how many entries, which apps are affected); **Fix** turns the same selection into a plan.
 
+Common cause: Docker creates a missing bind-mount source directory as `root:root` when a container starts, so an
+app running as its PUID:PGID cannot write its own config. The default profile fixes config folders as well as
+shared storage (owner, 2026-12-18: "it should fix the permissions/owner on config folders too").
+
 | Profile | Targets | Owner and mode | Skips |
 |---|---|---|---|
-| **Docker-safe shared storage** (default) | `dataRoot` and extra roots | Identity preset UID:GID; directories `2775`, files `664` (setgid keeps the group on new files) | `stacksRoot`, `appdataRoot` and every bind-mount source that a project uses as `/config` |
-| **Media and downloads** | The uniform `/data` tree, or chosen subfolders | Same as above | Same as above |
-| **Container config** | Config directories of selected HomeControl-owned or adopted projects | Per service: the identity that service runs as (its `user:` or PUID/PGID); directories `0750`, files `0640` | Services whose image identity is `fixed` or unknown, subtrees owned by a different UID the image uses on purpose (for example a database's own user), `.env` (stays `0600`) and `homecontrol.json` |
+| **Docker-safe** (default) | Config folders of every HomeControl-owned or adopted project, plus `dataRoot` and extra roots | Config: per service, the identity that service runs as (its PUID/PGID or `user:`), directories `0750`, files `0640`. Shared storage: identity preset UID:GID, directories `2775`, files `664` | Services whose identity is `fixed` or unknown (reported, not changed); subtrees deliberately owned by another **non-root** UID the image uses (for example a database's own user); `.env` (stays `0600`) and `homecontrol.json` |
+| **Container config only** | Config folders of selected projects | As Docker-safe config | As Docker-safe |
+| **Media and downloads only** | The uniform `/data` tree, or chosen subfolders | As Docker-safe shared storage | Config folders |
 | **Custom** | Any path under the file manager's roots (directory picker) | Owner, group, directory and file modes chosen by the operator | Nothing by default; mount points not crossed without acknowledgement |
 
-- The **container config** profile is opt-in per project and lists every skipped subtree with the reason. It
-  offers to stop the affected projects during the fix and start them afterwards; a database's files are never
-  re-owned while it is running.
+- **Root-owned entries count as wrong** inside the config folder of a service that runs as a PUID:PGID or `user:`
+  identity, and are re-owned to that identity. Entries owned by another non-root UID are treated as deliberate and
+  skipped with a note, unless the operator includes them.
+- The check report lists every project and service, what will change and every skipped subtree with the reason.
+  The fix offers to stop the affected projects during the change and start them afterwards; files of a running
+  database are never re-owned.
+- **Prevention.** Before every `up` it runs, HomeControl creates missing bind-mount source directories itself,
+  owned by the service's identity, so Docker never creates them as `root:root`. The project view flags existing
+  root-owned config folders.
 - Named Docker volumes are never touched; only host directories are.
 - The check report is also available per project ("Fix permissions" in the project view) and in the install wizard
   when a mount's owner does not match the app's identity.

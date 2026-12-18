@@ -588,8 +588,10 @@ Recorded here:
   `docs/dev/CONTAINER-IDENTITY.md`.
 - Fix permissions tool (owner): "maybe add a utility option under tools to "fix permissions" on storage locations
   like container configs or media like how unraid can fix permissions (docker safe perms etc)". Design: Tools →
-  Fix permissions with check-then-fix profiles (Docker-safe shared storage by default, which skips container config);
-  see "Tools → Fix permissions" in the M12 design.
+  Fix permissions with check-then-fix profiles; see "Tools → Fix permissions" in the M12 design. Follow-up (owner):
+  "it should fix the permissions/owner on config folders too. since a common issue is that a container directory
+  gets made with root:root instead of the configured puid:pgid". The default profile re-owns root-owned config
+  folders to each service's PUID:PGID, and HomeControl pre-creates bind-mount folders with that owner before `up`.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
