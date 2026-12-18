@@ -305,6 +305,19 @@ func TestRootlessEndpoint(t *testing.T) {
 	}
 }
 
+func TestInfoFailureIsNotAModeMismatch(t *testing.T) {
+	root := shortRoot(t)
+	uid := os.Getuid()
+	f := &fakeDaemon{rows: "[]", override: map[string]func(http.ResponseWriter){"/info": func(w http.ResponseWriter) { w.WriteHeader(500) }}}
+	serve(t, filepath.Join(root, fmt.Sprintf("run/user/%d/docker.sock", uid)), f)
+	writeFile(t, filepath.Join(root, dockerinfo.ConfigPath), fmt.Sprintf(`{"version":1,"endpoints":[{"id":"alice","label":"A","mode":"rootless","uid":%d,"socket":"/run/user/%d/docker.sock"}]}`, uid, uid), 0o644)
+	p := &Probe{Root: root, SocketUID: uid}
+	e := p.Run(context.Background(), dockerinfo.ProbeRequest{Version: 1, Op: dockerinfo.OpEndpoints}).Endpoints[0]
+	if !e.Reachable || strings.Contains(e.Reason, "does not report rootless") || !strings.Contains(e.Reason, "could not be checked") {
+		t.Fatalf("%+v", e)
+	}
+}
+
 func TestDetectSuggestions(t *testing.T) {
 	p, _, root := setup(t, fourProjects())
 	for _, f := range []string{"usr/bin/dockerd", "usr/bin/docker"} {

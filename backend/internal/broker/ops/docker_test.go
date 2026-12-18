@@ -17,10 +17,25 @@ import (
 
 	"homelab-control/backend/internal/broker/proto"
 	"homelab-control/backend/internal/dockerinfo"
+	"homelab-control/backend/internal/dockerprobe"
 )
 
 func dockerEP(id string) dockerinfo.EndpointStatus {
 	return dockerinfo.EndpointStatus{ID: id, Label: "System Docker", Mode: dockerinfo.ModeRootful, Reachable: true}
+}
+
+// The broker must outwait the helper, and the client must outwait the broker,
+// or a slow but valid answer is cut off (same rule as the storage helpers).
+func TestDockerOpTimeoutsOutlastTheHelper(t *testing.T) {
+	if dockerProbeTimeout <= dockerprobe.OpTimeout {
+		t.Fatalf("broker wait %v must exceed the helper budget %v", dockerProbeTimeout, dockerprobe.OpTimeout)
+	}
+	reg := Registry()
+	for _, name := range []string{"docker.endpoints.list", "docker.inventory", "docker.onboarding.detect"} {
+		if op := reg[name]; op.Timeout <= dockerProbeTimeout {
+			t.Errorf("%s: op timeout %v does not exceed the helper wait %v", name, op.Timeout, dockerProbeTimeout)
+		}
+	}
 }
 
 func TestDockerOpsAskTheHelper(t *testing.T) {

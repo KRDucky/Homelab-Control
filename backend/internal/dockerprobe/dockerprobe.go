@@ -259,7 +259,7 @@ func (p *Probe) status(ctx context.Context, e dockerinfo.EndpointConfig) (docker
 		return st, nil
 	}
 	var info struct{ SecurityOptions []string }
-	_ = c.get(ctx, "/info", &info)
+	infoErr := c.get(ctx, "/info", &info)
 	rootless := false
 	for _, o := range info.SecurityOptions {
 		if strings.Contains(o, "name=rootless") {
@@ -268,10 +268,12 @@ func (p *Probe) status(ctx context.Context, e dockerinfo.EndpointConfig) (docker
 	}
 	st.Reachable = true
 	st.Engine = &dockerinfo.EngineInfo{Version: clip(v.Version, 64), APIVersion: clip(v.ApiVersion, 16), OS: clip(v.Os, 32), Arch: clip(v.Arch, 32), Rootless: rootless}
-	if e.Mode == dockerinfo.ModeRootless && !rootless {
+	switch {
+	case infoErr != nil:
+		st.Reason = "the daemon answered /version but not /info; rootless mode could not be checked"
+	case e.Mode == dockerinfo.ModeRootless && !rootless:
 		st.Reason = "configured as rootless, but the daemon does not report rootless mode"
-	}
-	if e.Mode == dockerinfo.ModeRootful && rootless {
+	case e.Mode == dockerinfo.ModeRootful && rootless:
 		st.Reason = "configured as rootful, but the daemon reports rootless mode"
 	}
 	return st, c
