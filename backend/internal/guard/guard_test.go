@@ -232,6 +232,8 @@ func TestStorageProbeNoLinkPrivilegedCode(t *testing.T) {
 		"homelab-control/backend/internal/aptapply",
 		"homelab-control/backend/cmd/hc-net-probe",
 		"homelab-control/backend/internal/netprobe",
+		"homelab-control/backend/cmd/hc-docker-probe",
+		"homelab-control/backend/internal/dockerprobe",
 		"homelab-control/backend/cmd/hc-storage-replace",
 		"homelab-control/backend/internal/replaceexec",
 	} {
@@ -698,6 +700,80 @@ func TestNetProbeHelperConfined(t *testing.T) {
 	for l := range lines {
 		if strings.HasPrefix(l, "ReadWritePaths=") || strings.HasPrefix(l, "PrivateNetwork=") || strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "[Install]") {
 			t.Errorf("hc-net-probe unit must not set %s", l)
+		}
+	}
+}
+
+// TestDockerProbeHelperConfined keeps hc-docker-probe (M12-1) the only Docker
+// socket client and a reader: no exec, its unit holds CAP_DAC_OVERRIDE only,
+// Unix sockets only in a private network namespace, nothing writable, opt-in
+// and socket-activated only. hc-api, hlctl and the broker never link it, and
+// the shared model package opens no socket.
+func TestDockerProbeHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-docker-probe", "homelab-control/backend/internal/dockerprobe"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "os/exec", "syscall/js", "plugin", "net/rpc", "crypto/tls":
+				t.Errorf("%s imports %s", p, imp)
+			}
+		}
+	}
+	for _, imp := range moduleImports(t, root, "homelab-control/backend/internal/dockerinfo") {
+		if imp == "net" || imp == "net/http" || imp == "os/exec" || strings.HasPrefix(imp, "homelab-control/") {
+			t.Errorf("dockerinfo must stay a pure model package; it imports %s", imp)
+		}
+	}
+	for _, start := range []string{"homelab-control/backend/cmd/hc-api", "homelab-control/backend/cmd/hlctl", "homelab-control/backend/cmd/hc-broker"} {
+		visited := map[string]bool{}
+		queue := []string{start}
+		for len(queue) > 0 {
+			p := queue[0]
+			queue = queue[1:]
+			if visited[p] {
+				continue
+			}
+			visited[p] = true
+			if p == "homelab-control/backend/internal/dockerprobe" {
+				t.Errorf("%s links the Docker socket client internal/dockerprobe", start)
+			}
+			for _, imp := range moduleImports(t, root, p) {
+				if strings.HasPrefix(imp, "homelab-control/backend/") {
+					queue = append(queue, imp)
+				}
+			}
+		}
+	}
+	src, err := os.ReadFile(filepath.Join(root, "internal/dockerprobe/dockerprobe.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, banned := range []string{"http.MethodPost", "http.MethodDelete", "http.MethodPut", `"POST"`, `"DELETE"`, `"PUT"`, `DialContext(ctx, "tcp"`} {
+		if strings.Contains(string(src), banned) {
+			t.Errorf("dockerprobe contains %s: the helper sends GET requests over Unix sockets only", banned)
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-docker-probe@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{"CapabilityBoundingSet=CAP_DAC_OVERRIDE", "AmbientCapabilities=CAP_DAC_OVERRIDE", "NoNewPrivileges=yes",
+		"ProtectSystem=strict", "ProtectHome=read-only", "PrivateDevices=yes", "PrivateNetwork=yes", "IPAddressDeny=any", "RestrictAddressFamilies=AF_UNIX",
+		"ConditionPathExists=/etc/homelab-control/docker-probe.enabled", "RefuseManualStart=yes"} {
+		if !lines[want] {
+			t.Errorf("hc-docker-probe unit lacks %q", want)
+		}
+	}
+	for l := range lines {
+		if strings.HasPrefix(l, "ReadWritePaths=") || strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "SupplementaryGroups=") || strings.HasPrefix(l, "[Install]") {
+			t.Errorf("hc-docker-probe unit must not set %s", l)
 		}
 	}
 }

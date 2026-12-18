@@ -1,0 +1,63 @@
+[Unit]
+Description=Homelab Control Docker read helper (GET-only Engine API, M12-1)
+Requires=homelab-control-docker-probe.socket
+After=homelab-control-docker-probe.socket
+ConditionPathExists=/etc/homelab-control/docker-probe.enabled
+# Instances are started only by socket activation, never by hand.
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+# The only Homelab Control process that opens a Docker socket (ADR 0017,
+# ADR 0008 Amendment 22, Proposed). It reads /etc/homelab-control/docker.json,
+# sends a fixed allowlist of GET requests to each configured Unix socket and
+# returns a redacted, bounded inventory. hc-api never joins the docker group,
+# and the broker never opens a Docker socket.
+ExecStart=/usr/lib/homelab-control/hc-docker-probe
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+Group=root
+# CAP_DAC_OVERRIDE only: connecting to a rootless daemon's socket under
+# /run/user/<uid> (mode 0700 directories) and reading the .git and
+# homecontrol.json markers of Compose working directories in home folders.
+# The rootful socket is root-owned and needs no capability.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+AmbientCapabilities=CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+# Unix sockets only; no IP traffic and no network namespace of its own
+# (path-bound Unix sockets are reachable from a private network namespace).
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+# Read-only: Compose working directories and rootless sockets live there.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @swap @reboot @raw-io @module @obsolete @debug @cpu-emulation @clock
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/var/lib/homelab-control -/var/log/homelab-control -/var/log/homelab-control-broker
+UMask=0077
+TimeoutStartSec=40
+MemoryMax=128M
+TasksMax=16
+LimitCORE=0
+
+# No [Install] section: the helper cannot be enabled at boot.
