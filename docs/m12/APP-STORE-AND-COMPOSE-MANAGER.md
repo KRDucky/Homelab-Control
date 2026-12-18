@@ -1,0 +1,241 @@
+<!-- SPDX-FileCopyrightText: 2026 The Homelab Control Authors -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+# M12: Docker Compose manager, networks and container app store (design)
+
+**Status:** design, not implemented. Owner decisions of 2026-12-18 in
+[`../m2/OWNER-DECISIONS.md`](../m2/OWNER-DECISIONS.md) ("HomeControl manages Docker Compose itself").
+Proposed ADR: [`../adr/0017-compose-manager-and-app-catalog.md`](../adr/0017-compose-manager-and-app-catalog.md).
+Nothing here authorizes a Docker write. Each write below gets its own ADR 0011 review before it is built.
+
+## What the owner decided
+
+| Topic | Decision (2026-12-18) |
+|---|---|
+| Who manages Docker | HomeControl is the Docker manager. Arcane, Dockhand and Komodo may run on the same host; HomeControl does not step aside for them. |
+| Daemon | Rootful (`/var/run/docker.sock`) by default; a guided rootless setup is an option. |
+| App store | A catalog of HomeControl's own templates, imported third-party template sources where licenses allow it, link-only listings where they do not, and a scheduled job that rebuilds a signed index. |
+| Timing | Owner left it to the implementer: M12 starts now, before the M10 proxy write slices (reason below). |
+
+**Why M12 before M10 writes.** The hard part of M10 is configuration provenance: who owns a Compose file and
+whether a write will be overwritten. Stacks HomeControl creates have a known owner, so proxy labels, the
+proxy network and redeploy become one planned operation. M10 read-only work can continue in parallel.
+
+## Ownership and other managers
+
+Every Compose project gets an **owner** from evidence, never from a guess:
+
+| Owner | Evidence | HomeControl may |
+|---|---|---|
+| `homecontrol` | Project directory under the HomeControl stacks root and a `homecontrol.json` record that HomeControl wrote | Read, edit, lifecycle, delete (with confirmations) |
+| `arcane`, `dockhand`, `komodo` | Project directory under that manager's configured root, or the manager's API lists it | Read; lifecycle and edits only after **adoption** |
+| `git` | Project directory is a Git work tree with a remote | Read; adoption warns that the next pull may overwrite edits |
+| `unknown` | Compose labels only (`com.docker.compose.project`, `…working_dir`, `…config_files`) | Read; adoption only |
+
+**Adoption** is an explicit, audited plan: HomeControl records the project directory, file set and content hashes,
+and from then on treats the project as its own. It never moves or rewrites files during adoption. If another
+manager writes the files later, the hash check fails and HomeControl refuses to write until the operator
+re-adopts. HomeControl does not call another manager's API to do its own work; the existing
+`arcanediscovery` client stays as an optional read connection.
+
+## Daemon access
+
+- `hc-api` never joins the `docker` group and never opens a Docker socket. All Docker access goes through a
+  broker operation (ADR 0001/0008). The Engine API is used with stdlib `net/http` over the Unix socket
+  (D-11 Docker entry), and Compose lifecycle with closed `docker compose` argv templates.
+- **Rootful (default):** the broker talks to `/var/run/docker.sock`. Access to it is root-equivalent; the
+  operations are a closed list, never a pass-through of Engine API paths or CLI arguments.
+- **Rootless (option):** a guided setup that checks `docker-ce-rootless-extras` / `rootlesskit` and subuid ranges,
+  installs only from distro or already-configured repositories (no `curl | sh`, no new repository without
+  ADR 0015 approval), and runs `dockerd-rootless-setuptool.sh install` for a chosen user. The broker then uses
+  `/run/user/<uid>/docker.sock` for that user. The existing `hc-docker-metadata` rootless reader stays.
+- One host may have both; each is a separate **endpoint** with its own label, and the UI always shows which
+  endpoint a project runs on.
+
+## Views and operations
+
+Read operations (scope `docker.read`) are listed first; each write is a separate plan → confirm → execute
+operation (ADR 0011) with audit and an operation lock per project.
+
+| Object | Read | Writes (each needs its own review) | Destructive confirmation |
+|---|---|---|---|
+| Projects | List, owner, services, state, health, files, published ports | Create (wizard), edit YAML and `.env`, up, down, restart, pull, update, adopt, delete | `down -v` and delete with volumes: type the project name; lists every named volume that will be deleted |
+| Containers | List, state, health, ports, mounts, logs, stats | Start, stop, restart, remove | Remove of a running container or one with anonymous volumes |
+| Images | List, size, in use, dangling | Pull, remove, prune | Prune `-a`: lists images not used by any container |
+| Volumes | List, size, users | Create, remove, prune | Always: volume data is deleted; named volumes listed |
+| Networks | List, driver, subnet, attached containers | Create (bridge/macvlan/ipvlan), remove, connect, disconnect | Remove or disconnect of a network with attached containers |
+
+Rules taken from the Docker guardrail guidance: no unscoped sweeps without a listed preview
+(`system prune`, `container prune`, `network prune`); `down` without `-v` is the default and is never
+upgraded silently; every destructive plan names exactly what is lost.
+
+Validation uses `docker compose config --quiet` (never the plain form, which prints interpolated secrets),
+run by the broker in the project directory.
+
+## Networks manager
+
+- Bridge networks with an optional subnet and gateway, checked against host routes and other Docker networks.
+- macvlan and ipvlan with a parent interface from the M11 network inventory; warns that the host cannot reach
+  macvlan containers without a shim.
+- A **shared proxy network** (default name `proxy`) that the wizard and M10 attach to when an app is exposed
+  through a reverse proxy.
+- Connect and disconnect running containers; for HomeControl-owned projects the change is also written to the
+  Compose file so the next `up` keeps it.
+
+## App store
+
+### Sources and tiers
+
+| Tier | What HomeControl does | Examples |
+|---|---|---|
+| **Curated** | Ships HomeControl's own templates in `catalog/templates/`, reviewed in pull requests | Core homelab apps |
+| **Imported** | Converts a source's templates into HomeControl's template format in the index; each entry keeps its source, upstream path, upstream commit and license | Sources whose license allows redistribution |
+| **Linked** | Shows name, description and a link only; nothing is copied | Lists without templates, or sources whose license forbids redistribution |
+| **User** | A source URL the operator adds on their own host; never in the shared index | Private template repos |
+
+The full source list, with format, entry point and license for each, is in
+[`../../catalog/sources.json`](../../catalog/sources.json) and summarized under
+[Source list](#source-list) below.
+
+### Catalog index service
+
+```
+GitHub Actions (scheduled weekly + manual)
+  catalog/sync  ─ fetch each enabled source at a pinned commit or release
+                ─ parse (JSON / unRAID XML / Compose YAML / Portainer v2/v3) in the build tool
+                ─ normalize to schemas/catalog/v1.json, lint, de-duplicate by image
+                ─ write catalog-index.json + SHA-256 + signature
+                ─ open a pull request with the diff (new, changed, removed apps)
+Release / catalog channel
+  catalog-index.json (signed)
+Host
+  hc-catalog-fetch.timer → downloads the index, verifies signature and schema,
+                           stores it in /var/lib/homelab-control/catalog/
+```
+
+- The sync job runs in CI, not on every host. Hosts download one signed file. This keeps YAML and XML
+  parsing out of `hc-api`, keeps the Go code stdlib-only (ADR 0006), and lets license review happen in one place.
+- Upstream changes arrive as a pull request, so a human sees each new or changed template before it is
+  published. Removed upstream entries are marked `withdrawn`, not deleted, so installed apps keep their history.
+- Hosts can pin the index (stay on a reviewed version) and work offline with the last good index.
+- **User sources** are fetched by the same normalizer on the host, run as an unprivileged, network-only
+  helper; their entries carry `tier: user` and the same lint.
+
+### Normalized template (`schemas/catalog/v1.json`, proposed)
+
+Key fields: `id`, `name`, `description`, `categories`, `icon`, `homepage`, `source` (id, upstream path, commit,
+license), `services[]` with `image` (registry, repository, tag and, after review, digest), `ports[]` (container
+port, protocol, suggested host port, `web: true` for the UI port), `volumes[]` (container path, purpose: config,
+data, media, downloads), `env[]` (name, default, `secret: true`, `generate: password|hex`), `identity`
+(the `containeridentity` manifest block: `env` PUID/PGID, `runtime-user` or `fixed`), `devices[]`,
+`capabilities[]`, `network` (`bridge`, `host`), `healthcheck`, `proxy` (web port, path, WebSocket),
+`platforms` (amd64, arm64), and `risk` flags set by the linter.
+
+### Lint (index build and install)
+
+| Finding | Index | Wizard |
+|---|---|---|
+| `privileged: true`, `pid: host`, Docker socket mount, `/` or `/etc` bind mount, `SYS_ADMIN` / `NET_ADMIN` | Kept, flagged | Blocked until the operator types an acknowledgement naming the risk |
+| `network_mode: host` | Kept, flagged | Warning; port tracker checks every port the app listens on |
+| Device passthrough (`/dev/dri`, `/dev/net/tun`, USB) | Kept, flagged | Asks which host device; shows what it grants |
+| `:latest` or no tag | Kept, flagged | Resolves to a digest at install and shows it |
+| Plaintext default password | Replaced by `generate: password` | Generated, stored in `.env` (0600) |
+| Unknown platform-specific variables (`${APP_DATA_DIR}`, `$PUID` from another manager) | Mapped where known, else entry is `linked` only | n/a |
+
+### Install wizard (API flow)
+
+**WebUI is out of scope for M12 backend work (owner, 2026-12-18):** "dont worry about building the webui. I will
+let claude design handle that after you are ready". M12 delivers the API, OpenAPI contract and tests; the screens
+are designed and built separately against that contract. The steps below are the API's draft → validate → plan →
+confirm → execute sequence; each step is a call on a server-side install draft, so a UI can present them in any
+layout.
+
+1. **Pick** an app (search, categories, publisher filter: HomeControl, linuxserver.io, binhex, …). The source,
+   license and risk flags are always visible.
+2. **Endpoint:** rootful (default) or a configured rootless endpoint.
+3. **Ports:** suggested host ports checked against the M11 port map; conflicts must be changed.
+4. **Storage:** config/data/media paths chosen with the existing path picker under configured roots; shows
+   free space from the storage modules.
+5. **Identity:** PUID/PGID/UMASK via `containeridentity` profiles; privileged groups blocked as today.
+6. **Secrets:** generated or entered; written only to the project `.env` (0600), never to the UI, URL or logs.
+7. **Network and proxy:** default network, or join `proxy` and create an M10 route (hostname, TLS) for the web
+   port.
+8. **Review:** exact `compose.yaml` and redacted `.env`, image digests, risk acknowledgements, disk and port
+   checks → **confirm** (step-up) → `docker compose config --quiet` → pull → `up -d` → health check →
+   result with links. Failures stop and keep the project directory for inspection; nothing is deleted
+   automatically.
+
+Generated files follow the Compose guidance: `compose.yaml`, pinned images, `restart: unless-stopped`, named
+volumes for app data unless the operator chose bind paths, healthchecks where the template has one, secrets
+only through `.env`.
+
+## Phases
+
+| Phase | Scope | Gate |
+|---|---|---|
+| M12-0 | This design, ADR 0017, decision record, `catalog/sources.json` | Owner review |
+| M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints | Debian 13 and Ubuntu 26.04 VM runs |
+| M12-2 | Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
+| M12-3 | Networks manager | ADR 0011 review; VM runs |
+| M12-4 | Catalog schema, curated templates, CI sync job, signed index, host fetch timer | Index signature and schema tests; license review per imported source |
+| M12-5 | Install wizard API (draft, validate, plan, confirm, execute) | VM runs installing curated and imported apps, port conflicts, risk blocks |
+| UI | Screens for M12 views, catalog and wizard | Built separately (Claude Design) against the M12 OpenAPI contract |
+| M12-6 | Rootless guided setup | VM runs on Debian and Ubuntu |
+| M10 writes | Proxy routes for HomeControl-owned projects | Uses M12-2/M12-3 |
+
+## Source list
+
+Researched 2026-12-18 from each repository and its GitHub license field; the machine-readable list, with entry
+URLs, is [`catalog/sources.json`](../../catalog/sources.json). Every source starts **disabled**; a source is
+enabled for import in the pull request that adds its translator, after its license is re-checked.
+
+**License rule.** HomeControl is GPL-3.0-or-later. Entries from CC0, MIT, Apache-2.0 and GPL-3.0 sources can be
+imported with their license, copyright notice and upstream link kept per entry. The published index is a
+separate data artifact whose NOTICE lists every source. AGPL-3.0 and LGPL-3.0 sources stay `link` until reviewed.
+Sources with no license, a noncommercial license, or CC BY-SA 3.0 (not GPL-compatible) are `link` only; an
+operator may still add them as a **user** source on their own host. An aggregator's license (for example
+Lissy93's MIT) does not cover the feeds it merges.
+
+**linuxserver.io and binhex.** Both publish GPL-3.0 Unraid XML templates (`linuxserver/templates`,
+`binhex/templates`; the older `binhex/docker-templates` was archived 2026-03). The LinuxServer.io API has the
+richest structured data (ports, volumes, env, devices, capabilities, sysctls, optional flags) and is the preferred
+LinuxServer.io input once its terms are confirmed. The Unraid Community Applications feed (5,464 entries, no
+license) is used only to discover more publisher repositories, honouring its blacklist and deprecated flags.
+
+**Per-source translators** in the CI build tool map each platform's variables to HomeControl wizard fields:
+Unraid (`PUID=99`, `/mnt/user/appdata`, `ExtraParams`), CasaOS (`x-casaos`, `/DATA/AppData/$AppID`), Runtipi
+(`form_fields`, `${APP_DATA_DIR}`), Coolify (`SERVICE_PASSWORD_*`, `SERVICE_FQDN_*`), Dokploy (`template.toml`
+helpers), CapRover (`$$cap_*`) and Portainer v2/v3 (`env`, `volumes`, `ports`). An entry the translator cannot map
+completely is published as `link`, never guessed. Sources that need code execution to render (TrueNAS Jinja and
+`ix_lib`, Easypanel TypeScript) are not importable. BigBearCasaOS returned 404 on 2026-12-18 and is not listed.
+
+| Source | Tier | Format | ~Entries | License | Notes |
+|---|---|---|---|---|---|
+| [Awesome Compose](https://github.com/docker/awesome-compose) | import | `compose-dir` | 39 | CC0-1.0 | Developer sample stacks; imported as category 'Examples', not homelab apps |
+| [binhex Unraid templates](https://github.com/binhex/templates/tree/master/unraid/binhex/templates) | import | `unraid-xml` | 68 | GPL-3.0-only | Live; replaces the archived binhex/docker-templates |
+| [CapRover one-click apps](https://github.com/caprover/one-click-apps/tree/master/public/v5/apps) | import | `caprover-v5` | 370 | Apache-2.0 | captainVersion 5 YAML; $$cap_* variables become wizard fields; image version is a user variable (pinned at install) |
+| [CasaOS AppStore](https://github.com/IceWhaleTech/CasaOS-AppStore/tree/main/Apps) | import | `compose-x-casaos` | 170 | Apache-2.0 | Compose with x-casaos metadata |
+| [Coolify service templates](https://github.com/coollabsio/coolify/tree/main/templates/compose) | import | `coolify-compose` | 375 | Apache-2.0 | Compose is base64 in the index |
+| [Dokploy templates](https://github.com/Dokploy/templates/tree/main/blueprints) | import | `dokploy-blueprint` | 701 | MIT | Plain compose plus template.toml helpers (${domain}, ${password:32}, ${uuid}, ${jwt}, ${randomPort}) |
+| [hotio Unraid templates](https://github.com/hotio/unraid-templates/tree/master/hotio) | import | `unraid-xml` | 27 | GPL-3.0-only | Images rebuilt daily |
+| [LinuxServer.io image API](https://api.linuxserver.io/api/v1/images?include_config=true&include_deprecated=false) | import | `lsio-api-json` | 200 | none found | Best structured data (ports, volumes, env, devices, caps, sysctls, optional flags) |
+| [LinuxServer.io Unraid templates](https://github.com/linuxserver/templates/tree/main/unraid) | import | `unraid-xml` | 200 | GPL-3.0-only | Live |
+| [Runtipi app store](https://github.com/runtipi/runtipi-appstore/tree/master/apps) | import | `runtipi-dynamic-compose` | 270 | GPL-3.0-only | config.json form_fields map well to wizard steps |
+| [SelfhostedPro selfhosted_templates](https://raw.githubusercontent.com/SelfhostedPro/selfhosted_templates/portainer-2.0/Template/template.json) | import | `portainer-v2` | 103 | GPL-3.0-only | Stale since 2023-06: imported entries are marked unmaintained |
+| [technorabilia LinuxServer.io Portainer templates](https://raw.githubusercontent.com/technorabilia/portainer-templates/main/lsio/templates/templates.json) | import | `portainer-v3` | ? | GPL-3.0-only | Generated daily from LinuxServer.io repos; overlaps lsio-templates (de-duplicate by image) |
+| [Lissy93 portainer-templates (aggregator)](https://github.com/Lissy93/portainer-templates) | discovery | `portainer-v3` | 800 | MIT | MIT covers the aggregator, not the upstream feeds it merges (30 sources in sources.csv) |
+| [Unraid Community Applications feed](https://github.com/Squidly271/AppFeed) | discovery | `unraid-ca-json` | 5464 | none found | No license |
+| [Awesome Docker](https://github.com/veggiemonk/awesome-docker) | link | `markdown` | 400 | Apache-2.0 | Tools and resources about Docker, not installable apps: a link list in the store's Discover tab |
+| [awesome-selfhosted data](https://github.com/awesome-selfhosted/awesome-selfhosted-data/tree/master/software) | link | `awesome-selfhosted-yaml` | 1000 | CC-BY-SA-3.0 | Descriptions, tags, licenses and links; no images or compose |
+| [Cosmos servapps](https://github.com/azukaar/cosmos-servapps-official) | link | `cosmos-compose` | 150 | AGPL-3.0-only | Custom template language ({if}, {Context.x}) and :latest with auto-update |
+| [Docker Official Images](https://github.com/docker-library/official-images) | link | `docker-hub-api` | 181 | Apache-2.0 | Images, not app templates: searchable as 'Official images' with links; manifests in docker-library/official-images |
+| [Easypanel templates](https://github.com/easypanel-io/templates) | link | `easypanel-ts` | 900 | none found | TypeScript generators, not compose, and no license: link only |
+| [Haxxnet Compose-Examples](https://github.com/Haxxnet/Compose-Examples) | link | `compose-dir` | ? | none found | Large homelab compose collection, no license: link only |
+| [imagegenius Unraid templates](https://github.com/imagegenius/templates) | link | `unraid-xml` | ? | none found | No license file: link only |
+| [jlesage Unraid templates](https://github.com/jlesage/docker-templates/tree/master/jlesage) | link | `unraid-xml` | 43 | none found | No license file: link only, or a user source on the operator's own host |
+| [pi-hosted Portainer templates](https://raw.githubusercontent.com/pi-hosted/pi-hosted/master/template/portainer-v3-amd64.json) | link | `portainer-v3` | ? | none found | Split by architecture (amd64, arm64) |
+| [Portainer official templates (v3)](https://raw.githubusercontent.com/portainer/templates/v3/templates.json) | link | `portainer-v3` | 70 | none found | No license found: link only, or a user source |
+| [selfh.st apps directory](https://selfh.st/apps/) | link | `selfhst-json` | 1300 | MIT | Positional arrays without field names and data terms unverified: link only for now |
+| [TrueNAS apps catalog](https://github.com/truenas/apps) | link | `truenas-catalog` | 597 | LGPL-3.0-only | Compose is produced by Jinja2 plus the ix_lib Python library, so it cannot be imported as data |
+| [Umbrel app store](https://github.com/getumbrel/umbrel-apps) | link | `umbrel-app` | 440 | none found | No repository license; umbrelOS is PolyForm Noncommercial 1.0.0 |
+| [selfh.st icons](https://github.com/selfhst/icons) | assets | `icons` | ? | CC-BY-4.0 | App icons for catalog entries, with attribution |

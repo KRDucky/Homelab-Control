@@ -529,3 +529,40 @@ Recorded here:
   unit's system-call filter (`@mount`, `@module`, `@swap`, `@reboot`, `@raw-io`, `@clock`, `@debug`),
   `RestrictNamespaces=`, `ProtectKernel*`, no network, read-only devices and AppArmor `deny mount`.
 
+
+## HomeControl manages Docker Compose itself; container app store (owner, 2026-12-18)
+
+- Request (owner): "instead of relying on an API to another docker manager, do a local Docker Compose docker
+  manager with a docker networks manager and add a Docker "app store" that links to Awesome Docker and Awesome
+  Docker Compose for the "apps" and a wizard that walks you through installing them". Follow-up: "add as many
+  3rd party links as possible to the "app store" like compose templates", a service that pulls in new compose
+  files, and publisher groups "like linuxserver and binhex".
+- Decision (owner): **"Replace the 11-12 decision"**. The 2026-11-12 rule (defer Compose edits and lifecycle to
+  Arcane or Dockhand when detected; HomeControl Compose is a fallback with no feature parity) no longer applies.
+- What replaces it:
+  - HomeControl is the primary local Docker Compose manager: projects, containers, images, volumes and a
+    Docker networks manager, through the broker. `hc-api` still never joins the `docker` group.
+  - A container app store: a catalog of third-party templates and link lists, and an install wizard.
+  - Provenance still decides who writes a project (M10 rule in `docs/project/05-FEATURE-CATALOG.md`). Projects
+    created by HomeControl are HomeControl-owned. Projects that Arcane, Dockhand, Komodo or a Git reconciler
+    already own are listed and can be explicitly adopted; they are never edited without adoption. Manager API
+    adapters (for example `arcanediscovery`) stay as optional connections, not as the default path.
+  - Still out of scope: Git-sync, Restic, Grype/Trivy, multi-remote Docker hosts, visual graph,
+    in-container file browser.
+- Other managers (owner): "if the user wants to run arcane/dockhand/komodo they can but let the Homelab Control
+  tool act as the docker manager". HomeControl does not detect a manager and step aside.
+- Daemon mode (owner): "Rootful by default but give the option to setup rootless". The broker talks to the
+  system daemon (`/var/run/docker.sock`) by default; a guided rootless setup is an option. This replaces the
+  rootless-only constraint in `composediscovery/docker.go` for the M12 manager.
+- Catalog (owner): "Catalog is fine". The proposed catalog design is approved: HomeControl's own curated
+  templates, imported third-party template sources (for example linuxserver.io, binhex, Portainer and app-store
+  repositories) where their licenses allow it, link-only listings (Awesome Docker, Awesome Compose and similar)
+  where they do not, and a scheduled job that rebuilds a signed catalog index from the sources. Nothing from a
+  source installs without the wizard and an explicit confirmation.
+- Timing (owner): "As for timing, it is your pick." Chosen: M12 starts now, before the M10 proxy write slices,
+  because proxy writes are safest on HomeControl-owned projects. M10 read-only work continues in parallel.
+- WebUI (owner): "dont worry about building the webui. I will let claude design handle that after you are ready".
+  M12 delivers the API, OpenAPI contract and tests; screens are built separately against it.
+- Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
+  after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
+  authorize any Docker write; each write keeps its ADR 0011 review.

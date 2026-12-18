@@ -1,0 +1,70 @@
+<!-- SPDX-FileCopyrightText: 2026 The Homelab Control Authors -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+# ADR-0017: Compose manager, Docker endpoints and container app catalog (M12)
+
+**Status: Proposed — NOT accepted.** Product direction decided by the owner 2026-12-18
+([`../m2/OWNER-DECISIONS.md`](../m2/OWNER-DECISIONS.md)); this ADR proposes how to build it.
+**Date:** 2026-12-18
+**Related:** ADR 0001, 0006, 0008, 0011, 0015; design [`../m12/APP-STORE-AND-COMPOSE-MANAGER.md`](../m12/APP-STORE-AND-COMPOSE-MANAGER.md).
+**Replaces:** the 2026-11-12 "defer to Arcane/Dockhand" rule in `docs/project/05-FEATURE-CATALOG.md` and
+`docs/m2/CAPABILITY-MATRIX.md`.
+
+## Context
+
+HomeControl can list rootless Compose services through `hc-docker-metadata` and can patch Traefik labels in an
+allowlisted file. It cannot run Compose, manage networks or install apps. The owner decided HomeControl is the
+Docker manager (other managers may coexist), rootful by default with an optional rootless setup, with an app
+store built from curated, imported and linked third-party sources.
+
+## Decision (proposed)
+
+1. **Broker-only Docker access.** A new broker op family `docker.*` is the only code that opens a Docker socket.
+   `hc-api` never joins the `docker` group. Engine API calls use stdlib `net/http` over a Unix socket with a
+   fixed path allowlist per op; Compose uses closed `docker compose` argv templates with a validated project
+   directory, `--project-name` and file list. No op forwards a caller-supplied API path, flag or argument.
+2. **Endpoints.** The rootful endpoint (`/var/run/docker.sock`) is the default. Rootless endpoints are added per
+   user by a guided setup op and use `/run/user/<uid>/docker.sock`. Endpoints come from root-owned
+   configuration, never from a request.
+3. **Ownership and adoption.** Writes are allowed only on projects whose owner is `homecontrol` (created under the
+   stacks root or adopted). Adoption records path, file set and SHA-256 hashes; any later external change blocks
+   writes until re-adoption. HomeControl never moves or rewrites another manager's files during adoption.
+4. **Write authorization.** Every write is an ADR 0011 plan → confirm → execute op with audit, per-project lock
+   and stale-plan detection. Destructive plans (volume deletion, prune, remove of running containers, network
+   removal with attachments) list exactly what is lost and require a typed confirmation. Scopes: `docker.read`,
+   `docker.operate` (lifecycle), `docker.configure` (edit, networks, adopt, install), `docker.destroy`
+   (volume deletion, prune). None is granted to existing accounts automatically.
+5. **Compose parsing.** HomeControl writes YAML for its own templates from structured data. To read existing
+   projects it uses `docker compose config --format json` run by the broker (and `--quiet` for validation, so
+   interpolated secrets are not printed). No YAML module is added to Go (ADR 0006 unchanged).
+6. **Catalog.** A normalized, JSON-only catalog index (`schemas/catalog/v1.json`) is built by a CI job from the
+   sources in `catalog/sources.json`, reviewed as a pull request, and published signed. Hosts download and verify
+   it with an unprivileged timer; they never fetch third-party sources for the shared index. Import requires a
+   recorded license that permits redistribution; otherwise the source is `linked` only.
+7. **Install safety.** Catalog entries are untrusted data. Risk findings (privileged, host PID, Docker socket,
+   sensitive bind mounts, `SYS_ADMIN`/`NET_ADMIN`, host network, devices, unpinned tags) are flagged in the index
+   and blocked or acknowledged in the wizard. Images are pinned to a digest at install. Nothing installs from a
+   sync; only an operator-confirmed wizard plan runs `pull` and `up -d`.
+8. **Rootless setup.** Uses distro packages or already-configured repositories only; never `curl | sh`, never a new
+   repository without ADR 0015 enrollment.
+
+## Consequences
+
+- Rootful socket access through the broker is root-equivalent; the op list and its tests are the security
+  boundary. The existing rootless-only constraint stays for `hc-docker-metadata`.
+- The guard tests in `backend/internal/guard` must cover the new ops (only `broker/runner` executes programs).
+- The catalog build tool runs only in CI. Python's standard library has no YAML parser, so the tool needs one pinned,
+  hash-checked YAML package in its CI environment; it is never installed on hosts or linked into Go binaries.
+- The catalog pipeline adds a CI workflow and a signing key; release signing (ADR 0009) is a prerequisite for
+  trusted index signatures. Until then the index is checksum-verified and marked unsigned.
+
+## Verification gates (not executed)
+
+Debian 13 and Ubuntu 26.04 disposable VMs, installed package: read views on rootful and rootless endpoints;
+lifecycle and refusal paths (foreign owner, hash drift, `down -v` without confirmation, stale plan); network
+create/connect/remove; catalog index signature and schema rejection; wizard installs of a curated and an imported
+app with port conflict and risk acknowledgement paths.
+
+## Open decisions
+
+Signing key custody for the catalog index; which imported sources are enabled first after license review.
