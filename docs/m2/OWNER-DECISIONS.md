@@ -592,6 +592,9 @@ Recorded here:
   "it should fix the permissions/owner on config folders too. since a common issue is that a container directory
   gets made with root:root instead of the configured puid:pgid". The default profile re-owns root-owned config
   folders to each service's PUID:PGID, and HomeControl pre-creates bind-mount folders with that owner before `up`.
+- Implementation (owner): "go ahead and do the work". M12 implementation and isolated testing are authorized in the
+  phase order of the M12 design, one pull request per phase, each with Graphify review and Debian/Ubuntu VM
+  evidence before it is called complete.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
