@@ -36,7 +36,7 @@ jobs:
           # go.mod's `go 1.24` stays as the minimum language version.
           # Exact version, equal to GO_VERSION in packaging/release/toolchain.env (the release toolchain;
           # tests/release/test_workflow_policy.py checks they match).
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
