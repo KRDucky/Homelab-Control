@@ -53,6 +53,41 @@ for `/usr/bin/rootlesskit` that the `apparmor` package ships covered Docker's `r
 found the engine, the CLI and the Compose plugin (`/usr/libexec/docker/cli-plugins`) with nothing to install.
 `systemd-analyze security` gave 1.1 on both guests. Both shut down by ACPI. No product fix was needed.
 
+### Ubuntu 26.10 (`stonking`), both Docker sources
+
+The owner asked for support of Ubuntu's interim `.10` releases. The same 66 checks ran on Ubuntu 26.10 with
+`homelab-control_0.0.0+git.843fd74c_amd64.deb` (sha256
+`b459c1664325ba8bb48fcb34911740e1110131b4e5c875438cc6207e3e3e1883`; the helper code is unchanged since `7473fe63`).
+
+Base image: `stonking-server-cloudimg-amd64.img` from `cloud-images.ubuntu.com/stonking/current/`, stored read-only
+as `ubuntu-26.10-base.img` (pool `claude-vms-zfs`). Verification:
+- sha256 `6a412b880c4ba62ce0a4834eebaf62dcc922471f186198871694284799e18680`, equal to the entry in `SHA256SUMS`;
+- `SHA256SUMS.gpg` checked with `gpgv` against the host's `ubuntu-keyring`
+  (`/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg`): a good signature by "UEC Image Automatic Signing Key"
+  `D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81` (signed 2026-12-03).
+
+| Guest | Release (`lsb_release`) | Kernel | systemd | Docker source | Engine / Compose | Result |
+|---|---|---|---|---|---|---|
+| `m12-1-u2610-843fd74c-distro-r2` | Ubuntu 26.10 `stonking` | 7.3.0-11-generic | 261.3 | `docker.io` + `docker-compose-v2` | 29.7.2-0ubuntu1 / 2.40.3+ds2-0ubuntu2 | 66/66 |
+| `m12-1-u2610-843fd74c-ce-r2` | Ubuntu 26.10 `stonking` | 7.3.0-11-generic | 261.3 | Docker's apt repository, suite `stonking` | 5:29.10.2-1~ubuntu.26.10~stonking / 5.8.1 (containerd.io 2.4.3, buildx 0.39.1) | 66/66 |
+
+For the Docker CE guest, the repository was set up as in the Docker CE run above. The key's primary fingerprint
+matched the pinned value, and `apt-cache policy` shows each package installed from `stonking`. Rootless worked on
+both guests. `systemd-analyze security` gave 1.1. Both guests shut down by ACPI. No product fix was needed.
+
+The first attempt (`m12-1-u2610-843fd74c-{distro,ce}`, 65/66 each, kept) hit a harness problem. On 26.10,
+`/bin/busybox` is a dynamically linked build, and the static binary is `/usr/bin/busybox-static`. So the
+imported fixture image could not start: every container exited with 255 (`exec /bin/sleep: no such file or
+directory`). The API reported those containers as exited with no ports, which was correct; only the check that
+expects a healthy `media` container failed.
+
+Harness changes:
+- the fixture now uses the static binary and stops if the binary is not statically linked;
+- the shutdown trap now powers off only a guest that is still `running` after the ACPI wait (one guest was
+  already off when the old check called `virsh destroy`, which only errored);
+- the distro rerun's guest got a new DHCP address after the reboot, so its post-reboot steps were resumed with
+  `resume-after-reboot.sh`, which looks up the address again.
+
 ## Fixtures (in the guests only)
 
 Five Compose projects, each with PUID 1000, TZ Europe/Berlin, UMASK 002, a canary secret in the environment and
@@ -133,4 +168,5 @@ Host: `/mnt/tank/claude-vms/artifacts/m12-1-docker-7473fe63/` (per guest: `check
 `rootless-setup.log`, `guest-facts.txt`, `journal.txt`, `evidence/*.json`, `systemd-analyze-security.txt`;
 `harness/`). First attempt: `/mnt/tank/claude-vms/artifacts/m12-1-docker-00960b93/`. Docker CE run:
 `/mnt/tank/claude-vms/artifacts/m12-1-docker-ce-a9f03772/` (adds `apt-policy.txt` per guest, with the
-`docker.sources` file and the key record).
+`docker.sources` file and the key record). Ubuntu 26.10: `/mnt/tank/claude-vms/artifacts/m12-1-ubuntu2610-843fd74c/`
+(`harness-distro/`, `harness-ce/`, base-image `SHA256SUMS`, `gpgv.txt` and `ubuntu-26.10-base.img.sha256`).
