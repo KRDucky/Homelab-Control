@@ -96,6 +96,77 @@ to this repository, this key and these packages, uses the ADR 0014 transaction r
 key fingerprint and candidate versions, revalidated before apply) and enrolls Docker's repository as the first
 owner-approved source under ADR 0015. No other package or repository is authorized by it.
 
+## GPU drivers and GPU containers
+
+The owner asked (2026-12-18): "add a gpu driver installer that also handles docker stuff i.e cuda/amd/intel docker
+stuff and if they have a gpu for stuff like encodes/ai etc factor that into the compose stuff."
+
+### Detect (read-only)
+
+- GPUs from sysfs and PCI IDs (vendor, model, PCI address), their `/dev/dri/by-path` card and render nodes, `/dev/kfd`
+  for AMD compute, the loaded kernel driver (`nvidia`, `amdgpu`, `i915`, `xe`), and the host groups that own the nodes
+  (`video`, `render`).
+- NVIDIA: driver version (`nvidia-smi`), whether the Container Toolkit is installed and whether Docker has the
+  `nvidia` runtime or CDI specs.
+- Secure Boot state, because unsigned kernel modules will not load under it.
+- Reference host (MediaMouse, read-only 2026-12-18): NVIDIA RTX 5060 Ti on Ubuntu's `nvidia-driver-620-server-open`,
+  NVIDIA Container Toolkit 1.20.2 from NVIDIA's repository, `nvidia` runtime in `/etc/docker/daemon.json` next to a
+  custom `data-root` and address pools, plus an AMD Radeon iGPU on Mesa VA-API. Detection must handle two GPU vendors
+  on one host.
+
+### Install plans (writes, each planned and confirmed)
+
+| Vendor | Host driver | Container support | Source |
+|---|---|---|---|
+| NVIDIA | Distribution driver: Ubuntu's recommended `nvidia-driver-<ver>[-server][-open]` with its signed, precompiled kernel modules; Debian's `nvidia-driver` from `non-free` (offers to enable `contrib non-free non-free-firmware` through the existing APT settings feature) | `nvidia-container-toolkit`, then `nvidia-ctk runtime configure --runtime=docker`, which **merges** `daemon.json` (existing keys such as `data-root` are kept; verified in VM tests), and CDI specs (`nvidia-ctk cdi generate`) | Driver: distribution archive. Toolkit: NVIDIA's repository (below) |
+| AMD | In-kernel `amdgpu`; firmware (`linux-firmware`, Debian `firmware-amd-graphics`) | None needed on the host: ROCm and VA-API libraries come in the image; containers get `/dev/dri` and, for compute, `/dev/kfd` | Distribution archive only |
+| Intel | In-kernel `i915`/`xe`; firmware (`linux-firmware`, Debian `firmware-misc-nonfree`) | None needed on the host: VA-API/QSV and oneAPI libraries come in the image; containers get `/dev/dri` | Distribution archive only |
+
+Optional host tools (`mesa-va-drivers`, `intel-media-va-driver-non-free`, `vainfo`, `rocm-smi`) come from the
+distribution, for the check step only.
+
+**NVIDIA Container Toolkit repository** (verified 2026-12-18): `https://nvidia.github.io/libnvidia-container/stable/deb/$(ARCH)`
+(one flat repository for every Debian/Ubuntu release), key fingerprint `C95B 321B 61E8 8C18 09C4 F759 DDCA E044 F796 ECB0`
+("NVIDIA CORPORATION (Open Source Projects)"), `InRelease` good signature; the reference host's installed keyring has
+the same fingerprint. Added like Docker's: key shipped in the HomeControl package and pinned, one source file with
+its own `Signed-By`, `stable` only (never `experimental`), packages `nvidia-container-toolkit` and its
+`libnvidia-container` dependencies only. An existing `nvidia-container-toolkit.list` with this URL and key is reused.
+
+**Not used:** AMD's ROCm repository and Intel's graphics repository publish only for Ubuntu 24.04 (`noble`); on
+2026-12-18 they had no suite for Debian 13 or Ubuntu 26.04, and containers do not need them. NVIDIA's CUDA repository
+is not needed either: CUDA comes in the image.
+
+**Plan rules.**
+- Driver changes need a reboot. The plan says so and offers the existing host reboot operation; it never reboots on
+  its own. Under Secure Boot, a driver without signed modules is refused with the reason (Ubuntu's precompiled
+  NVIDIA modules are signed; Debian's DKMS build needs MOK enrollment, which HomeControl does not automate).
+- Registering the NVIDIA runtime restarts Docker; running containers stop and restart by policy (typed
+  confirmation, as for the Docker install).
+- **Check** after apply: `nvidia-smi` on the host, `vainfo` for VA-API, and an optional, operator-confirmed test
+  container (pulls a small image) that lists the GPU.
+
+### GPUs in templates and the wizard
+
+- **Template field** `gpu`: `none`, `optional` or `required`, with `uses`: `transcode` (NVENC/NVDEC, VA-API, QSV)
+  and/or `compute` (CUDA, ROCm, oneAPI), and the vendors the image supports (with image variants such as `:rocm`).
+- **Matching** (CI translators and host matcher): `runtime: nvidia`, `deploy.resources.reservations.devices`
+  with `driver: nvidia`, `NVIDIA_VISIBLE_DEVICES`/`NVIDIA_DRIVER_CAPABILITIES`, Unraid `--runtime=nvidia` or
+  `--gpus` in `ExtraParams`, `/dev/dri` and `/dev/kfd` device entries, LinuxServer.io `devices`; known families
+  (Jellyfin, Plex, Emby, Tdarr, Immich machine learning, Frigate, Ollama, ComfyUI, Stable Diffusion UIs) are
+  marked in the reviewed family table.
+- **GPU preset** (set in onboarding, changeable): the default device for transcoding and for compute. With two
+  GPUs, onboarding suggests the iGPU for transcoding and the discrete GPU for compute; the operator decides.
+- **Wizard GPU step** (shown when the host has a GPU and the app uses one): choose the device per app. Compose output:
+  - NVIDIA: `deploy.resources.reservations.devices: [{driver: nvidia, device_ids: [<GPU UUID>], capabilities:
+    [gpu, compute, video, utility]}]` (capabilities trimmed to what the app uses) and
+    `NVIDIA_DRIVER_CAPABILITIES` to match.
+  - Intel and AMD transcoding: `devices: [/dev/dri/by-path/<card>-render:/dev/dri/renderD128]` and `group_add`
+    with the host's `render` and `video` GIDs, resolved by name.
+  - AMD compute: also `/dev/kfd`, and the image's ROCm variant when the template lists one.
+  - The app's in-app setting to enable hardware acceleration is listed in the install result (for example
+    Jellyfin's transcoding page), like the uniform data paths.
+- A `required` GPU app on a host without a usable GPU is shown but cannot be installed, with the reason.
+
 ## Views and operations
 
 Read operations (scope `docker.read`) are listed first; each write is a separate plan → confirm → execute
@@ -453,6 +524,7 @@ only through `.env`.
 | M12-0 | This design, ADR 0017, decision record, `catalog/sources.json` | Owner review |
 | M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints; onboarding detect step | Debian 13 and Ubuntu 26.04 VM runs |
 | M12-2a | Install Docker from Docker's apt repository (fallback: distribution packages), including switching from `docker.io` | ADR 0014/0015 review; VM runs on clean Debian 13 and Ubuntu 26.04, on hosts with `docker.io`, and on a release without a Docker suite (fallback) |
+| M12-7 | GPU detect, driver and container-runtime install plans, GPU preset, wizard GPU step and template GPU matching | VM runs (no GPU passthrough: detection and plans with fixtures, toolkit install and `daemon.json` merge on real guests); live check on a GPU host only with owner approval |
 | M12-2 | Docker onboarding apply (presets, directories, proxy network); ownership and permission fixes, Tools → Fix permissions; Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
 | M12-3 | Networks manager | ADR 0011 review; VM runs |
 | M12-4 | Catalog schema, curated templates, CI sync job, signed index, host fetch timer | Index signature and schema tests; license review per imported source |

@@ -606,6 +606,12 @@ Recorded here:
   the first approved third-party repository (ADR 0015) and authorizes package writes only for the Docker packages
   listed in the M12 design ("Installing Docker"). It narrows the 2026-11-21 "packages stay out" rule for those
   packages only.
+- GPUs (owner): "add a gpu driver installer that also handles docker stuff i.e cuda/amd/intel docker stuff and if
+  they have a gpu for stuff like encodes/ai etc factor that into the compose stuff." Design: "GPU drivers and GPU
+  containers" in the M12 design, phase M12-7. NVIDIA Container Toolkit repository key verified 2026-12-18:
+  `C95B 321B 61E8 8C18 09C4 F759 DDCA E044 F796 ECB0` (matches the owner's MediaMouse keyring); enrolled as the
+  second third-party source for `nvidia-container-toolkit` and its `libnvidia-container` packages only. No AMD,
+  Intel or CUDA repository is added.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
