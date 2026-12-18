@@ -160,7 +160,9 @@ separately.
 4. **Container config storage (`appdataRoot`):** per-app config directories, `<appdataRoot>/<project>/<service>`.
    May equal or sit beside `stacksRoot`; both must be under the file manager's configured roots, on a local
    filesystem, and not inside another manager's project directory.
-5. **Data roots (`dataRoots`):** optional named roots (media, downloads, backups, …), each an existing directory.
+5. **Data root (`dataRoot`) and extra roots:** one host directory for media and downloads, laid out as in
+   [Uniform data layout](#uniform-data-layout); onboarding offers to create the standard subfolders and checks that
+   they are on one filesystem. Optional extra named roots (backups, documents, photos) for apps outside that layout.
 6. **User and group IDs (`identity`):** choose an existing host user and group (listed read-only) or enter IDs,
    plus UMASK and supplemental groups, saved as a `containeridentity` profile. UID/GID 0 and privileged groups are
    refused as today. Onboarding does not create users or groups (user and group management is out of scope).
@@ -177,6 +179,53 @@ Onboarding needs one narrow exception: setting the owner and mode of directories
 created under `stacksRoot` and `appdataRoot`. Existing paths are still never changed; for them HomeControl keeps
 showing proposals only. This exception is part of ADR 0017 and needs its review.
 
+### Uniform data layout
+
+The owner asked (2026-12-18): "wherever possible, make the volume assignments uniform ie /data/media across
+containers ie *arr apps so that users dont have to do location matching/overides etc." This follows the layout
+popularised by the [TRaSH Guides](https://trash-guides.info/) for *arr stacks.
+
+**One mount, same path everywhere.** Every container in the media family gets exactly one data mount:
+`<dataRoot>` on the host → `/data` in the container. Because every app sees the same paths, a download client and
+Sonarr agree on where a file is (no remote path mappings), and imports can use hardlinks and instant moves
+instead of copies, since source and destination are on the same mount.
+
+**Standard tree** (onboarding offers to create it under `dataRoot`):
+
+```
+/data
+├── torrents/   {movies, tv, music, books}
+├── usenet/     {incomplete, complete/{movies, tv, music, books}}
+└── media/      {movies, tv, music, books}
+```
+
+**Which apps.** A reviewed family table in the catalog marks templates whose media and download paths are
+configured inside the app, so remapping them to `/data` is safe:
+
+| Family | Examples | In-app paths to use |
+|---|---|---|
+| *arr managers | Sonarr, Radarr, Lidarr, Readarr, Whisparr, Bazarr | Root folders `/data/media/<type>` |
+| Download clients | qBittorrent, Transmission, Deluge, SABnzbd, NZBGet | Save paths `/data/torrents/<type>`, `/data/usenet/...` |
+| Media servers | Jellyfin, Plex, Emby | Libraries `/data/media/<type>` |
+| Request and helper apps | Overseerr/Jellyseerr, Tdarr, Unpackerr | Same `/data` paths |
+
+For these apps the translator drops the template's separate media and download mounts and adds the single `/data`
+mount. Container paths are only rewritten for families in this table, and each family is covered by a VM test
+that installs it and imports a file by hardlink. Every other app keeps its template's container paths, mapped to
+`dataRoot` subfolders or extra roots by the matcher.
+
+**In-app settings.** Docker cannot set an app's internal root folder or save path. The install result lists the
+exact paths to enter (for example Sonarr root folder `/data/media/tv`, qBittorrent save path
+`/data/torrents/tv`). Setting them through each app's own API is a later, separately reviewed step.
+
+**Checks.**
+- Onboarding checks that `torrents`, `usenet` and `media` are on one filesystem (same device). If they are not,
+  hardlinks cannot work and it says so.
+- On mergerfs, hardlinks work only within one branch; with the M8 mergerfs module present, onboarding shows the pool's
+  create policy and warns when it can split a download and its media folder across branches.
+- The identity preset owns the tree, so all media apps share one UID/GID and UMASK (for example `002`), which avoids
+  permission mismatches between apps.
+
 ### Presets and variable matching
 
 The owner asked (2026-12-18) that the wizard "look at the variables in container templates or compose that can be
@@ -191,7 +240,8 @@ host-wide value the operator sets once, in Docker onboarding, and every install 
 | `timezone` | The host timezone from the host settings module (`timedatectl`) | `TZ` and equivalents |
 | `stacksRoot` | Chosen in onboarding (no assumed path) | Where each project's `compose.yaml`, `.env` and `homecontrol.json` live |
 | `appdataRoot` | Chosen in onboarding (no assumed path) | Per-app config directory `<appdataRoot>/<project>/<service>` |
-| `dataRoots` | Named roots: `media`, `downloads`, `backups`, `documents`, … each a path under the file manager's configured roots | Media and data bind mounts |
+| `dataRoot` | Chosen in onboarding; one host directory with the standard tree below | Every media, download and *arr container, always mounted at `/data` |
+| `extraRoots` | Optional named roots: `backups`, `documents`, `photos`, … | Apps outside the media layout |
 | `network` | `default` or the shared `proxy` network | `networks:` |
 | `proxy` | Base domain, entrypoint and certificate resolver from M10 | Exposed web UIs |
 | `restart` | `unless-stopped` | `restart:` |
@@ -207,9 +257,10 @@ existing projects being adopted, using these rules in order:
    `${TZ}`), Coolify (`SERVICE_FQDN_*`), CapRover (`$$cap_appname`, `$$cap_root_domain`), Dokploy (`${domain}`).
 2. **Variable names**, case-insensitive: `PUID`/`USER_ID`/`UID` → identity UID; `PGID`/`GROUP_ID`/`GID` →
    identity GID; `UMASK`/`UMASK_SET` → identity UMASK; `TZ`/`TIMEZONE` → timezone.
-3. **Container paths**: `/config` and `/app/config` → `appdataRoot`; `/data`, `/media`, `/movies`, `/tv`,
-   `/music`, `/books`, `/photos` → `dataRoots.media`; `/downloads`, `/incomplete` → `dataRoots.downloads`;
-   `/backups` → `dataRoots.backups`. Template descriptions (Unraid `Display`, LinuxServer.io `desc`) can raise or
+3. **Container paths**: `/config` and `/app/config` → `appdataRoot`. Media and download paths (`/media`, `/movies`,
+   `/tv`, `/music`, `/books`, `/downloads`, `/incomplete`, `/data`) are replaced by the single uniform `/data` mount
+   for apps in the uniform layout (below); for other apps they map to the matching `dataRoot` subfolder.
+   `/backups` → `extraRoots.backups`. Template descriptions (Unraid `Display`, LinuxServer.io `desc`) can raise or
    lower confidence but never invent a mapping.
 4. **Image conventions** declared by the source: LinuxServer.io images always take PUID/PGID/TZ/UMASK even when a
    template omits them; HomeControl adds them for `lscr.io/linuxserver/*`.
@@ -247,7 +298,8 @@ layout.
    license and risk flags are always visible.
 2. **Endpoint:** rootful (default) or a configured rootless endpoint.
 3. **Ports:** suggested host ports checked against the M11 port map; conflicts must be changed.
-4. **Storage:** config/data/media paths pre-filled from the `appdataRoot` and `dataRoots` presets (likely matches
+4. **Storage:** config path from `appdataRoot`; media and downloads as the uniform `/data` mount from `dataRoot`;
+   other paths from `extraRoots` (likely matches
    need confirmation), changeable with the existing path picker under configured roots; shows free space from the
    storage modules.
 5. **Identity and timezone:** PUID/PGID/UMASK from the `identity` preset via `containeridentity`, `TZ` from the

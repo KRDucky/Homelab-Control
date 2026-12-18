@@ -54,6 +54,9 @@ store built from curated, imported and linked third-party sources.
    owner and mode only on directories it has just created under `stacksRoot` and `appdataRoot`; this narrows the
    "never chmod or chown" rule in `docs/dev/CONTAINER-IDENTITY.md` and nothing else. It never creates users or
    groups and never installs packages.
+   Media-family apps (a reviewed table: *arr managers, download clients, media servers) use one uniform mount,
+   `<dataRoot>` → `/data`, with a standard `torrents`/`usenet`/`media` tree, so paths match across containers and
+   hardlinks work. Container paths are rewritten only for families in that table, each covered by a VM test.
 9. **Rootless setup.** Uses distro packages or already-configured repositories only; never `curl | sh`, never a new
    repository without ADR 0015 enrollment.
 
