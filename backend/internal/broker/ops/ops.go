@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	. "homelab-control/backend/internal/broker/types"
+	"homelab-control/backend/internal/dockerinfo"
 	"homelab-control/backend/internal/mergerfsapply"
 	"homelab-control/backend/internal/netinfo"
 	"homelab-control/backend/internal/replaceexec"
@@ -84,6 +85,10 @@ type Env struct {
 	// NetProbe overrides the hc-net-probe socket helper in tests. Production
 	// dials net-probe.sock. The broker never runs nft itself.
 	NetProbe func(ctx context.Context) (netinfo.NetProbeResult, error)
+	// DockerProbe overrides the hc-docker-probe socket helper in tests.
+	// Production dials docker-probe.sock. The broker never opens a Docker
+	// socket itself.
+	DockerProbe func(ctx context.Context, req dockerinfo.ProbeRequest) (dockerinfo.ProbeResult, error)
 	// FirewallShow overrides the firewall unit-state query in tests.
 	// Production leaves it nil and runs the fixed firewallShowArgs argv.
 	FirewallShow func(ctx context.Context) (stdout []byte, exitCode int, err error)
@@ -360,6 +365,16 @@ func Registry() map[string]Op {
 		// the broker only dials its socket (owner 2026-11-27).
 		{Name: "network.firewall.config", Scope: "networking.firewall.read", Privilege: PrivRootRead, Timeout: 30 * time.Second, Admission: AdmissionSystemRead,
 			Description: "Active firewall backend (firewalld, ufw, nftables or iptables), its saved configuration, and the live kernel ruleset from nft through hc-net-probe when that helper is enabled", Handle: networkFirewallConfig},
+		// M12-1 (ADR 0008 Amendment 22, Proposed): read-only Docker views.
+		// No broker privilege: the ops only dial the opt-in hc-docker-probe
+		// helper, which alone opens Docker sockets and sends GET requests.
+		{Name: "docker.endpoints.list", Scope: "docker.read", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionSystemRead,
+			Description: "Configured Docker endpoints (rootful system daemon by default, optional rootless daemons) and whether each answers, through hc-docker-probe when that helper is enabled", Handle: dockerEndpointsList},
+		{Name: "docker.inventory", Scope: "docker.read", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
+			Description: "Read-only inventory of one configured Docker endpoint: Compose projects with owner classification, containers, images, volumes and networks. Environment, commands and labels outside the Compose allowlist are never returned",
+			Handle:      dockerInventory, AuditArgs: dockerInventoryAuditArgs},
+		{Name: "docker.onboarding.detect", Scope: "docker.read", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
+			Description: "Docker onboarding detect step: installed components, reachable daemons, existing Compose projects and suggested presets (appdata and stacks roots, PUID/PGID/TZ/UMASK, proxy networks). Changes nothing", Handle: dockerOnboardingDetect},
 		// ext4 format (owner 2026-11-23): the closed mkfs.ext4 template is
 		// this pair's apply, and only this pair's apply. Quiet, one by-id
 		// target, no -F. ext4.read does not grant it. The main broker unit
