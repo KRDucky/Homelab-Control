@@ -43,7 +43,9 @@ re-adopts. HomeControl does not call another manager's API to do its own work; t
 - `hc-api` never joins the `docker` group and never opens a Docker socket. All Docker access goes through a
   broker operation (ADR 0001/0008). The Engine API is used with stdlib `net/http` over the Unix socket
   (D-11 Docker entry), and Compose lifecycle with closed `docker compose` argv templates.
-- **Rootful (default):** the broker talks to `/var/run/docker.sock`. Access to it is root-equivalent; the
+- **Implemented for reads (M12-1):** the broker's `docker.*` read ops ask the opt-in `hc-docker-probe` helper,
+  which alone opens Docker sockets ([M12-1 notes](M12-1-READ-ONLY-DOCKER.md), ADR 0008 Amendment 22).
+- **Rootful (default):** the broker (through the helper) talks to `/var/run/docker.sock`. Access to it is root-equivalent; the
   operations are a closed list, never a pass-through of Engine API paths or CLI arguments.
 - **Rootless (option):** a guided setup that checks `docker-ce-rootless-extras` / `rootlesskit` and subuid ranges,
   installs only from distro or already-configured repositories (no `curl | sh`, no new repository without
@@ -407,7 +409,7 @@ only through `.env`.
 | Phase | Scope | Gate |
 |---|---|---|
 | M12-0 | This design, ADR 0017, decision record, `catalog/sources.json` | Owner review |
-| M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints; onboarding detect step | Debian 13 and Ubuntu 26.04 VM runs |
+| M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints; onboarding detect step. **Implemented, awaiting acceptance:** [notes](M12-1-READ-ONLY-DOCKER.md), [UI handoff](UI-HANDOFF.md) | Debian 13 and Ubuntu 26.04 VM runs |
 | M12-2 | Docker onboarding apply (presets, directories, proxy network); ownership and permission fixes, Tools → Fix permissions; Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
 | M12-3 | Networks manager | ADR 0011 review; VM runs |
 | M12-4 | Catalog schema, curated templates, CI sync job, signed index, host fetch timer | Index signature and schema tests; license review per imported source |

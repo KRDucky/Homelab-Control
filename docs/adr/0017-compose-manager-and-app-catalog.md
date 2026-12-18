@@ -6,6 +6,9 @@
 **Status: Proposed — NOT accepted.** Product direction decided by the owner 2026-12-18
 ([`../m2/OWNER-DECISIONS.md`](../m2/OWNER-DECISIONS.md)); this ADR proposes how to build it.
 **Date:** 2026-12-18
+**Implementation:** M12-1 (read-only views and the onboarding detect step) is implemented on branch
+`feat/m12-1-docker-readonly` and awaits owner acceptance; see [`../m12/M12-1-READ-ONLY-DOCKER.md`](../m12/M12-1-READ-ONLY-DOCKER.md)
+and ADR 0008 Amendment 22 (Proposed). M12-2 onward are not started.
 **Related:** ADR 0001, 0006, 0008, 0011, 0015; design [`../m12/APP-STORE-AND-COMPOSE-MANAGER.md`](../m12/APP-STORE-AND-COMPOSE-MANAGER.md).
 **Replaces:** the 2026-11-12 "defer to Arcane/Dockhand" rule in `docs/project/05-FEATURE-CATALOG.md` and
 `docs/m2/CAPABILITY-MATRIX.md`.
@@ -19,8 +22,10 @@ store built from curated, imported and linked third-party sources.
 
 ## Decision (proposed)
 
-1. **Broker-only Docker access.** A new broker op family `docker.*` is the only code that opens a Docker socket.
-   `hc-api` never joins the `docker` group. Engine API calls use stdlib `net/http` over a Unix socket with a
+1. **Broker-only Docker access.** A new broker op family `docker.*` is the only way to Docker. Reads (M12-1) go
+   through the opt-in `hc-docker-probe` helper, the only process that opens a Docker socket (ADR 0008
+   Amendment 22); write ops get their own reviewed helper or runner class in M12-2. `hc-api` never joins the
+   `docker` group. Engine API calls use stdlib `net/http` over a Unix socket with a
    fixed path allowlist per op; Compose uses closed `docker compose` argv templates with a validated project
    directory, `--project-name` and file list. No op forwards a caller-supplied API path, flag or argument.
 2. **Endpoints.** The rootful endpoint (`/var/run/docker.sock`) is the default. Rootless endpoints are added per
