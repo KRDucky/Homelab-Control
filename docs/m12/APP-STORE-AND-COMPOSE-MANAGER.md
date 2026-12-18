@@ -62,7 +62,7 @@ the primary source for Docker Engine and Compose; the distribution's packages ar
 | Item | Value |
 |---|---|
 | URL | `https://download.docker.com/linux/debian` and `https://download.docker.com/linux/ubuntu` |
-| Suite | The host's `VERSION_CODENAME` (verified present: Debian 13 `trixie`; Ubuntu 26.04 `resolute`, 24.04 `noble`) |
+| Suite | The host's `VERSION_CODENAME` (verified present: Debian 13 `trixie`; Ubuntu 26.04 `resolute`, 24.04 `noble`, 26.10 `stonking`) |
 | Component | `stable` only |
 | Signing key | `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` ("Docker Release (CE deb)"), signing subkey `D330 6A01 8370 199E 527A E799 7EA0 A9C3 F273 FCD8`; the same key file for Debian and Ubuntu (SHA-256 `1500c1f5…b3a570`); both suites' `InRelease` checked with `gpgv`: good signature |
 | Packages | `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`; `docker-ce-rootless-extras` for rootless endpoints |
@@ -77,6 +77,9 @@ the primary source for Docker Engine and Compose; the distribution's packages ar
   on throughout.
 - An existing `docker.sources` or `docker.list` with the same URL and key is reused; one with another key or URL
   stops the plan and is shown, never overwritten.
+- Reference host: the owner's MediaMouse (Ubuntu 26.10) already runs Docker CE from this repository with exactly
+  this layout (`docker.sources`, `Signed-By: /etc/apt/keyrings/docker.asc`, a byte-identical key; checked
+  read-only 2026-12-18), so the install plan there is "already installed, source reused, no change".
 
 **Conflicting distribution packages.** Docker's packages conflict with `docker.io`, `docker-doc`,
 `docker-compose`, `docker-compose-v2`, `podman-docker`, `containerd` and `runc`. When any is installed, the plan
