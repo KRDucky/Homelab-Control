@@ -1,0 +1,254 @@
+Dec 18 19:37:32 hc-test-u2610-ci systemd[1]: Started homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:37:36 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:37:36 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:37:36 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:37:38 hc-test-u2610-ci hc-api[2188]: 2026/12/18 19:37:38 audit checkpoint log=/var/lib/homelab-control/state.db seq=1 hash=8a1ec80b9c9c5f6dd5e1a3dae2bb6709e52c8b399c1e6a37719ed12a63b91c98
+Dec 18 19:37:38 hc-test-u2610-ci hc-api[2188]: 2026/12/18 19:37:38 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:37:38 hc-test-u2610-ci hc-api[2188]: 2026/12/18 19:37:38 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:37:39 hc-test-u2610-ci systemd[1]: Starting homelab-control-audit-retention.service - Homelab Control audit retention (archive, verify, prune, expire)...
+Dec 18 19:37:40 hc-test-u2610-ci hc-audit-retention[2230]: dry_run: false
+Dec 18 19:37:40 hc-test-u2610-ci hc-audit-retention[2230]: live_bytes: 65536 (threshold 5368709120)
+Dec 18 19:37:40 hc-test-u2610-ci hc-audit-retention[2230]: archived_rows: 0
+Dec 18 19:37:40 hc-test-u2610-ci hc-audit-retention[2230]: pruned_rows: 0
+Dec 18 19:37:40 hc-test-u2610-ci hc-audit-retention[2230]: note: no audit records are due for archiving
+Dec 18 19:37:40 hc-test-u2610-ci hc-audit-retention[2230]: audit checkpoint log=/var/lib/homelab-control/audit-archive/ledger.jsonl seq=2 hash=43f2a0439b08366e5a7f623ef5503fbab8b8fc04f7853201d46f776d264ef7a2
+Dec 18 19:37:40 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.service: Deactivated successfully.
+Dec 18 19:37:40 hc-test-u2610-ci systemd[1]: Finished homelab-control-audit-retention.service - Homelab Control audit retention (archive, verify, prune, expire).
+Dec 18 19:37:41 hc-test-u2610-ci systemd[1]: Started homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:37:41 hc-test-u2610-ci hc-broker[2258]: 2026/12/18 19:37:41 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=1 hash=dcfb8a71984cb4a71853b41b694f6b4f0432503e1ab3adbf893ddb123b196860
+Dec 18 19:37:41 hc-test-u2610-ci hc-broker[2258]: 2026/12/18 19:37:41 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=1 hash=2d233a4a9cd24543f4faa0aa058dbde63ef02c4bae4026d86d10b5a7ec7bd307
+Dec 18 19:37:41 hc-test-u2610-ci hc-broker[2258]: 2026/12/18 19:37:41 hc-broker v0.1.0-dev.1-210-gd782fe8 ready (socket-activated=true, peers uid [977 0], 48 ops)
+Dec 18 19:38:04 hc-test-u2610-ci systemd[1]: Stopping homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations)...
+Dec 18 19:38:04 hc-test-u2610-ci hc-broker[2258]: 2026/12/18 19:38:04 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=1 hash=2d233a4a9cd24543f4faa0aa058dbde63ef02c4bae4026d86d10b5a7ec7bd307
+Dec 18 19:38:04 hc-test-u2610-ci hc-broker[2258]: 2026/12/18 19:38:04 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=33 hash=a2d71755d8d289a0530888f8cca8834804545ba52aa716c84d5968df98e0f160
+Dec 18 19:38:04 hc-test-u2610-ci systemd[1]: homelab-control-broker.service: Deactivated successfully.
+Dec 18 19:38:04 hc-test-u2610-ci systemd[1]: Stopped homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:38:04 hc-test-u2610-ci hc-api[2188]: 2026/12/18 19:38:04 audit checkpoint log=/var/lib/homelab-control/state.db seq=48 hash=64af6efc79bcc0679fb5d178464ae3c7c54adce2a48e70821880623421eb8c17
+Dec 18 19:38:04 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:38:04 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:38:04 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:38:04 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:38:05 hc-test-u2610-ci hc-api[2556]: 2026/12/18 19:38:05 audit checkpoint log=/var/lib/homelab-control/state.db seq=49 hash=b856f13e88222663aa8622b6373abcd36c271436d96d64b5e15f49a6142db88e
+Dec 18 19:38:05 hc-test-u2610-ci hc-api[2556]: 2026/12/18 19:38:05 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:38:05 hc-test-u2610-ci hc-api[2556]: 2026/12/18 19:38:05 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:38:07 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:38:07 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:38:14 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:38:14 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:38:14 hc-test-u2610-ci hc-api[2556]: 2026/12/18 19:38:14 audit checkpoint log=/var/lib/homelab-control/state.db seq=51 hash=bea983c45564f120ac633029b17621714f79fd32178d01d3b984458eb04ee0ed
+Dec 18 19:38:14 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:38:14 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:38:14 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:38:14 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:38:14 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:38:17 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.timer: Deactivated successfully.
+Dec 18 19:38:17 hc-test-u2610-ci systemd[1]: Stopped homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:39:09 hc-test-u2610-ci systemd[1]: Started homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:39:26 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:39:26 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:39:26 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:39:27 hc-test-u2610-ci hc-api[3349]: 2026/12/18 19:39:27 audit checkpoint log=/var/lib/homelab-control/state.db seq=52 hash=44333f7c17cf087bbbf1acd87ba5bf754515cd1b79cd6b5abe8de343fd2a4ba1
+Dec 18 19:39:27 hc-test-u2610-ci hc-api[3349]: 2026/12/18 19:39:27 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:39:27 hc-test-u2610-ci hc-api[3349]: 2026/12/18 19:39:27 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:39:28 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:39:28 hc-test-u2610-ci hc-api[3349]: 2026/12/18 19:39:28 audit checkpoint log=/var/lib/homelab-control/state.db seq=52 hash=44333f7c17cf087bbbf1acd87ba5bf754515cd1b79cd6b5abe8de343fd2a4ba1
+Dec 18 19:39:28 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:39:28 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:39:28 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:39:28 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:39:30 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.timer: Deactivated successfully.
+Dec 18 19:39:30 hc-test-u2610-ci systemd[1]: Stopped homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:48:09 hc-test-u2610-ci systemd[1]: Started homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:48:16 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:48:16 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:48:16 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:48:17 hc-test-u2610-ci hc-api[5842]: 2026/12/18 19:48:17 audit checkpoint log=/var/lib/homelab-control/state.db seq=53 hash=b13c9d62147942c6eff503b8eeaa457d2fc88f22c04d9ebe2b0df57fb168a38d
+Dec 18 19:48:17 hc-test-u2610-ci hc-api[5842]: 2026/12/18 19:48:17 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:48:17 hc-test-u2610-ci hc-api[5842]: 2026/12/18 19:48:17 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:48:20 hc-test-u2610-ci systemd[1]: Started homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:48:20 hc-test-u2610-ci hc-broker[5940]: 2026/12/18 19:48:20 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=34 hash=bfa065f3303c67daf1c3fc2f5879a5f00210d72ed27f4d786d2f54f28a7eb73d
+Dec 18 19:48:20 hc-test-u2610-ci hc-broker[5940]: 2026/12/18 19:48:20 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=2 hash=18a5832cc7ca7ba2fe4f1109a08aa20235063ae0ffa21fd522a1f74df3873c10
+Dec 18 19:48:20 hc-test-u2610-ci hc-broker[5940]: 2026/12/18 19:48:20 hc-broker v0.1.0-dev.1-210-gd782fe8 ready (socket-activated=true, peers uid [977 0], 48 ops)
+Dec 18 19:49:00 hc-test-u2610-ci hc-api[5842]: 2026/12/18 19:49:00 audit checkpoint log=/var/lib/homelab-control/state.db seq=56 hash=250791ea86f4761287152781fcda8e6842534e06032fca679977a2d3971b6f3e
+Dec 18 19:49:00 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:49:00 hc-test-u2610-ci systemd[1]: Stopping homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations)...
+Dec 18 19:49:00 hc-test-u2610-ci hc-broker[5940]: 2026/12/18 19:49:00 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=2 hash=18a5832cc7ca7ba2fe4f1109a08aa20235063ae0ffa21fd522a1f74df3873c10
+Dec 18 19:49:00 hc-test-u2610-ci hc-broker[5940]: 2026/12/18 19:49:00 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=42 hash=cc222f29ae1754d84cffa03486e660403124eadc402c852da812df77027d07ea
+Dec 18 19:49:00 hc-test-u2610-ci systemd[1]: homelab-control-broker.service: Deactivated successfully.
+Dec 18 19:49:00 hc-test-u2610-ci systemd[1]: Stopped homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:49:01 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:49:01 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:49:01 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:49:01 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:49:01 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.timer: Deactivated successfully.
+Dec 18 19:49:01 hc-test-u2610-ci systemd[1]: Stopped homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:50:23 hc-test-u2610-ci systemd[1]: Started homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:50:25 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:50:25 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:50:25 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:50:26 hc-test-u2610-ci hc-api[6935]: 2026/12/18 19:50:26 audit checkpoint log=/var/lib/homelab-control/state.db seq=57 hash=c021ea9431a2fde877052419120ed65d64bd6b20493be13a4d61386098121d3c
+Dec 18 19:50:26 hc-test-u2610-ci hc-api[6935]: 2026/12/18 19:50:26 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:50:26 hc-test-u2610-ci hc-api[6935]: 2026/12/18 19:50:26 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:50:26 hc-test-u2610-ci systemd[1]: Starting homelab-control-audit-retention.service - Homelab Control audit retention (archive, verify, prune, expire)...
+Dec 18 19:50:26 hc-test-u2610-ci hc-audit-retention[6969]: dry_run: false
+Dec 18 19:50:26 hc-test-u2610-ci hc-audit-retention[6969]: live_bytes: 81920 (threshold 5368709120)
+Dec 18 19:50:26 hc-test-u2610-ci hc-audit-retention[6969]: archived_rows: 0
+Dec 18 19:50:26 hc-test-u2610-ci hc-audit-retention[6969]: pruned_rows: 0
+Dec 18 19:50:26 hc-test-u2610-ci hc-audit-retention[6969]: note: no audit records are due for archiving
+Dec 18 19:50:26 hc-test-u2610-ci hc-audit-retention[6969]: audit checkpoint log=/var/lib/homelab-control/audit-archive/ledger.jsonl seq=2 hash=43f2a0439b08366e5a7f623ef5503fbab8b8fc04f7853201d46f776d264ef7a2
+Dec 18 19:50:26 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.service: Deactivated successfully.
+Dec 18 19:50:26 hc-test-u2610-ci systemd[1]: Finished homelab-control-audit-retention.service - Homelab Control audit retention (archive, verify, prune, expire).
+Dec 18 19:50:27 hc-test-u2610-ci systemd[1]: Started homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:50:27 hc-test-u2610-ci hc-broker[6996]: 2026/12/18 19:50:27 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=43 hash=d8fa60bba45559a688936ee4dee6365fc2cd7c86dfd3fc37792db4acd72d264e
+Dec 18 19:50:27 hc-test-u2610-ci hc-broker[6996]: 2026/12/18 19:50:27 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=3 hash=8b12ffaf244d59e451a33e245e4bed8bc0a6b72277a5d91a12bf7477dffd8dfb
+Dec 18 19:50:27 hc-test-u2610-ci hc-broker[6996]: 2026/12/18 19:50:27 hc-broker v0.1.0-dev.1-210-gd782fe8 ready (socket-activated=true, peers uid [977 0], 48 ops)
+Dec 18 19:50:35 hc-test-u2610-ci systemd[1]: Stopping homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations)...
+Dec 18 19:50:35 hc-test-u2610-ci hc-broker[6996]: 2026/12/18 19:50:35 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=3 hash=8b12ffaf244d59e451a33e245e4bed8bc0a6b72277a5d91a12bf7477dffd8dfb
+Dec 18 19:50:35 hc-test-u2610-ci hc-broker[6996]: 2026/12/18 19:50:35 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=74 hash=b425b1dd934b514e0e7e2e46359e74502a2f735c5c6c4fc58603a70726b590c9
+Dec 18 19:50:35 hc-test-u2610-ci systemd[1]: homelab-control-broker.service: Deactivated successfully.
+Dec 18 19:50:35 hc-test-u2610-ci systemd[1]: Stopped homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:50:35 hc-test-u2610-ci hc-api[6935]: 2026/12/18 19:50:35 audit checkpoint log=/var/lib/homelab-control/state.db seq=59 hash=3a360b38ee9f5ecbf1eb2a049a07bf4257155130fff7767e45c0f664be4f379c
+Dec 18 19:50:35 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:50:36 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:50:36 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:50:36 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:50:37 hc-test-u2610-ci hc-api[7292]: 2026/12/18 19:50:37 audit checkpoint log=/var/lib/homelab-control/state.db seq=60 hash=ec5eb633f408b4b861f08e2b4b1a21599b5d6f466eb9761079f9d453e09c30be
+Dec 18 19:50:37 hc-test-u2610-ci hc-api[7292]: 2026/12/18 19:50:37 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:50:37 hc-test-u2610-ci hc-api[7292]: 2026/12/18 19:50:37 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:50:38 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:50:38 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:50:46 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:50:46 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:50:46 hc-test-u2610-ci hc-api[7292]: 2026/12/18 19:50:46 audit checkpoint log=/var/lib/homelab-control/state.db seq=62 hash=24e5c78d472ea5b07c55a481f8cac20a583a556f892e4dcceec01eabe2995820
+Dec 18 19:50:46 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:50:47 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:50:47 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:50:47 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:50:47 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:50:48 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.timer: Deactivated successfully.
+Dec 18 19:50:48 hc-test-u2610-ci systemd[1]: Stopped homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:51:10 hc-test-u2610-ci systemd[1]: Started homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:51:17 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:51:17 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:51:17 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:51:18 hc-test-u2610-ci hc-api[7914]: 2026/12/18 19:51:18 audit checkpoint log=/var/lib/homelab-control/state.db seq=63 hash=e78615e2dd3225669488e98985729d1417b88f8c467b998d398a2240a1392442
+Dec 18 19:51:18 hc-test-u2610-ci hc-api[7914]: 2026/12/18 19:51:18 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:51:18 hc-test-u2610-ci hc-api[7914]: 2026/12/18 19:51:18 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:51:21 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:51:21 hc-test-u2610-ci hc-api[7914]: 2026/12/18 19:51:21 audit checkpoint log=/var/lib/homelab-control/state.db seq=63 hash=e78615e2dd3225669488e98985729d1417b88f8c467b998d398a2240a1392442
+Dec 18 19:51:21 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:51:21 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:51:21 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:51:21 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:51:22 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.timer: Deactivated successfully.
+Dec 18 19:51:22 hc-test-u2610-ci systemd[1]: Stopped homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:52:51 hc-test-u2610-ci systemd[1]: Started homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:52:56 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:52:56 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:52:56 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:52:58 hc-test-u2610-ci hc-api[9022]: 2026/12/18 19:52:58 audit checkpoint log=/var/lib/homelab-control/state.db seq=64 hash=3b151252010a16e85dad5a00bb187eda090d44f7367d24ce5056d90af140085b
+Dec 18 19:52:58 hc-test-u2610-ci hc-api[9022]: 2026/12/18 19:52:58 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:52:58 hc-test-u2610-ci hc-api[9022]: 2026/12/18 19:52:58 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:53:00 hc-test-u2610-ci systemd[1]: Started homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:53:00 hc-test-u2610-ci hc-broker[9133]: 2026/12/18 19:53:00 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=75 hash=fe828ddcf455d7b3aade43b39df9274f53cfd7eae3dcfd1ae4c2870d61e94b3a
+Dec 18 19:53:00 hc-test-u2610-ci hc-broker[9133]: 2026/12/18 19:53:00 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=4 hash=d380d394c9a347450667e4467edc09afb2a7f68fcb2e0b661108a1841426b540
+Dec 18 19:53:00 hc-test-u2610-ci hc-broker[9133]: 2026/12/18 19:53:00 hc-broker v0.1.0-dev.1-210-gd782fe8 ready (socket-activated=true, peers uid [977 0], 48 ops)
+Dec 18 19:53:18 hc-test-u2610-ci hc-broker[9133]: 2026/12/18 19:53:18 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=4 hash=d380d394c9a347450667e4467edc09afb2a7f68fcb2e0b661108a1841426b540
+Dec 18 19:53:18 hc-test-u2610-ci hc-broker[9133]: 2026/12/18 19:53:18 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=88 hash=e62f35f004c6ba994687a8a543cdd2f9bbb4a1a937a0f241e5b3d7ac2961358d
+Dec 18 19:53:18 hc-test-u2610-ci systemd[1]: Stopping homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations)...
+Dec 18 19:53:18 hc-test-u2610-ci systemd[1]: homelab-control-broker.service: Deactivated successfully.
+Dec 18 19:53:18 hc-test-u2610-ci systemd[1]: Stopped homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:53:18 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:53:18 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:53:28 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:53:28 hc-test-u2610-ci hc-api[9022]: 2026/12/18 19:53:28 audit checkpoint log=/var/lib/homelab-control/state.db seq=67 hash=79d7905a02b6425e642490b1e73637b2d5e652b07b1609d7fc47441cf1b08c04
+Dec 18 19:53:29 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:53:29 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:53:29 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.timer: Deactivated successfully.
+Dec 18 19:53:29 hc-test-u2610-ci systemd[1]: Stopped homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:54:41 hc-test-u2610-ci systemd[1]: Started homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:54:44 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:54:44 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:54:44 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:54:45 hc-test-u2610-ci hc-api[10177]: 2026/12/18 19:54:45 audit checkpoint log=/var/lib/homelab-control/state.db seq=68 hash=4a9cd4aba3067ae5471999e675790cb7859e20a5d7ff72669bb8d40d6864cf9d
+Dec 18 19:54:45 hc-test-u2610-ci hc-api[10177]: 2026/12/18 19:54:45 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:54:45 hc-test-u2610-ci hc-api[10177]: 2026/12/18 19:54:45 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:54:46 hc-test-u2610-ci systemd[1]: Starting homelab-control-audit-retention.service - Homelab Control audit retention (archive, verify, prune, expire)...
+Dec 18 19:54:46 hc-test-u2610-ci hc-audit-retention[10212]: dry_run: false
+Dec 18 19:54:46 hc-test-u2610-ci hc-audit-retention[10212]: live_bytes: 81920 (threshold 5368709120)
+Dec 18 19:54:46 hc-test-u2610-ci hc-audit-retention[10212]: archived_rows: 0
+Dec 18 19:54:46 hc-test-u2610-ci hc-audit-retention[10212]: pruned_rows: 0
+Dec 18 19:54:46 hc-test-u2610-ci hc-audit-retention[10212]: note: no audit records are due for archiving
+Dec 18 19:54:46 hc-test-u2610-ci hc-audit-retention[10212]: audit checkpoint log=/var/lib/homelab-control/audit-archive/ledger.jsonl seq=2 hash=43f2a0439b08366e5a7f623ef5503fbab8b8fc04f7853201d46f776d264ef7a2
+Dec 18 19:54:46 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.service: Deactivated successfully.
+Dec 18 19:54:46 hc-test-u2610-ci systemd[1]: Finished homelab-control-audit-retention.service - Homelab Control audit retention (archive, verify, prune, expire).
+Dec 18 19:54:46 hc-test-u2610-ci systemd[1]: Started homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:54:46 hc-test-u2610-ci hc-broker[10239]: 2026/12/18 19:54:46 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=89 hash=27dc188fa56b8942250651c1f294a22abdac16b9a11a409f600756b2f63b68e5
+Dec 18 19:54:47 hc-test-u2610-ci hc-broker[10239]: 2026/12/18 19:54:47 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=5 hash=654ced40fd11b38fe8d2a51acc4dbdd32f1b2f9be39442295c4ade5272d415f4
+Dec 18 19:54:47 hc-test-u2610-ci hc-broker[10239]: 2026/12/18 19:54:47 hc-broker v0.1.0-dev.1-210-gd782fe8 ready (socket-activated=true, peers uid [977 0], 48 ops)
+Dec 18 19:54:51 hc-test-u2610-ci hc-broker[10239]: 2026/12/18 19:54:51 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=100 hash=a2e8d9d62ef944a2066c8b056f1c69c085c1bf4841496d1892cd088386d081d8
+Dec 18 19:55:14 hc-test-u2610-ci hc-api[10177]: 2026/12/18 19:55:14 audit checkpoint log=/var/lib/homelab-control/state.db seq=100 hash=82d5a7e5e38041b03eebba69ed901ad14233c6b33a7390caf1f820f124a3c297
+Dec 18 19:55:18 hc-test-u2610-ci systemd[1]: Stopping homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations)...
+Dec 18 19:55:18 hc-test-u2610-ci hc-broker[10239]: 2026/12/18 19:55:18 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=5 hash=654ced40fd11b38fe8d2a51acc4dbdd32f1b2f9be39442295c4ade5272d415f4
+Dec 18 19:55:18 hc-test-u2610-ci hc-broker[10239]: 2026/12/18 19:55:18 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=176 hash=40d5d044d57820c265b94d46f07e285f616cadb68bf8e52c354696eb21a81288
+Dec 18 19:55:18 hc-test-u2610-ci systemd[1]: homelab-control-broker.service: Deactivated successfully.
+Dec 18 19:55:18 hc-test-u2610-ci systemd[1]: Stopped homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:55:19 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:55:19 hc-test-u2610-ci hc-api[10177]: 2026/12/18 19:55:19 audit checkpoint log=/var/lib/homelab-control/state.db seq=111 hash=f22aa92166eb87688248a83f64fb074e504274c67203cfb0d1a42759fd85209b
+Dec 18 19:55:19 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:55:19 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:55:19 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:55:20 hc-test-u2610-ci hc-api[10547]: 2026/12/18 19:55:20 audit checkpoint log=/var/lib/homelab-control/state.db seq=112 hash=5be6c0ec9317adac7d7cab7633890af54ad8981184e29c7ad898ab2cb3733d73
+Dec 18 19:55:20 hc-test-u2610-ci hc-api[10547]: 2026/12/18 19:55:20 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:55:20 hc-test-u2610-ci hc-api[10547]: 2026/12/18 19:55:20 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:55:22 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:55:22 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:55:29 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:55:29 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:55:29 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:55:29 hc-test-u2610-ci hc-api[10547]: 2026/12/18 19:55:29 audit checkpoint log=/var/lib/homelab-control/state.db seq=114 hash=8702ad13fa808f7765380196a7530203d61daa587b0f8ef9a9f45b2f787db1bb
+Dec 18 19:55:29 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:55:29 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:55:29 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:55:29 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:55:31 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.timer: Deactivated successfully.
+Dec 18 19:55:31 hc-test-u2610-ci systemd[1]: Stopped homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:55:54 hc-test-u2610-ci systemd[1]: Started homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:55:59 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:55:59 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:56:00 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:56:01 hc-test-u2610-ci hc-api[11168]: 2026/12/18 19:56:01 audit checkpoint log=/var/lib/homelab-control/state.db seq=115 hash=7240227264437cc5206f2e365aa7ae200ab19c2872617084bf45dc63d464b7c5
+Dec 18 19:56:01 hc-test-u2610-ci hc-api[11168]: 2026/12/18 19:56:01 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:56:01 hc-test-u2610-ci hc-api[11168]: 2026/12/18 19:56:01 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:56:03 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:56:03 hc-test-u2610-ci hc-api[11168]: 2026/12/18 19:56:03 audit checkpoint log=/var/lib/homelab-control/state.db seq=115 hash=7240227264437cc5206f2e365aa7ae200ab19c2872617084bf45dc63d464b7c5
+Dec 18 19:56:03 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:56:03 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:56:03 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:56:03 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:56:04 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.timer: Deactivated successfully.
+Dec 18 19:56:04 hc-test-u2610-ci systemd[1]: Stopped homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:57:00 hc-test-u2610-ci systemd[1]: Started homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
+Dec 18 19:57:05 hc-test-u2610-ci systemd[1]: Starting homelab-control-broker.socket - Homelab Control privileged broker socket...
+Dec 18 19:57:05 hc-test-u2610-ci systemd[1]: Listening on homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:57:05 hc-test-u2610-ci systemd[1]: Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:57:06 hc-test-u2610-ci hc-api[12278]: 2026/12/18 19:57:06 audit checkpoint log=/var/lib/homelab-control/state.db seq=116 hash=551059d3711966ecc6595d57e40ec24c4dd7922a97d374f62884789ec1814a8d
+Dec 18 19:57:06 hc-test-u2610-ci hc-api[12278]: 2026/12/18 19:57:06 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+Dec 18 19:57:06 hc-test-u2610-ci hc-api[12278]: 2026/12/18 19:57:06 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+Dec 18 19:57:07 hc-test-u2610-ci systemd[1]: Started homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:57:07 hc-test-u2610-ci hc-broker[12379]: 2026/12/18 19:57:07 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=177 hash=9df236e45911ad006fdfff0d0440d05fa60d255e68aed75b4feb25c9de58223c
+Dec 18 19:57:08 hc-test-u2610-ci hc-broker[12379]: 2026/12/18 19:57:08 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=6 hash=beb3d45e8fc030c16256f9d3dafb715c1ed4285ca35c1e53bcc61eaacf494290
+Dec 18 19:57:08 hc-test-u2610-ci hc-broker[12379]: 2026/12/18 19:57:08 hc-broker v0.1.0-dev.1-210-gd782fe8 ready (socket-activated=true, peers uid [977 0], 48 ops)
+Dec 18 19:57:21 hc-test-u2610-ci systemd[1]: Stopping homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations)...
+Dec 18 19:57:21 hc-test-u2610-ci hc-broker[12379]: 2026/12/18 19:57:21 audit checkpoint log=/var/log/homelab-control-broker/operations.jsonl seq=6 hash=beb3d45e8fc030c16256f9d3dafb715c1ed4285ca35c1e53bcc61eaacf494290
+Dec 18 19:57:21 hc-test-u2610-ci hc-broker[12379]: 2026/12/18 19:57:21 audit checkpoint log=/var/log/homelab-control-broker/broker-audit.jsonl seq=189 hash=93d957d5692be754c5b31c18ca3ec278fb94786bcd7fc96a2c925e6df8614980
+Dec 18 19:57:21 hc-test-u2610-ci systemd[1]: homelab-control-broker.service: Deactivated successfully.
+Dec 18 19:57:21 hc-test-u2610-ci systemd[1]: Stopped homelab-control-broker.service - Homelab Control privileged broker (closed set of typed operations).
+Dec 18 19:57:21 hc-test-u2610-ci systemd[1]: homelab-control-broker.socket: Deactivated successfully.
+Dec 18 19:57:21 hc-test-u2610-ci systemd[1]: Closed homelab-control-broker.socket - Homelab Control privileged broker socket.
+Dec 18 19:57:29 hc-test-u2610-ci systemd[1]: Stopping homelab-control.service - Homelab Control API and web UI (unprivileged)...
+Dec 18 19:57:29 hc-test-u2610-ci hc-api[12278]: 2026/12/18 19:57:29 audit checkpoint log=/var/lib/homelab-control/state.db seq=119 hash=faf4023b05a235ebd35600bf77f4a8edbc37ff7b20db189f39d365f24dd54407
+Dec 18 19:57:30 hc-test-u2610-ci systemd[1]: homelab-control.service: Deactivated successfully.
+Dec 18 19:57:30 hc-test-u2610-ci systemd[1]: Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Dec 18 19:57:30 hc-test-u2610-ci systemd[1]: homelab-control-audit-retention.timer: Deactivated successfully.
+Dec 18 19:57:30 hc-test-u2610-ci systemd[1]: Stopped homelab-control-audit-retention.timer - Daily Homelab Control audit retention.
