@@ -140,6 +140,7 @@ data, media, downloads), `env[]` (name, default, `secret: true`, `generate: pass
 | Device passthrough (`/dev/dri`, `/dev/net/tun`, USB) | Kept, flagged | Asks which host device; shows what it grants |
 | `:latest` or no tag | Kept, flagged | Resolves to a digest at install and shows it |
 | Plaintext default password | Replaced by `generate: password` | Generated, stored in `.env` (0600) |
+| `init:` or `entrypoint:` on a LinuxServer.io image | Removed from imported entries | Blocked (LinuxServer.io: known to be broken) |
 | Unknown platform-specific variables (`${APP_DATA_DIR}`, `$PUID` from another manager) | Mapped where known, else entry is `linked` only | n/a |
 
 ### Install wizard (API flow)
@@ -199,7 +200,17 @@ Lissy93's MIT) does not cover the feeds it merges.
 **linuxserver.io and binhex.** Both publish GPL-3.0 Unraid XML templates (`linuxserver/templates`,
 `binhex/templates`; the older `binhex/docker-templates` was archived 2026-03). The LinuxServer.io API has the
 richest structured data (ports, volumes, env, devices, capabilities, sysctls, optional flags) and is the preferred
-LinuxServer.io input once its terms are confirmed. The Unraid Community Applications feed (5,464 entries, no
+LinuxServer.io input. The owner reviewed LinuxServer.io's policy on 2026-12-18: it does not restrict using the API
+or templates. Its rules that affect HomeControl:
+
+- **Known to be broken** (support policy): a custom `init` and an overridden entrypoint. The wizard never sets
+  `init:` or `entrypoint:` on a LinuxServer.io image, and the editor warns if an operator does.
+- **Unsupported:** containers created or updated by third-party management tools (Portainer is the example) and
+  automated updaters (Watchtower). HomeControl is such a tool, so the wizard and project view say that
+  LinuxServer.io does not support these containers and point to HomeControl's issue tracker. HomeControl never
+  updates images automatically.
+- **Branding** applies only to forked or rebuilt images. HomeControl uses the published `lscr.io` images unchanged.
+  If it ever builds a derived image, it adds the `branding` file and `LSIO_FIRST_PARTY=false` as that page requires. The Unraid Community Applications feed (5,464 entries, no
 license) is used only to discover more publisher repositories, honouring its blacklist and deprecated flags.
 
 **Per-source translators** in the CI build tool map each platform's variables to HomeControl wizard fields:
@@ -218,7 +229,7 @@ completely is published as `link`, never guessed. Sources that need code executi
 | [Coolify service templates](https://github.com/coollabsio/coolify/tree/main/templates/compose) | import | `coolify-compose` | 375 | Apache-2.0 | Compose is base64 in the index |
 | [Dokploy templates](https://github.com/Dokploy/templates/tree/main/blueprints) | import | `dokploy-blueprint` | 701 | MIT | Plain compose plus template.toml helpers (${domain}, ${password:32}, ${uuid}, ${jwt}, ${randomPort}) |
 | [hotio Unraid templates](https://github.com/hotio/unraid-templates/tree/master/hotio) | import | `unraid-xml` | 27 | GPL-3.0-only | Images rebuilt daily |
-| [LinuxServer.io image API](https://api.linuxserver.io/api/v1/images?include_config=true&include_deprecated=false) | import | `lsio-api-json` | 200 | none found | Best structured data (ports, volumes, env, devices, caps, sysctls, optional flags) |
+| [LinuxServer.io image API](https://api.linuxserver.io/api/v1/images?include_config=true&include_deprecated=false) | import | `lsio-api-json` | 200 | none found (owner reviewed policy: no restriction) | Best structured data (ports, volumes, env, devices, caps, sysctls, optional flags) |
 | [LinuxServer.io Unraid templates](https://github.com/linuxserver/templates/tree/main/unraid) | import | `unraid-xml` | 200 | GPL-3.0-only | Live |
 | [Runtipi app store](https://github.com/runtipi/runtipi-appstore/tree/master/apps) | import | `runtipi-dynamic-compose` | 270 | GPL-3.0-only | config.json form_fields map well to wizard steps |
 | [SelfhostedPro selfhosted_templates](https://raw.githubusercontent.com/SelfhostedPro/selfhosted_templates/portainer-2.0/Template/template.json) | import | `portainer-v2` | 103 | GPL-3.0-only | Stale since 2023-06: imported entries are marked unmaintained |

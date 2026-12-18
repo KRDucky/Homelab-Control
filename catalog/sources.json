@@ -123,11 +123,11 @@
       "entry": "https://api.linuxserver.io/api/v1/images?include_config=true&include_deprecated=false",
       "homepage": "https://api.linuxserver.io/api/v1/images?include_config=true&include_deprecated=false",
       "license": null,
-      "redistribution": "unknown",
+      "redistribution": "attribution",
       "approxEntries": 200,
       "licenseCheckedAt": "2026-12-18",
       "enabled": false,
-      "notes": "Best structured data (ports, volumes, env, devices, caps, sysctls, optional flags). Built from GPL-3.0 readme-vars.yml in each image repo; the API itself publishes no terms: confirm with LinuxServer.io before enabling. PUID/PGID/TZ are a fleet convention, added by HomeControl."
+      "notes": "Best structured data (ports, volumes, env, devices, caps, sysctls, optional flags). Owner reviewed LinuxServer.io policy 2026-12-18: no restriction on using the API or templates (https://docs.linuxserver.io/misc/support-policy/, https://docs.linuxserver.io/general/container-branding/). Branding rules apply only to forked or rebuilt images; HomeControl references upstream lscr.io images and never rebuilds them. PUID/PGID/TZ are a fleet convention, added by HomeControl."
     },
     {
       "id": "lsio-templates",

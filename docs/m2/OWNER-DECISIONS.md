@@ -563,6 +563,11 @@ Recorded here:
   because proxy writes are safest on HomeControl-owned projects. M10 read-only work continues in parallel.
 - WebUI (owner): "dont worry about building the webui. I will let claude design handle that after you are ready".
   M12 delivers the API, OpenAPI contract and tests; screens are built separately against it.
+- LinuxServer.io (owner): "in short, they do not care they just ask that if you fork their images that you update
+  the branding", citing https://docs.linuxserver.io/misc/support-policy/#unsupported-and-known-to-be-broken and
+  https://docs.linuxserver.io/general/container-branding/. The `lsio-api` source no longer waits on terms.
+  HomeControl uses upstream images unchanged, never sets `init` or `entrypoint` on them, and tells users that
+  LinuxServer.io does not support containers created by management tools.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
