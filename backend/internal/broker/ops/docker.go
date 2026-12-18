@@ -34,7 +34,18 @@ const dockerProbeTimeout = 33 * time.Second
 // dockerProbeMaxAnswer keeps the helper's answer under the broker's frame cap.
 const dockerProbeMaxAnswer = proto.MaxResponse - 64<<10
 
-var errDockerProbeDisabled = errors.New("docker probe disabled")
+var (
+	errDockerProbeDisabled = errors.New("docker probe disabled")
+	// errDockerProbeNoAnswer: the socket accepted the connection but the
+	// helper closed it without an answer. With Accept=yes this is what an
+	// enabled socket does when the service's ConditionPathExists fails (the
+	// opt-in marker was removed); a helper that died early looks the same.
+	errDockerProbeNoAnswer = errors.New("docker probe closed without an answer")
+)
+
+func closedEarly(err error) bool {
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+}
 
 func (env *Env) callDockerProbe(ctx context.Context, req dockerinfo.ProbeRequest) (dockerinfo.ProbeResult, error) {
 	if env.DockerProbe != nil {
@@ -55,6 +66,9 @@ func (env *Env) callDockerProbe(ctx context.Context, req dockerinfo.ProbeRequest
 	}
 	body, _ := json.Marshal(req)
 	if _, err := conn.Write(append(body, '\n')); err != nil {
+		if closedEarly(err) {
+			return zero, errDockerProbeNoAnswer
+		}
 		return zero, err
 	}
 	if uc, ok := conn.(*net.UnixConn); ok {
@@ -62,15 +76,16 @@ func (env *Env) callDockerProbe(ctx context.Context, req dockerinfo.ProbeRequest
 	}
 	b, err := io.ReadAll(io.LimitReader(conn, dockerProbeMaxAnswer+1))
 	if err != nil {
+		if closedEarly(err) && len(bytes.TrimSpace(b)) == 0 {
+			return zero, errDockerProbeNoAnswer
+		}
 		return zero, err
 	}
 	if len(b) > dockerProbeMaxAnswer {
 		return zero, errors.New("docker probe answer too large")
 	}
-	// The socket is enabled but the service's ConditionPathExists failed (the
-	// opt-in marker was removed): systemd accepts and closes without an answer.
 	if len(bytes.TrimSpace(b)) == 0 {
-		return zero, errDockerProbeDisabled
+		return zero, errDockerProbeNoAnswer
 	}
 	var res dockerinfo.ProbeResult
 	if err := json.Unmarshal(b, &res); err != nil {
@@ -87,6 +102,7 @@ func (env *Env) callDockerProbe(ctx context.Context, req dockerinfo.ProbeRequest
 const (
 	dockerDisabledReason = "The Docker helper (hc-docker-probe) is not enabled on this host. An administrator enables it with /etc/homelab-control/docker-probe.enabled; see the Docker module documentation."
 	dockerErrorReason    = "The Docker helper's answer could not be read."
+	dockerNoAnswerReason = "The Docker helper socket is enabled, but the helper did not start or did not answer. Check that /etc/homelab-control/docker-probe.enabled exists, and see journalctl -u 'homelab-control-docker-probe@*'."
 )
 
 // askDockerProbe runs one helper call and sorts failures into helper states.
@@ -98,6 +114,8 @@ func (env *Env) askDockerProbe(ctx context.Context, req dockerinfo.ProbeRequest)
 	switch {
 	case errors.Is(err, errDockerProbeDisabled):
 		return res, dockerinfo.HelperDisabled, dockerDisabledReason, false
+	case errors.Is(err, errDockerProbeNoAnswer):
+		return res, dockerinfo.HelperDisabled, dockerNoAnswerReason, false
 	case err != nil:
 		return res, dockerinfo.HelperError, dockerErrorReason, false
 	case res.Unavailable != "":

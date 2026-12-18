@@ -146,12 +146,18 @@ func TestDockerProbeSocketPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	reqs := make(chan string, 3)
+	reqs := make(chan string, 4)
 	go func() {
-		for i := 0; i < 3; i++ {
+		for i := 0; i < 4; i++ {
 			c, err := l.Accept()
 			if err != nil {
 				return
+			}
+			if i == 3 {
+				// What systemd does when ConditionPathExists fails: close
+				// the accepted connection without reading it.
+				c.Close()
+				continue
 			}
 			b, _ := io.ReadAll(c)
 			reqs <- string(b)
@@ -176,8 +182,10 @@ func TestDockerProbeSocketPath(t *testing.T) {
 	if l := got.(dockerinfo.EndpointList); l.Helper != dockerinfo.HelperError {
 		t.Fatalf("protocol mismatch accepted: %+v", l)
 	}
-	got, _ = dockerEndpointsList(context.Background(), env, nil)
-	if l := got.(dockerinfo.EndpointList); l.Helper != dockerinfo.HelperDisabled {
-		t.Fatalf("empty answer (marker removed) must read as disabled: %+v", l)
+	for _, what := range []string{"closed after reading", "closed unread"} {
+		got, _ = dockerEndpointsList(context.Background(), env, nil)
+		if l := got.(dockerinfo.EndpointList); l.Helper != dockerinfo.HelperDisabled || !strings.Contains(l.Reason, "did not start") {
+			t.Fatalf("%s (marker removed) must read as disabled with guidance: %+v", what, l)
+		}
 	}
 }
