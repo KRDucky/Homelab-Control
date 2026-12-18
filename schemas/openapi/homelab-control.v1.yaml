@@ -56,7 +56,7 @@ components:
       required: [username, scopes, csrf_token, version]
       properties:
         username: { type: string, pattern: '^[a-z_][a-z0-9_-]{0,31}$' }
-        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read] } }
+        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read, docker.read] } }
         csrf_token: { type: string }
         version: { type: string }
         step_up_until: { type: string, format: date-time, description: 'When the password re-entry of this session (D-3) lapses; absent when there is none' }
@@ -2118,6 +2118,200 @@ components:
                   via: { type: string }
                   source: { type: string }
                   confidence: { type: string, enum: [observed, unknown] }
+    DockerHelperState:
+      type: string
+      enum: [available, disabled, unavailable, error]
+      description: >
+        available = hc-docker-probe answered. disabled = its socket is not
+        enabled on this host. unavailable = it answered but could not do the
+        operation (reason says why: invalid docker.json, daemon down, socket
+        not trusted). error = its answer could not be read or failed checks.
+    DockerEndpointStatus:
+      type: object
+      required: [id, label, mode, reachable]
+      properties:
+        id: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+        label: { type: string }
+        mode: { type: string, enum: [rootful, rootless] }
+        uid: { type: integer, description: Owning account of a rootless daemon }
+        reachable: { type: boolean }
+        reason: { type: string, description: Why the endpoint is unreachable, or a mode mismatch warning }
+        engine:
+          type: object
+          required: [version, apiVersion, os, arch, rootless]
+          properties:
+            version: { type: string }
+            apiVersion: { type: string }
+            os: { type: string }
+            arch: { type: string }
+            rootless: { type: boolean }
+    DockerEndpointList:
+      type: object
+      required: [helper, endpoints]
+      properties:
+        helper: { $ref: '#/components/schemas/DockerHelperState' }
+        reason: { type: string }
+        configSource: { type: string, enum: [default, file] }
+        endpoints: { type: array, items: { $ref: '#/components/schemas/DockerEndpointStatus' } }
+    DockerProject:
+      type: object
+      required: [name, owner, evidence, configFiles, services, containers, running, adoptionRequired]
+      properties:
+        name: { type: string }
+        endpoint: { type: string, description: Endpoint id (detect only) }
+        owner: { type: string, enum: [homecontrol, arcane, dockhand, komodo, git, unknown] }
+        evidence: { type: array, items: { type: string } }
+        workingDir: { type: string }
+        configFiles: { type: array, items: { type: string } }
+        services: { type: array, items: { type: string } }
+        containers: { type: integer }
+        running: { type: integer }
+        adoptionRequired: { type: boolean, description: True unless owner is homecontrol; later write phases refuse until the project is adopted }
+    DockerContainer:
+      type: object
+      required: [id, name, image, imageId, state, status, created, ports, mounts, networks]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        image: { type: string }
+        imageId: { type: string }
+        state: { type: string, enum: [created, running, paused, restarting, removing, exited, dead] }
+        status: { type: string }
+        health: { type: string, enum: [healthy, unhealthy, starting] }
+        project: { type: string }
+        service: { type: string }
+        created: { type: integer, format: int64 }
+        ports:
+          type: array
+          items:
+            type: object
+            required: [private, proto]
+            properties:
+              private: { type: integer }
+              public: { type: integer }
+              proto: { type: string, enum: [tcp, udp, sctp] }
+              ip: { type: string }
+        mounts:
+          type: array
+          items:
+            type: object
+            required: [type, destination, rw]
+            properties:
+              type: { type: string }
+              source: { type: string, description: Host path (bind mounts only) }
+              name: { type: string, description: Volume name (volume mounts only) }
+              destination: { type: string }
+              rw: { type: boolean }
+        networks: { type: array, items: { type: string } }
+    DockerInventory:
+      type: object
+      required: [endpoint, projects, containers, images, volumes, networks, truncated]
+      properties:
+        endpoint: { $ref: '#/components/schemas/DockerEndpointStatus' }
+        projects: { type: array, items: { $ref: '#/components/schemas/DockerProject' } }
+        containers: { type: array, items: { $ref: '#/components/schemas/DockerContainer' } }
+        images:
+          type: array
+          items:
+            type: object
+            required: [id, tags, digests, size, created, containers, dangling]
+            properties:
+              id: { type: string }
+              tags: { type: array, items: { type: string } }
+              digests: { type: array, items: { type: string } }
+              size: { type: integer, format: int64 }
+              created: { type: integer, format: int64 }
+              containers: { type: integer }
+              dangling: { type: boolean }
+        volumes:
+          type: array
+          items:
+            type: object
+            required: [name, driver, scope, containers, anonymous]
+            properties:
+              name: { type: string }
+              driver: { type: string }
+              scope: { type: string }
+              project: { type: string }
+              createdAt: { type: string }
+              containers: { type: integer }
+              anonymous: { type: boolean }
+        networks:
+          type: array
+          items:
+            type: object
+            required: [id, name, driver, scope, internal, subnets, gateways, containers, builtin, proxyLike]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              driver: { type: string }
+              scope: { type: string }
+              internal: { type: boolean }
+              subnets: { type: array, items: { type: string } }
+              gateways: { type: array, items: { type: string } }
+              project: { type: string }
+              containers: { type: integer }
+              builtin: { type: boolean }
+              proxyLike: { type: boolean, description: Name suggests a shared reverse-proxy network (a hint) }
+        truncated: { type: boolean }
+    DockerInventoryView:
+      type: object
+      required: [helper]
+      properties:
+        helper: { $ref: '#/components/schemas/DockerHelperState' }
+        reason: { type: string }
+        inventory: { $ref: '#/components/schemas/DockerInventory' }
+    DockerPathSuggestion:
+      type: object
+      required: [path, count, confidence]
+      properties:
+        path: { type: string }
+        count: { type: integer }
+        confidence: { type: string, enum: [likely] }
+    DockerValueSuggestion:
+      type: object
+      required: [value, count, total]
+      properties:
+        value: { type: string }
+        count: { type: integer }
+        total: { type: integer }
+    DockerDetect:
+      type: object
+      required: [tools, endpoints, unconfiguredRootlessUids, projects, suggestions, installPackages, containersScanned]
+      properties:
+        tools:
+          type: object
+          required: [engine, cli, composePlugin, rootlessExtras]
+          properties:
+            engine: { type: boolean }
+            cli: { type: boolean }
+            composePlugin: { type: boolean }
+            rootlessExtras: { type: boolean }
+        endpoints: { type: array, items: { $ref: '#/components/schemas/DockerEndpointStatus' } }
+        unconfiguredRootlessUids: { type: array, items: { type: integer } }
+        projects: { type: array, items: { $ref: '#/components/schemas/DockerProject' } }
+        suggestions:
+          type: object
+          required: [proxyNetworks]
+          properties:
+            appdataRoot: { $ref: '#/components/schemas/DockerPathSuggestion' }
+            stacksRoot: { $ref: '#/components/schemas/DockerPathSuggestion' }
+            puid: { $ref: '#/components/schemas/DockerValueSuggestion' }
+            pgid: { $ref: '#/components/schemas/DockerValueSuggestion' }
+            tz: { $ref: '#/components/schemas/DockerValueSuggestion' }
+            umask: { $ref: '#/components/schemas/DockerValueSuggestion' }
+            proxyNetworks: { type: array, items: { type: string } }
+        hostTimezone: { type: string }
+        distro: { type: string }
+        installPackages: { type: array, items: { type: string }, description: Distribution packages that would provide missing components (shown, never installed here) }
+        containersScanned: { type: integer }
+    DockerDetectView:
+      type: object
+      required: [helper]
+      properties:
+        helper: { $ref: '#/components/schemas/DockerHelperState' }
+        reason: { type: string }
+        detect: { $ref: '#/components/schemas/DockerDetect' }
     FirewallSnapshot:
       type: object
       required: [active, activeReason, alsoActive, backends, source, notes]
@@ -4116,6 +4310,84 @@ paths:
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Broker unavailable or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints:
+    get:
+      summary: Configured Docker endpoints and whether each answers (scope docker.read; M12-1, read-only).
+      description: >
+        Broker op docker.endpoints.list (no broker privilege, no arguments)
+        dials the opt-in hc-docker-probe helper, which reads
+        /etc/homelab-control/docker.json (a missing file means one rootful
+        endpoint, id "system", at the system Docker socket) and sends GET
+        /version and GET /info to each configured Unix socket. Socket paths and
+        daemon configuration are never returned. helper is "disabled" when
+        the helper socket is not enabled; the response is still 200 so the UI
+        can explain how to enable it. Audit records the helper state and
+        endpoint count.
+      security: [{ session: [] }]
+      x-required-scope: docker.read
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      responses:
+        '200': { description: OK (helper may be disabled, unavailable or in error; see helper and reason), content: { application/json: { schema: { $ref: '#/components/schemas/DockerEndpointList' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker unavailable, busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/inventory:
+    get:
+      summary: Read-only inventory of one Docker endpoint (scope docker.read; M12-1).
+      description: >
+        Broker op docker.inventory ({"endpoint": id}) asks hc-docker-probe for
+        Compose projects (grouped by the com.docker.compose.project label, with
+        owner classification homecontrol, arcane, dockhand, komodo, git or
+        unknown and the evidence for it), containers, images, volumes and
+        networks. Container environment, commands and labels outside the
+        Compose allowlist are never read for this view. Lists are capped
+        (truncated is true when a cap was reached). Audit records the endpoint
+        id and counts.
+      security: [{ session: [] }]
+      x-required-scope: docker.read
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      responses:
+        '200': { description: OK (helper may be disabled, unavailable or in error; see helper and reason), content: { application/json: { schema: { $ref: '#/components/schemas/DockerInventoryView' } } } }
+        '400': { description: Malformed endpoint id, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no endpoint with this id is configured, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker unavailable, busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/onboarding/detect:
+    get:
+      summary: Docker onboarding detect step (scope docker.read; M12-1, changes nothing).
+      description: >
+        Broker op docker.onboarding.detect (no arguments). hc-docker-probe
+        reports installed Docker components (file presence), each configured
+        endpoint, rootless daemons that are running but not configured,
+        existing Compose projects with their owners, the host timezone, the
+        distribution packages that would provide missing components, and
+        suggested presets: the common parent of /config bind mounts
+        (appdataRoot), of Compose working directories (stacksRoot), the most
+        used PUID, PGID, TZ and UMASK values (only those four environment
+        variables are read, from at most 200 containers), and proxy-like
+        networks. Every suggestion is a hint for the operator to confirm; no
+        preset is saved and nothing is installed.
+      security: [{ session: [] }]
+      x-required-scope: docker.read
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      responses:
+        '200': { description: OK (helper may be disabled, unavailable or in error; see helper and reason), content: { application/json: { schema: { $ref: '#/components/schemas/DockerDetectView' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker unavailable, busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /xfs:
     get:
       summary: Read-only XFS inventory (scope xfs.read).

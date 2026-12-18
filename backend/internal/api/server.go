@@ -375,6 +375,10 @@ func (s *Server) routes() {
 	s.handle("GET /api/v1/ports", auth.ScopeNetworkingPortsRead, s.handlePorts)
 	s.handle("GET /api/v1/bonds", auth.ScopeNetworkingBondsRead, s.handleBonds)
 	s.handle("GET /api/v1/firewall", auth.ScopeNetworkingFirewallRead, s.handleFirewall)
+	// M12-1 read-only Docker views (ADR 0017; ADR 0008 Amendment 22, Proposed).
+	s.handle("GET /api/v1/docker/endpoints", auth.ScopeDockerRead, s.handleDockerEndpoints)
+	s.handle("GET /api/v1/docker/endpoints/{id}/inventory", auth.ScopeDockerRead, s.handleDockerInventory)
+	s.handle("GET /api/v1/docker/onboarding/detect", auth.ScopeDockerRead, s.handleDockerDetect)
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "unknown API route")
 	})
