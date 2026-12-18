@@ -599,10 +599,10 @@ Comment: Rust crate serde_core 1.0.229, compiled into /usr/bin/hc-audit-retentio
  Source (.crate) in the release source archive under vendor-sources/cargo; licence and
  notice files are reproduced in THIRD-PARTY-NOTICES.md.
 
-Files: vendor-sources/cargo/serde_json-1.0.154/*
+Files: vendor-sources/cargo/serde_json-1.0.157/*
 Copyright: the serde_json authors
 License: Expat or Apache-2.0
-Comment: Rust crate serde_json 1.0.154, compiled into /usr/bin/hc-audit-retention.
+Comment: Rust crate serde_json 1.0.157, compiled into /usr/bin/hc-audit-retention.
  Source (.crate) in the release source archive under vendor-sources/cargo; licence and
  notice files are reproduced in THIRD-PARTY-NOTICES.md.
 
