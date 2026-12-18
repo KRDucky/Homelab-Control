@@ -595,6 +595,10 @@ Recorded here:
 - Implementation (owner): "go ahead and do the work". M12 implementation and isolated testing are authorized in the
   phase order of the M12 design, one pull request per phase, each with Graphify review and Debian/Ubuntu VM
   evidence before it is called complete.
+- UI hints (owner): "be sure to leave hints for Claude Design so that it can make the UI properly that matches the
+  features". Every M12 phase pull request updates `docs/m12/UI-HANDOFF.md`: screens, the API calls and fields
+  behind them, loading/empty/error/forbidden/unavailable states, confirmation flows, HCIS components to use, and
+  what is not available yet.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
