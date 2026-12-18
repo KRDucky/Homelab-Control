@@ -50,10 +50,13 @@ store built from curated, imported and linked third-party sources.
    variable name, container path and declared image convention, each with a confidence; only exact matches are
    filled without confirmation. Secrets are never presets. Changing a preset never rewrites installed projects.
    Presets are defined in a first-run **Docker onboarding** plan (endpoint, compose file storage `stacksRoot`,
-   container config storage `appdataRoot`, data roots, identity, timezone, proxy network). Its apply step may set
-   owner and mode only on directories it has just created under `stacksRoot` and `appdataRoot`; this narrows the
-   "never chmod or chown" rule in `docs/dev/CONTAINER-IDENTITY.md` and nothing else. It never creates users or
+   container config storage `appdataRoot`, data roots, identity, timezone, proxy network). It never creates users or
    groups and never installs packages.
+   **Ownership and permissions** (owner 2026-12-18): HomeControl runs `chown`/`chmod` as a general file manager
+   ADR 0011 write (`files.permissions.plan/apply`, scope `files.write`; Docker flows may run it with
+   `docker.configure` on Docker storage) on any path inside the file manager's configured roots;
+   `--no-dereference --preserve-root`, recursive only when planned, mount points not crossed without
+   acknowledgement, scan-first plan with counts, cancellable job, partial results reported (no rollback claimed).
    Media-family apps (a reviewed table: *arr managers, download clients, media servers) use one uniform mount,
    `<dataRoot>` → `/data`, with a standard `torrents`/`usenet`/`media` tree, so paths match across containers and
    hardlinks work. Container paths are rewritten only for families in that table, each covered by a VM test.

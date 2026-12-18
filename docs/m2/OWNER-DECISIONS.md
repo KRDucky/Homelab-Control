@@ -581,6 +581,11 @@ Recorded here:
 - Directory picker (owner): "or in the wizard provide a file browser type dropdown for selecting the local directory
   sort of thing." Every path field in onboarding and the wizard uses a directory picker backed by a
   directories-only confined listing; see "Directory picker (API)" in the M12 design.
+- Ownership (owner): "Let HomeControl run Chown and Chmod now that it is handling Docker locally", then "it is a
+  server manager after all". `chown`/`chmod` is a general file manager write (`files.permissions.plan/apply`,
+  `files.write`) on any path inside the configured file manager roots, planned, confirmed and audited; Docker
+  onboarding, the wizard and project view use it. Replaces the "never runs chmod or chown" rule in
+  `docs/dev/CONTAINER-IDENTITY.md`.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.

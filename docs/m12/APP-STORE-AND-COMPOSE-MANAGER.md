@@ -174,10 +174,43 @@ separately.
    owner or mode, never follows symlinks), creates the network, saves the presets, and then verifies each
    directory's owner and mode and the network's existence.
 
-**Change to the identity rule.** `docs/dev/CONTAINER-IDENTITY.md` says HomeControl never runs chmod or chown.
-Onboarding needs one narrow exception: setting the owner and mode of directories that the same apply step has just
-created under `stacksRoot` and `appdataRoot`. Existing paths are still never changed; for them HomeControl keeps
-showing proposals only. This exception is part of ADR 0017 and needs its review.
+**Ownership and permissions.** The owner decided (2026-12-18): "Let HomeControl run Chown and Chmod now that it is
+handling Docker locally". This replaces the old rule in `docs/dev/CONTAINER-IDENTITY.md` that HomeControl only
+proposes ownership changes. See [Ownership and permission fixes](#ownership-and-permission-fixes).
+
+### Ownership and permission fixes
+
+The owner decided (2026-12-18): "Let HomeControl run Chown and Chmod now that it is handling Docker locally", and
+"it is a server manager after all". Changing owner, group and mode is therefore a general **file manager**
+operation, not a Docker-only one, and the Docker flows use it.
+
+**Operation.** `files.permissions.plan/apply`, a broker write (changing ownership needs root) under ADR 0011
+plan → confirm → execute, audited. Scope `files.write`; the Docker flows may also run it with `docker.configure`
+on Docker storage (preset roots and bind-mount sources of HomeControl-owned or adopted projects).
+
+**Where.** Any path inside the file manager's configured roots (`/etc/homelab-control/files.json`). Those roots
+already refuse `/`, `/etc`, `/root`, `/proc`, `/sys` and `/home`, so the administrator decides how much of the
+server the file manager covers. Docker onboarding adds its chosen roots to that configuration as part of its plan.
+
+**Where it is offered.**
+- The file manager: owner, group and mode on any entry, optionally recursive.
+- Onboarding apply: owner and mode of the directories it creates (identity preset; mode `2775` for shared media
+  folders so the group carries over, `0750` for app config).
+- The install wizard and project view: each bind mount's ownership is compared with the app's identity preset (the
+  `containeridentity` volume checks, now backed by the broker's host inspector) and a **Fix permissions** plan is
+  offered when they differ.
+
+**How.**
+- Standard tools through closed broker argv templates: `chown --no-dereference --preserve-root` and
+  `chmod --preserve-root`, with `-R` only when the plan says recursive. Symlinks are never followed.
+- The plan scans first and shows the target owner, group and mode; how many entries already match and how many
+  will change; total size; mount points inside the tree (a recursive plan does not cross one unless the operator
+  acknowledges it); and the current owner of the top directory. Entries that already match are skipped.
+- Large trees run as a cancellable job with progress; the result reports changed, skipped and failed counts. A
+  cancelled or failed run is reported as partial. There is no rollback; the plan's scan record keeps the previous
+  owner and mode of the top-level entries so a new plan can restore them.
+- Setting UID or GID 0 is allowed in the file manager (it is a server manager), with a typed acknowledgement.
+  Container identity presets still refuse UID/GID 0 and privileged groups.
 
 ### Uniform data layout
 
@@ -342,7 +375,7 @@ only through `.env`.
 |---|---|---|
 | M12-0 | This design, ADR 0017, decision record, `catalog/sources.json` | Owner review |
 | M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints; onboarding detect step | Debian 13 and Ubuntu 26.04 VM runs |
-| M12-2 | Docker onboarding apply (presets, directories, proxy network); Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
+| M12-2 | Docker onboarding apply (presets, directories, proxy network); ownership and permission fixes; Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
 | M12-3 | Networks manager | ADR 0011 review; VM runs |
 | M12-4 | Catalog schema, curated templates, CI sync job, signed index, host fetch timer | Index signature and schema tests; license review per imported source |
 | M12-5 | Install wizard API (draft, validate, plan, confirm, execute) | VM runs installing curated and imported apps, port conflicts, risk blocks |
