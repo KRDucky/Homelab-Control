@@ -9,10 +9,10 @@
 # access to archive.ubuntu.com. Used when no hypervisor is available; a VM
 # (dev/vm) or a CI runner is preferred when you have one.
 #
-# Usage: dev/disposable/systemd-container.sh <resolute|noble|jammy> <package.deb> [extra smoke env...]
+# Usage: dev/disposable/systemd-container.sh <stonking|resolute|noble|jammy> <package.deb> [extra smoke env...]
 set -euo pipefail
-rel=${1:?release (resolute|noble|jammy)}; pkg=${2:?package}; shift 2
-[[ "$rel" =~ ^(resolute|noble|jammy)$ ]] || { echo "unsupported release $rel"; exit 2; }
+rel=${1:?release (stonking|resolute|noble|jammy)}; pkg=${2:?package}; shift 2
+[[ "$rel" =~ ^(stonking|resolute|noble|jammy)$ ]] || { echo "unsupported release $rel"; exit 2; }
 # Older debootstrap packages (e.g. on a 24.04 host) predate 26.04; every Ubuntu
 # release since 7.10 uses the same bootstrap script, so fall back to it.
 dbs_script=()
