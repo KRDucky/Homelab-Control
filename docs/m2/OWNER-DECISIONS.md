@@ -568,6 +568,10 @@ Recorded here:
   https://docs.linuxserver.io/general/container-branding/. The `lsio-api` source no longer waits on terms.
   HomeControl uses upstream images unchanged, never sets `init` or `entrypoint` on them, and tells users that
   LinuxServer.io does not support containers created by management tools.
+- Presets (owner): "the wizard should look at the variables in container templates or compose that can be matched
+  against presets that can be reused like PUID/PGID, Timezone, config locations etc." Design: host-wide presets
+  (identity, timezone, appdata and data roots, network, proxy, restart) matched to template variables; see
+  "Presets and variable matching" in the M12 design.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.

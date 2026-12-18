@@ -45,7 +45,11 @@ store built from curated, imported and linked third-party sources.
    sensitive bind mounts, `SYS_ADMIN`/`NET_ADMIN`, host network, devices, unpinned tags) are flagged in the index
    and blocked or acknowledged in the wizard. Images are pinned to a digest at install. Nothing installs from a
    sync; only an operator-confirmed wizard plan runs `pull` and `up -d`.
-8. **Rootless setup.** Uses distro packages or already-configured repositories only; never `curl | sh`, never a new
+8. **Presets.** Host-wide reusable values (identity profile, timezone, appdata and data roots, network, proxy,
+   restart policy) live in the state database. Template variables are matched to presets by platform variable,
+   variable name, container path and declared image convention, each with a confidence; only exact matches are
+   filled without confirmation. Secrets are never presets. Changing a preset never rewrites installed projects.
+9. **Rootless setup.** Uses distro packages or already-configured repositories only; never `curl | sh`, never a new
    repository without ADR 0015 enrollment.
 
 ## Consequences

@@ -126,10 +126,56 @@ Host
 Key fields: `id`, `name`, `description`, `categories`, `icon`, `homepage`, `source` (id, upstream path, commit,
 license), `services[]` with `image` (registry, repository, tag and, after review, digest), `ports[]` (container
 port, protocol, suggested host port, `web: true` for the UI port), `volumes[]` (container path, purpose: config,
-data, media, downloads), `env[]` (name, default, `secret: true`, `generate: password|hex`), `identity`
+data, media, downloads, and `preset` for the host root it maps to), `env[]` (name, default, `secret: true`, `generate: password|hex`, and `preset` when the variable matches a
+host preset, see below), `identity`
 (the `containeridentity` manifest block: `env` PUID/PGID, `runtime-user` or `fixed`), `devices[]`,
 `capabilities[]`, `network` (`bridge`, `host`), `healthcheck`, `proxy` (web port, path, WebSocket),
 `platforms` (amd64, arm64), and `risk` flags set by the linter.
+
+### Presets and variable matching
+
+The owner asked (2026-12-18) that the wizard "look at the variables in container templates or compose that can be
+matched against presets that can be reused like PUID/PGID, Timezone, config locations etc." A **preset** is a
+host-wide value the operator sets once and every install reuses.
+
+**Preset set (v1).**
+
+| Preset | Default source | Used for |
+|---|---|---|
+| `identity` | A `containeridentity` profile (`media-application`, `shared-storage`, …): UID, GID, UMASK, supplemental groups | PUID/PGID/UMASK env, `user:`, `group_add` |
+| `timezone` | The host timezone from the host settings module (`timedatectl`) | `TZ` and equivalents |
+| `appdataRoot` | Chosen at first run (no assumed path) | Per-app config directory `<appdataRoot>/<project>/<service>` |
+| `dataRoots` | Named roots: `media`, `downloads`, `backups`, `documents`, … each a path under the file manager's configured roots | Media and data bind mounts |
+| `network` | `default` or the shared `proxy` network | `networks:` |
+| `proxy` | Base domain, entrypoint and certificate resolver from M10 | Exposed web UIs |
+| `restart` | `unless-stopped` | `restart:` |
+
+Secrets (passwords, API keys) are never presets: each app gets its own generated or entered value.
+
+**Matching.** The CI translators do the matching for imported entries and record it in the normalized template
+(`preset` fields), so the wizard only resolves them. The same matcher runs on the host for user sources and for
+existing projects being adopted, using these rules in order:
+
+1. **Platform variables** with known meanings: Unraid defaults (`PUID=99`, `PGID=100`, `/mnt/user/appdata/<app>`),
+   CasaOS (`$PUID`, `$PGID`, `$TZ`, `/DATA/AppData/$AppID`), Runtipi and Umbrel (`${APP_DATA_DIR}`,
+   `${TZ}`), Coolify (`SERVICE_FQDN_*`), CapRover (`$$cap_appname`, `$$cap_root_domain`), Dokploy (`${domain}`).
+2. **Variable names**, case-insensitive: `PUID`/`USER_ID`/`UID` → identity UID; `PGID`/`GROUP_ID`/`GID` →
+   identity GID; `UMASK`/`UMASK_SET` → identity UMASK; `TZ`/`TIMEZONE` → timezone.
+3. **Container paths**: `/config` and `/app/config` → `appdataRoot`; `/data`, `/media`, `/movies`, `/tv`,
+   `/music`, `/books`, `/photos` → `dataRoots.media`; `/downloads`, `/incomplete` → `dataRoots.downloads`;
+   `/backups` → `dataRoots.backups`. Template descriptions (Unraid `Display`, LinuxServer.io `desc`) can raise or
+   lower confidence but never invent a mapping.
+4. **Image conventions** declared by the source: LinuxServer.io images always take PUID/PGID/TZ/UMASK even when a
+   template omits them; HomeControl adds them for `lscr.io/linuxserver/*`.
+
+Each match carries a **confidence** (`exact` for rules 1, 2 and 4; `likely` for rule 3). Exact matches are filled
+in; likely matches are suggested and need the operator's confirmation. Anything unmatched is asked as a normal
+wizard field. The review step shows, for every value, whether it came from a preset, the template default or the
+operator, and the operator can override any preset value for one app without changing the preset.
+
+**Storage and permissions.** Presets are stored in HomeControl's state database. Reading them needs `docker.read`;
+changing them needs `docker.configure` and is audited. Changing a preset does not rewrite installed projects: the
+project view lists which projects used the old value, and updating each one is a normal edit plan.
 
 ### Lint (index build and install)
 
@@ -155,9 +201,11 @@ layout.
    license and risk flags are always visible.
 2. **Endpoint:** rootful (default) or a configured rootless endpoint.
 3. **Ports:** suggested host ports checked against the M11 port map; conflicts must be changed.
-4. **Storage:** config/data/media paths chosen with the existing path picker under configured roots; shows
-   free space from the storage modules.
-5. **Identity:** PUID/PGID/UMASK via `containeridentity` profiles; privileged groups blocked as today.
+4. **Storage:** config/data/media paths pre-filled from the `appdataRoot` and `dataRoots` presets (likely matches
+   need confirmation), changeable with the existing path picker under configured roots; shows free space from the
+   storage modules.
+5. **Identity and timezone:** PUID/PGID/UMASK from the `identity` preset via `containeridentity`, `TZ` from the
+   `timezone` preset; privileged groups blocked as today.
 6. **Secrets:** generated or entered; written only to the project `.env` (0600), never to the UI, URL or logs.
 7. **Network and proxy:** default network, or join `proxy` and create an M10 route (hostname, TLS) for the web
    port.
