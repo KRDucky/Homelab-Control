@@ -46,11 +46,52 @@ re-adopts. HomeControl does not call another manager's API to do its own work; t
 - **Rootful (default):** the broker talks to `/var/run/docker.sock`. Access to it is root-equivalent; the
   operations are a closed list, never a pass-through of Engine API paths or CLI arguments.
 - **Rootless (option):** a guided setup that checks `docker-ce-rootless-extras` / `rootlesskit` and subuid ranges,
-  installs only from distro or already-configured repositories (no `curl | sh`, no new repository without
-  ADR 0015 approval), and runs `dockerd-rootless-setuptool.sh install` for a chosen user. The broker then uses
+  installs `docker-ce-rootless-extras` from Docker's repository (see [Installing Docker](#installing-docker); no
+  `curl | sh`), and runs `dockerd-rootless-setuptool.sh install` for a chosen user. The broker then uses
   `/run/user/<uid>/docker.sock` for that user. The existing `hc-docker-metadata` rootless reader stays.
 - One host may have both; each is a separate **endpoint** with its own label, and the UI always shows which
   endpoint a project runs on.
+
+## Installing Docker
+
+The owner decided (2026-12-18): "add the docker apt repo as the primary source." Docker's own apt repository is
+the primary source for Docker Engine and Compose; the distribution's packages are the fallback.
+
+**Repository, verified 2026-12-18.**
+
+| Item | Value |
+|---|---|
+| URL | `https://download.docker.com/linux/debian` and `https://download.docker.com/linux/ubuntu` |
+| Suite | The host's `VERSION_CODENAME` (verified present: Debian 13 `trixie`; Ubuntu 26.04 `resolute`, 24.04 `noble`) |
+| Component | `stable` only |
+| Signing key | `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` ("Docker Release (CE deb)"), signing subkey `D330 6A01 8370 199E 527A E799 7EA0 A9C3 F273 FCD8`; the same key file for Debian and Ubuntu (SHA-256 `1500c1f5…b3a570`); both suites' `InRelease` checked with `gpgv`: good signature |
+| Packages | `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`, `docker-compose-plugin`; `docker-ce-rootless-extras` for rootless endpoints |
+
+**How it is added.**
+- The key ships inside the HomeControl package (`/usr/share/homelab-control/keys/docker.asc`); nothing is
+  downloaded to decide trust. The plan checks the shipped key's fingerprint against the pinned value before it
+  writes anything.
+- The plan writes `/etc/apt/keyrings/docker.asc` and one deb822 file, `/etc/apt/sources.list.d/docker.sources`,
+  with `Signed-By:` pointing at that keyring only (no global trust, no `trusted=yes`), then runs
+  `apt-get update` and installs the packages above through closed argv templates. apt's own signature checks stay
+  on throughout.
+- An existing `docker.sources` or `docker.list` with the same URL and key is reused; one with another key or URL
+  stops the plan and is shown, never overwritten.
+
+**Conflicting distribution packages.** Docker's packages conflict with `docker.io`, `docker-doc`,
+`docker-compose`, `docker-compose-v2`, `podman-docker`, `containerd` and `runc`. When any is installed, the plan
+lists them and the switch needs a typed confirmation: the daemon restarts, so running containers stop and are
+started again by their restart policies. Images, containers and volumes under `/var/lib/docker` are kept; the plan
+says so and does not claim a rollback.
+
+**Fallback.** If Docker's repository has no suite for the host's release (a new release before Docker publishes
+it), or the operator chooses it, the plan installs the distribution packages instead (`docker.io` and the
+distribution's Compose v2 package). Onboarding shows which source is in use.
+
+**Authorization.** This is HomeControl's first package write and its first third-party repository. It is limited
+to this repository, this key and these packages, uses the ADR 0014 transaction rules (plan bound to the source,
+key fingerprint and candidate versions, revalidated before apply) and enrolls Docker's repository as the first
+owner-approved source under ADR 0015. No other package or repository is authorized by it.
 
 ## Views and operations
 
@@ -150,9 +191,9 @@ separately.
      `appdataRoot` and `stacksRoot`), the most used `PUID`/`PGID`/`TZ` values, existing networks named like a proxy
      network.
    - The host timezone.
-   - If Docker or the Compose plugin is missing, onboarding stops and says which distro packages provide them
-     (`docker.io` and `docker-compose-v2` on Debian and Ubuntu). It does not install them: package writes are not
-     authorized (owner 2026-11-21).
+   - If Docker or the Compose plugin is missing, onboarding offers an install plan from Docker's repository (see
+     [Installing Docker](#installing-docker)), with the distribution packages as the fallback. If the distribution's
+     `docker.io` is installed, it offers the switch to Docker's packages as a separate, optional plan.
 2. **Endpoint:** rootful (default) or a rootless endpoint (M12-6).
 3. **Compose file storage (`stacksRoot`):** where HomeControl writes `compose.yaml`, `.env` (0600) and
    `homecontrol.json` for each project, one directory per project. HomeControl ownership is evidence-based on this
@@ -408,6 +449,7 @@ only through `.env`.
 |---|---|---|
 | M12-0 | This design, ADR 0017, decision record, `catalog/sources.json` | Owner review |
 | M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints; onboarding detect step | Debian 13 and Ubuntu 26.04 VM runs |
+| M12-2a | Install Docker from Docker's apt repository (fallback: distribution packages), including switching from `docker.io` | ADR 0014/0015 review; VM runs on clean Debian 13 and Ubuntu 26.04, on hosts with `docker.io`, and on a release without a Docker suite (fallback) |
 | M12-2 | Docker onboarding apply (presets, directories, proxy network); ownership and permission fixes, Tools → Fix permissions; Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
 | M12-3 | Networks manager | ADR 0011 review; VM runs |
 | M12-4 | Catalog schema, curated templates, CI sync job, signed index, host fetch timer | Index signature and schema tests; license review per imported source |

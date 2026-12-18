@@ -599,6 +599,13 @@ Recorded here:
   features". Every M12 phase pull request updates `docs/m12/UI-HANDOFF.md`: screens, the API calls and fields
   behind them, loading/empty/error/forbidden/unavailable states, confirmation flows, HCIS components to use, and
   what is not available yet.
+- Docker install source (owner): "add the docker apt repo as the primary source." Docker's apt repository is the
+  primary source for Docker Engine and Compose, distribution packages the fallback. Key verified 2026-12-18:
+  fingerprint `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88`, signing subkey
+  `D330 6A01 8370 199E 527A E799 7EA0 A9C3 F273 FCD8`; `trixie` and `resolute` `InRelease` good signatures. This is
+  the first approved third-party repository (ADR 0015) and authorizes package writes only for the Docker packages
+  listed in the M12 design ("Installing Docker"). It narrows the 2026-11-21 "packages stay out" rule for those
+  packages only.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
