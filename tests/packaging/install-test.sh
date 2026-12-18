@@ -66,6 +66,7 @@ case "$pkg" in
     check "net probe socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-net-probe.socket 2>/dev/null || true)"
     check "docker probe helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-docker-probe ] && echo 1 || echo 0) $([ -e /etc/homelab-control/docker-probe.enabled ] && echo 1 || echo 0)"
     check "docker probe marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/docker-probe.enabled)"
+    check "docker key shipped, pinned SHA-256" "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570 644 root:root" "$(sha256sum /usr/share/homelab-control/keys/docker.asc | cut -d' ' -f1) $(stat -c '%a %U:%G' /usr/share/homelab-control/keys/docker.asc)"
     check "docker probe socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-docker-probe.socket 2>/dev/null || true)"
     check "storage replace helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-storage-replace ] && echo 1 || echo 0) $([ -e /etc/homelab-control/storage-replace.enabled ] && echo 1 || echo 0)"
     check "storage replace socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-storage-replace.socket 2>/dev/null || true)" ;;

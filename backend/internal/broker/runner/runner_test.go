@@ -150,6 +150,8 @@ func TestAllowListedBinariesAreClosed(t *testing.T) {
 		// M4-1b (ADR 0008 Amendment 5, Proposed): read-only package managers.
 		"dpkg-query": true, "apt-cache": true, "apt": true, "apt-get": true, "apt-config": true, "rpm": true, "dnf": true, "zypper": true, "pacman": true,
 		"mkfs.ext4": true, "sfdisk": true,
+		// M12-2a (ADR 0008 Amendment 23, Proposed): only the docker-apt templates.
+		"systemd-run": true,
 	}
 	if len(allowlist) != len(want) {
 		t.Fatalf("allow-list changed (%d entries); new binaries need security review", len(allowlist))
@@ -190,6 +192,9 @@ func TestRootTemplatesAreClosed(t *testing.T) {
 		RootMkfsExt4:                 {"mkfs.ext4 -q -- /dev/disk/by-id/virtio-mmvtestdisk01", []string{"/dev/disk/by-id/virtio-mmvtestdisk01"}},
 		RootSfdiskGPT:                {"sfdisk --wipe=always --wipe-partitions=always -- /dev/disk/by-id/virtio-mmvtestdisk01", []string{"/dev/disk/by-id/virtio-mmvtestdisk01"}},
 		RootSfdiskJSON:               {"sfdisk --json -- /dev/disk/by-id/virtio-mmvtestdisk01", []string{"/dev/disk/by-id/virtio-mmvtestdisk01"}},
+		// M12-2a: apt-get as a transient unit, output to the journal.
+		RootDockerAptUpdate:  {"systemd-run --wait --quiet --collect --service-type=exec --unit=homelab-control-docker-apt.service --description=Homelab-Control-Docker-APT --property=RuntimeMaxSec=600 --setenv=DEBIAN_FRONTEND=noninteractive --setenv=APT_LISTCHANGES_FRONTEND=none --setenv=NEEDRESTART_MODE=l --setenv=LC_ALL=C.UTF-8 -- /usr/bin/apt-get -q -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 update", nil},
+		RootDockerAptInstall: {"systemd-run --wait --quiet --collect --service-type=exec --unit=homelab-control-docker-apt.service --description=Homelab-Control-Docker-APT --property=RuntimeMaxSec=1500 --setenv=DEBIAN_FRONTEND=noninteractive --setenv=APT_LISTCHANGES_FRONTEND=none --setenv=NEEDRESTART_MODE=l --setenv=LC_ALL=C.UTF-8 -- /usr/bin/apt-get -q -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300 -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install -- docker-ce=5:29.1.3-1~debian.13~trixie containerd.io=2.2.1-1~debian.13~trixie", []string{"docker-ce=5:29.1.3-1~debian.13~trixie", "containerd.io=2.2.1-1~debian.13~trixie"}},
 		// services.systemctl (owner 2026-11-21). File-level verbs do not reload PID 1.
 		RootSystemctlStartUnit:       {"systemctl --no-ask-password --job-mode=fail start -- demo.service", []string{"demo.service"}},
 		RootSystemctlStopUnit:        {"systemctl --no-ask-password --job-mode=fail stop -- demo.service", []string{"demo.service"}},
@@ -870,5 +875,50 @@ func TestRunAptConfigDumpExecutesOnlyDump(t *testing.T) {
 	res, err := r.RunAptConfigDump(context.Background())
 	if err != nil || strings.TrimSpace(string(res.Stdout)) != "dump" {
 		t.Fatalf("argv = %q, %v", res.Stdout, err)
+	}
+}
+
+// TestDockerAptTemplates pins the M12-2a rules: install takes only
+// name=version targets from the closed set, never an option, a bare name, a
+// path or an unknown package; neither template weakens APT's checks.
+func TestDockerAptTemplates(t *testing.T) {
+	bad := []string{"docker-ce", "-o=APT::Get::AllowUnauthenticated=1", "--allow-unauthenticated", "docker-ce=-1",
+		"nginx=1.0", "docker-ce=1.0 x", "docker-ce=../../x", "/tmp/x.deb", "runc=1.0", "docker-ce=$(id)", ""}
+	for _, b := range bad {
+		if _, err := RootArgv(RootDockerAptInstall, b); !errors.Is(err, ErrBadArg) {
+			t.Errorf("install accepted %q: %v", b, err)
+		}
+	}
+	nine := make([]string, 9)
+	for i := range nine {
+		nine[i] = "docker-ce=1.0"
+	}
+	if _, err := RootArgv(RootDockerAptInstall, nine...); !errors.Is(err, ErrBadArg) {
+		t.Error("install accepted 9 targets")
+	}
+	if _, err := RootArgv(RootDockerAptUpdate, "docker-ce=1.0"); !errors.Is(err, ErrBadArg) {
+		t.Error("update accepted a target")
+	}
+	for _, id := range []RootTemplate{RootDockerAptUpdate, RootDockerAptInstall} {
+		for _, a := range rootTemplates[id].argv {
+			l := strings.ToLower(a)
+			for _, f := range []string{"allow-unauthenticated", "allow-downgrades", "allow-remove-essential", "allow-change-held", "trusted", "allowinsecure", "force-yes", "--force-all", "/bin/sh", "bash"} {
+				if strings.Contains(l, f) {
+					t.Errorf("%s contains %q", id, a)
+				}
+			}
+		}
+	}
+	r := &Runner{paths: map[string]string{"systemd-run": "/bin/true"}}
+	if _, err := r.Run(context.Background(), "systemd-run", "--version"); !errors.Is(err, ErrNotAllowed) {
+		t.Errorf("systemd-run must not be reachable through Run: %v", err)
+	}
+	if _, err := DockerAptSimulationArgv([]string{"docker-ce", "docker-ce=1.0"}); err != nil {
+		t.Errorf("simulation of a name and a name=version: %v", err)
+	}
+	for _, b := range [][]string{nil, {"nginx"}, {"-s"}, {"docker-ce", "--allow-unauthenticated"}} {
+		if _, err := DockerAptSimulationArgv(b); !errors.Is(err, ErrBadArg) {
+			t.Errorf("simulation accepted %q", b)
+		}
 	}
 }

@@ -711,3 +711,39 @@ ADR 0011 review.
   keeps `internal/dockerinfo` a pure model package, and fails if `hc-api`, `hlctl` or `hc-broker` link
   `internal/dockerprobe`. The helper may not link broker packages; the op registry and admission tables list
   the three ops.
+
+## Amendment 23 (2026-12-18, M12-2a, Proposed): install Docker through closed apt-get templates
+
+The owner authorized M12-2a implementation and isolated testing on 2026-12-18 ("M12-2/2a and then the cleanup
+pass"; the design is ADR 0017 item 9). Acceptance, merge and production activation stay separate owner
+decisions. Nothing here authorizes any other package, repository or apt action.
+
+- **Why systemd-run:** the broker's sandbox (`PrivateNetwork=yes`, `ProtectSystem=strict`, two capabilities)
+  cannot run `apt-get update` or `install`. Instead of widening it, two closed root templates start apt-get as a
+  transient unit, `homelab-control-docker-apt.service`:
+  `systemd-run --wait --quiet --collect --service-type=exec --unit=homelab-control-docker-apt.service
+  --description=Homelab-Control-Docker-APT --property=RuntimeMaxSec=N --setenv=DEBIAN_FRONTEND=noninteractive
+  --setenv=APT_LISTCHANGES_FRONTEND=none --setenv=NEEDRESTART_MODE=l --setenv=LC_ALL=C.UTF-8 --
+  /usr/bin/apt-get -q -o Dpkg::Use-Pty=0 -o DPkg::Lock::Timeout=300` followed by `update` (`docker-apt.update`, 600 s) or
+  `-y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold install -- <name=version>...`
+  (`docker-apt.install`, 1500 s, at most 8 targets, each one of the five Docker packages or the distribution's
+  `docker.io`/Compose package with a strict version grammar). The fixed unit name makes a second run fail
+  instead of running twice. Output goes to the journal, not a pipe, so a broker timeout cannot kill apt with
+  SIGPIPE mid-install; a timeout is reported as `uncertain`.
+- **Runner:** `systemd-run` joins the allowlist (`/usr/bin/systemd-run`, `/bin/systemd-run`); `RunWithGroups`
+  refuses it. Simulation (`apt-get --simulate install -- <targets>`) and `apt-cache policy` run unprivileged
+  with no network.
+- **Files:** the key and `docker.sources` are written by the existing opt-in `hc-apt-apply` helper (new
+  closed action `docker.source`, no fields besides the action). It refuses unless the release has a verified
+  Docker suite, the shipped key `/usr/share/homelab-control/keys/docker.asc` matches the pinned SHA-256 and
+  fingerprint, and neither `docker.sources` nor `docker.list` exists. An existing `/etc/apt/keyrings/docker.asc`
+  is reused only if it is root-owned and holds exactly the pinned key. The AppArmor profile gains those paths
+  only. No new helper, unit or socket.
+- **Ops:** `docker.install.status` (docker.read, unprivileged exec), `docker.install.source.plan`/`.apply`,
+  `docker.install.packages.plan`/`.apply` (docker.install, known and never default). Applies are
+  `disruptive` (password re-entry within 5 minutes), take the `docker-install` lock, journal the intent before
+  any write and re-check the host's state digest (release, source files, keyring and, for packages, the installed
+  versions and the simulated transaction) against the plan.
+- **Guards:** `TestRootExecConfined` lists `ops/dockerinstall.go` and the two template names;
+  `TestDockerAptTemplateConfined` keeps the templates and the simulation runner to `runner.go`, `ops.go` and
+  `ops/dockerinstall.go`; the runner snapshot pins both argv lines.

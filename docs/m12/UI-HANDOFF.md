@@ -5,7 +5,7 @@
 
 The owner asked (2026-12-18) that the Docker web UI be designed and built separately ("I will let claude design
 handle that"), with hints left here so the screens match the backend. This file is that brief. It covers what
-**exists now (M12-1, read-only)** and marks every later feature as **not available yet**. Do not build controls for
+**exists now (M12-1, read-only; M12-2a, installing Docker)** and marks every later feature as **not available yet**. Do not build controls for
 features that are not available. Where a later phase is shown at all, show it as a disabled, labelled affordance
 only if the owner asks for one.
 
@@ -165,6 +165,62 @@ From `/docker/onboarding/detect` (`DockerDetect` inside `detect`):
 - `containersScanned` belongs in small print: "Checked the settings of N containers (only PUID, PGID, TZ and
   UMASK are read)."
 - The "Continue" button to step 2 is disabled with "Saving presets is not available yet."
+
+## Screen: Install Docker (`/docker/install`)
+
+M12-2a (implemented, awaiting acceptance). Installs Docker from Docker's apt repository, or the distribution's
+packages as the fallback, as two planned and confirmed steps. Field names in these responses are snake_case like
+the other plan/apply APIs (`step_up_required`, `expires_at`), not camelCase like the M12-1 views.
+
+| API | Scope | Returns |
+|---|---|---|
+| `GET /api/v1/docker/install` | `docker.read` | `DockerInstallStatus` |
+| `POST /api/v1/docker/install/source/plan` `{source}` | `docker.install` | `DockerInstallSourcePlan` |
+| `POST /api/v1/docker/install/source/apply` `{source, token}` | `docker.install` + password re-entry | `DockerInstallOutcome` |
+| `POST /api/v1/docker/install/packages/plan` `{source}` | `docker.install` | `DockerInstallPackagesPlan` |
+| `POST /api/v1/docker/install/packages/apply` `{source, targets, token, confirm?}` | `docker.install` + password re-entry | `DockerInstallOutcome` |
+
+`source` is `"docker"` (Docker's repository) or `"distro"` (fallback). `docker.install` is not a default scope and
+does not include `docker.read`; an installer needs both. The onboarding detect step's "Install" hint links here.
+
+**Status card.** Show `distro` (id, codename, arch), `engine` and `compose` (`docker-ce`, `docker.io` or `none`),
+the installed versions, the source state and `shipped_key.fingerprint` grouped in fours (mono). Then one primary
+action from `next`:
+
+| `next` | Primary action | Notes |
+|---|---|---|
+| `none` | none; "Docker and Compose are installed" | If `alternatives` contains `switch-docker`, offer a secondary "Switch to Docker's packages" that starts at the source step |
+| `source-docker` | "Add Docker's repository" (source plan, `docker`) | When `source.state` is `matching`, the label is "Refresh package lists"; the plan shows the file as `reuse` |
+| `install-docker` | "Install Docker" (packages plan, `docker`) | |
+| `switch-docker` | "Switch to Docker's packages" (packages plan, `docker`) | Only reached as an alternative |
+| `install-distro` | "Install the distribution's Docker" (source `distro`: refresh, then packages) | Shown when `docker_suite` is false or the operator picks the fallback; also offer it as a secondary action when `alternatives` contains it |
+| `blocked` | none | `Alert` (critical) with each `notes[]` line and, for `source.state: "mismatch"`, a table of `source.entries` (file, URIs, suites, components, signed_by) and `source.reasons[]`. Say "HomeControl does not change this file." |
+
+`apt_helper: "disabled"` means the source step cannot write files: show a `Banner` with
+`systemctl enable --now homelab-control-apt-apply.socket` (copyable) and the `/etc/homelab-control/apt-apply.enabled`
+flag. `candidates[]` and `candidates_note` feed a small "Available versions" table.
+
+**Source plan review** (`OperationPreview`, planned). List `files[]` (`create` or `reuse`, path, mode) with the
+deb822 `content` in a mono block, the key fingerprint, the `refresh` command, `effect` and `consequences[]`.
+Confirm opens the password re-entry dialog (`step_up_required` is always true), then calls apply with the token.
+Count down to `expires_at` (120 s) and offer "Review again" when it lapses (HTTP 409).
+
+**Package plan review.** A table of `changes[]` (action pill, package, old → new version, `release` = the source
+it comes from). `removals[]` get their own critical-tone list. When `typed_confirmation` is present (the switch from
+`docker.io`), the confirm button stays disabled until the user types it exactly (`switch to docker-ce`), and the
+dialog says: the Docker daemon restarts, running containers stop and start again by their restart policies,
+images, containers and volumes in `/var/lib/docker` are kept, and there is no automatic rollback. Send `targets`
+back unchanged.
+
+**Running.** Apply can take several minutes (the server allows 30). Show an indeterminate `LoadingState` with
+"Installing — do not close this page" and the log unit name from the outcome
+(`journalctl -u homelab-control-docker-apt.service`). Do not retry automatically.
+
+**Outcome.** `outcome` is `succeeded`, `failed` or `uncertain`; list `steps[]` with a check or cross and `detail`,
+`installed[]` versions and `docker_service`. On `uncertain` or HTTP 502 `outcome_unknown`, say the step may or may
+not have run and reload the status before offering anything else. Errors: 400 wrong or missing typed confirmation
+or a changed target list; 403 missing scope or password re-entry; 409 plan expired, already used, or the host
+changed since the plan ("Review again"); 503 broker, journal or audit unavailable.
 
 ## Wording and accessibility
 

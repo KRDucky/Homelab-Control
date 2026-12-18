@@ -72,6 +72,7 @@ store built from curated, imported and linked third-party sources.
    fallback. Written as one deb822 source with `Signed-By:` its own keyring, under ADR 0014 transaction rules; it is
    the first source enrolled under ADR 0015 and authorizes no other repository or package. Rootless setup uses
    `docker-ce-rootless-extras` from it; never `curl | sh`.
+   *Implemented in M12-2a (2026-12-18, awaiting acceptance): ADR 0014 and 0015 Amendment 1, ADR 0008 Amendment 23.*
 10. **GPUs** (owner 2026-12-18). Read-only GPU detection; install plans for NVIDIA drivers from the distribution
     archive and the NVIDIA Container Toolkit from NVIDIA's repository (key `C95B321B61E88C1809C4F759DDCAE044F796ECB0`,
     shipped and pinned, `stable` only), with `nvidia-ctk` merging `daemon.json`; AMD and Intel use in-kernel drivers

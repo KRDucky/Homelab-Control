@@ -27,7 +27,7 @@ func TestRegistryIsClosed(t *testing.T) {
 			t.Fatalf("M11 module %d: %+v (new modules need review)", i, got)
 		}
 	}
-	if d := all[15]; d.ID != "docker" || d.APIPrefix != "/api/v1/docker" || d.OpPrefix != "docker." || d.Path != "/docker" || len(d.Scopes) != 1 || d.Scopes[0] != "docker.read" {
+	if d := all[15]; d.ID != "docker" || d.APIPrefix != "/api/v1/docker" || d.OpPrefix != "docker." || d.Path != "/docker" || len(d.Scopes) != 2 || d.Scopes[0] != "docker.read" || d.Scopes[1] != "docker.install" {
 		t.Fatalf("M12-1 docker module: %+v (new modules need review)", d)
 	}
 	if ForOp("docker.inventory") != "docker" || ForRoute("/api/v1/docker/endpoints") != "docker" {

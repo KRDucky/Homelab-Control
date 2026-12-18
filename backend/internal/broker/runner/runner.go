@@ -32,6 +32,7 @@ import (
 	"syscall"
 	"time"
 
+	"homelab-control/backend/internal/dockerinstall"
 	"homelab-control/backend/internal/hostinfo"
 )
 
@@ -59,6 +60,10 @@ var allowlist = map[string][]string{
 	"mkfs.ext4": {"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"},
 	// storage.partition.apply is the only caller. GPT script on stdin.
 	"sfdisk": {"/usr/sbin/sfdisk", "/usr/bin/sfdisk", "/sbin/sfdisk"},
+	// M12-2a (ADR 0008 Amendment 23, Proposed): only the two closed Docker
+	// APT templates below. apt-get cannot run inside the broker's sandbox (no
+	// network, read-only /usr), so systemd starts it as a transient unit.
+	"systemd-run": {"/usr/bin/systemd-run", "/bin/systemd-run"},
 }
 
 // argRE limits fixed arguments to a conservative character set; arguments
@@ -163,6 +168,40 @@ const (
 	RootSystemctlAddRequires     RootTemplate = "systemctl.add-requires"
 	RootSystemctlEdit            RootTemplate = "systemctl.edit"
 )
+
+// The root templates of M12-2a (ADR 0008 Amendment 23, Proposed; owner
+// 2026-12-18 "add the docker apt repo as the primary source"). apt-get runs as
+// the transient unit homelab-control-docker-apt.service through systemd-run,
+// outside the broker's sandbox; its output goes to the journal, never through
+// a pipe the broker could close mid-install. The fixed unit name means a
+// second run cannot start while one is active. apt's signature checks are not
+// touched: no --allow-unauthenticated, no --allow-downgrades, no trusted=yes.
+// docker-apt.install takes only dockerinstall.ValidTarget arguments
+// ("name=version" from the closed Docker and distribution package set).
+const (
+	RootDockerAptUpdate  RootTemplate = "docker-apt.update"
+	RootDockerAptInstall RootTemplate = "docker-apt.install"
+)
+
+// dockerAptRun is the fixed systemd-run prefix of both Docker APT templates.
+func dockerAptRun(runtimeMax string) []string {
+	return []string{"--wait", "--quiet", "--collect", "--service-type=exec",
+		"--unit=" + dockerinstall.LogUnit, "--description=Homelab-Control-Docker-APT",
+		"--property=RuntimeMaxSec=" + runtimeMax,
+		"--setenv=DEBIAN_FRONTEND=noninteractive", "--setenv=APT_LISTCHANGES_FRONTEND=none",
+		"--setenv=NEEDRESTART_MODE=l", "--setenv=LC_ALL=C.UTF-8",
+		"--", "/usr/bin/apt-get", "-q", "-o", "Dpkg::Use-Pty=0", "-o", "DPkg::Lock::Timeout=300"}
+}
+
+// DockerAptUpdateArgv and DockerAptInstallPrefix are the exact argvs, for the
+// plan the operator confirms and for the snapshot test.
+func DockerAptUpdateArgv() []string { return append(dockerAptRun("600"), "update") }
+
+// DockerAptInstallPrefix is the install argv before the targets.
+func DockerAptInstallPrefix() []string {
+	return append(dockerAptRun("1500"), "-y", "-o", "Dpkg::Options::=--force-confdef",
+		"-o", "Dpkg::Options::=--force-confold", "install", "--")
+}
 
 // managerShowProperties are the manager's unit-load timestamps: realtime
 // (printed in UTC with microseconds) and monotonic. UnitsLoadTimestamp
@@ -289,6 +328,10 @@ var rootTemplates = map[RootTemplate]rootTemplate{
 	RootSfdiskGPT: {"sfdisk", []string{"--wipe=always", "--wipe-partitions=always", "--"}, validWholeDiskByID, 1},
 	// Read-only: prints the partition table as JSON. Read-back after sfdisk.gpt.
 	RootSfdiskJSON: {"sfdisk", []string{"--json", "--"}, validWholeDiskByID, 1},
+	// M12-2a: Docker's or the distribution's Docker packages. Update takes no
+	// target; install takes up to 8 "name=version" targets after "--".
+	RootDockerAptUpdate:  {"systemd-run", DockerAptUpdateArgv(), nil, 0},
+	RootDockerAptInstall: {"systemd-run", DockerAptInstallPrefix(), dockerinstall.ValidTarget, 8},
 	// services.systemctl. Job-mode verbs queue one job and fail if another is
 	// already queued. File-level verbs pass --no-reload so they do not reload
 	// PID 1; daemon-reload is its own template. No --now, --force, --runtime,
@@ -486,8 +529,9 @@ func (r *Runner) Run(ctx context.Context, name string, args ...string) (Result, 
 // (still the unprivileged service uid/gid; never root).
 func (r *Runner) RunWithGroups(ctx context.Context, groups []uint32, name string, args ...string) (Result, error) {
 	// APT is intentionally excluded from the general-purpose runner API.
-	// Its only permitted uses are RunAptSimulation and RunAptConfigDump.
-	if name == "apt-get" || name == "apt-config" {
+	// Its only permitted uses are RunAptSimulation, RunDockerAptSimulation
+	// and RunAptConfigDump. systemd-run is only the two Docker APT templates.
+	if name == "apt-get" || name == "apt-config" || name == "systemd-run" {
 		return Result{}, ErrNotAllowed
 	}
 	for _, g := range groups {
@@ -778,6 +822,37 @@ var aptSimulationPackageRE = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]{0,127}(?::
 // The service identity, replaced environment, timeout and output cap apply.
 func (r *Runner) RunAptSimulation(ctx context.Context, action, pkg string) (Result, error) {
 	argv, err := AptSimulationArgv(action, pkg)
+	if err != nil {
+		return Result{}, err
+	}
+	path, ok := r.paths["apt-get"]
+	if !ok {
+		return Result{}, os.ErrNotExist
+	}
+	if err := checkBinary(path, r.skipOwnerCheck); err != nil {
+		return Result{}, err
+	}
+	return r.exec(ctx, path, argv, &syscall.Credential{Uid: r.identity.UID, Gid: r.identity.GID}, nil)
+}
+
+// DockerAptSimulationArgv is the unprivileged simulation of the exact
+// install docker-apt.install would run: same targets, APT's default
+// resolver settings. It never downloads or changes anything.
+func DockerAptSimulationArgv(targets []string) ([]string, error) {
+	if len(targets) == 0 || len(targets) > 8 {
+		return nil, ErrBadArg
+	}
+	for _, t := range targets {
+		if !dockerinstall.ValidTarget(t) && !dockerinstall.ValidPackageName(t) {
+			return nil, ErrBadArg
+		}
+	}
+	return append([]string{"--simulate", "install", "--"}, targets...), nil
+}
+
+// RunDockerAptSimulation runs DockerAptSimulationArgv as the service user.
+func (r *Runner) RunDockerAptSimulation(ctx context.Context, targets []string) (Result, error) {
+	argv, err := DockerAptSimulationArgv(targets)
 	if err != nil {
 		return Result{}, err
 	}

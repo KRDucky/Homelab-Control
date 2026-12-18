@@ -37,6 +37,14 @@ profile hc-apt-apply /usr/lib/homelab-control/hc-apt-apply flags=(enforce) {
   /etc/apt/sources.list.d/ r,
   /etc/apt/sources.list.d/{debian,ubuntu}.sources rw,
   /etc/apt/sources.list.d/{debian,ubuntu}.sources.hc-tmp rw,
+  # M12-2a: Docker's pinned keyring and source, only when they are absent.
+  /usr/share/homelab-control/keys/docker.asc r,
+  /etc/apt/keyrings/ rw,
+  /etc/apt/keyrings/docker.asc rw,
+  /etc/apt/keyrings/docker.asc.hc-tmp rw,
+  /etc/apt/sources.list.d/docker.sources rw,
+  /etc/apt/sources.list.d/docker.sources.hc-tmp rw,
+  /etc/apt/sources.list.d/docker.list r,
 
   /var/lib/homelab-control-apt-apply/ rw,
   /var/lib/homelab-control-apt-apply/backups/ rw,

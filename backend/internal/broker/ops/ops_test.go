@@ -94,6 +94,13 @@ func TestRegistryIsClosed(t *testing.T) {
 		"docker.endpoints.list":    {PrivNone, "docker.read", ""},
 		"docker.inventory":         {PrivNone, "docker.read", ""},
 		"docker.onboarding.detect": {PrivNone, "docker.read", ""},
+		// M12-2a (ADR 0008 Amendment 23, Proposed): install Docker. Status is
+		// a read; the writes need docker.install, which nothing grants by default.
+		"docker.install.status":         {PrivUnprivilegedExec, "docker.read", ""},
+		"docker.install.source.plan":    {PrivNone, "docker.install", "plan"},
+		"docker.install.source.apply":   {PrivRootExec, "docker.install", "apply"},
+		"docker.install.packages.plan":  {PrivUnprivilegedExec, "docker.install", "plan"},
+		"docker.install.packages.apply": {PrivRootExec, "docker.install", "apply"},
 		// ext4 format: destructive, not granted by ext4.read.
 		"ext4.format.plan":        {PrivRootRead, "ext4.format", "plan"},
 		"ext4.format.apply":       {PrivRootExec, "ext4.format", "apply"},
@@ -118,7 +125,7 @@ func TestRegistryIsClosed(t *testing.T) {
 		phase := ""
 		if op.Write != nil {
 			phase = op.Write.Phase
-			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "ext4-format:<identity>+ext4-format-dev:<rdev>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-partition:<identity>+ext4-format-dev:<rdev>", "storage.replace": "storage-replace:<technology>:<target>"}[strings.TrimSuffix(strings.TrimSuffix(name, ".plan"), ".apply")]
+			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "ext4-format:<identity>+ext4-format-dev:<rdev>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-partition:<identity>+ext4-format-dev:<rdev>", "storage.replace": "storage-replace:<technology>:<target>", "docker.install.source": "docker-install", "docker.install.packages": "docker-install"}[strings.TrimSuffix(strings.TrimSuffix(name, ".plan"), ".apply")]
 			if op.Write.LockDomain != wantLock || len(op.Write.Risks) == 0 || op.AuditArgs == nil {
 				t.Errorf("%s: incomplete write spec %+v", name, op.Write)
 			}
@@ -188,6 +195,19 @@ func TestRegistryIsClosed(t *testing.T) {
 	}
 	if reg["ext4.format.plan"].Scope != "ext4.format" || reg["ext4.format.apply"].Scope != "ext4.format" {
 		t.Error("ext4 format must require ext4.format, never ext4.read")
+	}
+	got = reg["docker.install.source.apply"].Write.Templates
+	if fmt.Sprint(got) != "[docker-apt.update]" {
+		t.Errorf("docker source apply templates: %v", got)
+	}
+	got = reg["docker.install.packages.apply"].Write.Templates
+	if fmt.Sprint(got) != "[docker-apt.install systemctl.show]" {
+		t.Errorf("docker packages apply templates: %v", got)
+	}
+	for _, n := range []string{"docker.install.source.plan", "docker.install.source.apply", "docker.install.packages.plan", "docker.install.packages.apply"} {
+		if fmt.Sprint(reg[n].Write.Risks) != "[disruptive]" || reg[n].Scope != "docker.install" {
+			t.Errorf("%s must be disruptive (step-up) and need docker.install", n)
+		}
 	}
 	got = reg["storage.partition.apply"].Write.Templates
 	if fmt.Sprint(got) != "[sfdisk.gpt]" {
@@ -340,57 +360,62 @@ func TestShowPropertiesMatchRunner(t *testing.T) {
 
 func TestAdmissionClasses(t *testing.T) {
 	want := map[string]AdmissionClass{
-		"broker.info":                AdmissionInfo,
-		"hardware.dmi.identity":      AdmissionSystemRead,
-		"services.systemd.list":      AdmissionServicesRead,
-		"services.unit.logs":         AdmissionServicesRead,
-		"services.unit.plan":         AdmissionControlPlan,
-		"services.unit.apply":        AdmissionControlApply,
-		"services.timers.list":       AdmissionServicesRead,
-		"services.sockets.list":      AdmissionServicesRead,
-		"services.unit.detail":       AdmissionServicesRead,
-		"services.unit.contents":     AdmissionServicesRead,
-		"services.enablement.plan":   AdmissionControlPlan,
-		"services.enablement.apply":  AdmissionControlApply,
-		"services.systemctl.plan":    AdmissionControlPlan,
-		"services.systemctl.apply":   AdmissionControlApply,
-		"operations.journal.list":    AdmissionSystemRead,
-		"host.settings.plan":         AdmissionControlPlan,
-		"host.settings.apply":        AdmissionControlApply,
-		"packages.installed":         AdmissionPackages,
-		"packages.updates":           AdmissionPackages,
-		"packages.sources":           AdmissionPackages,
-		"packages.search":            AdmissionPackages,
-		"packages.simulation":        AdmissionPackages,
-		"mergerfs.snapraid.status":   AdmissionServicesRead,
-		"mergerfs.pool.plan":         AdmissionControlPlan,
-		"mergerfs.pool.apply":        AdmissionControlApply,
-		"storage.replace.plan":       AdmissionControlPlan,
-		"storage.replace.apply":      AdmissionControlApply,
-		"mergerfs.maintain.plan":     AdmissionControlPlan,
-		"mergerfs.maintain.apply":    AdmissionControlApply,
-		"storage.probe":              AdmissionProbe,
-		"zfs.status":                 AdmissionSystemRead,
-		"btrfs.status":               AdmissionSystemRead,
-		"mdadm.status":               AdmissionSystemRead,
-		"lvm.status":                 AdmissionSystemRead,
-		"ext4.status":                AdmissionSystemRead,
-		"xfs.status":                 AdmissionSystemRead,
-		"ext4.format.plan":           AdmissionControlPlan,
-		"ext4.format.apply":          AdmissionControlApply,
-		"storage.partition.plan":     AdmissionControlPlan,
-		"storage.partition.apply":    AdmissionControlApply,
-		"network.ports.list":         AdmissionSystemRead,
-		"network.firewall.config":    AdmissionSystemRead,
-		"docker.endpoints.list":      AdmissionSystemRead,
-		"docker.inventory":           AdmissionServicesRead,
-		"docker.onboarding.detect":   AdmissionServicesRead,
-		"packages.aptconfig.read":    AdmissionPackages,
-		"packages.aptconfig.plan":    AdmissionControlPlan,
-		"packages.aptconfig.apply":   AdmissionControlApply,
-		"packages.mirrors.inventory": AdmissionPackages,
-		"packages.mirror.plan":       AdmissionControlPlan,
-		"packages.mirror.apply":      AdmissionControlApply,
+		"broker.info":                   AdmissionInfo,
+		"hardware.dmi.identity":         AdmissionSystemRead,
+		"services.systemd.list":         AdmissionServicesRead,
+		"services.unit.logs":            AdmissionServicesRead,
+		"services.unit.plan":            AdmissionControlPlan,
+		"services.unit.apply":           AdmissionControlApply,
+		"services.timers.list":          AdmissionServicesRead,
+		"services.sockets.list":         AdmissionServicesRead,
+		"services.unit.detail":          AdmissionServicesRead,
+		"services.unit.contents":        AdmissionServicesRead,
+		"services.enablement.plan":      AdmissionControlPlan,
+		"services.enablement.apply":     AdmissionControlApply,
+		"services.systemctl.plan":       AdmissionControlPlan,
+		"services.systemctl.apply":      AdmissionControlApply,
+		"operations.journal.list":       AdmissionSystemRead,
+		"host.settings.plan":            AdmissionControlPlan,
+		"host.settings.apply":           AdmissionControlApply,
+		"packages.installed":            AdmissionPackages,
+		"packages.updates":              AdmissionPackages,
+		"packages.sources":              AdmissionPackages,
+		"packages.search":               AdmissionPackages,
+		"packages.simulation":           AdmissionPackages,
+		"mergerfs.snapraid.status":      AdmissionServicesRead,
+		"mergerfs.pool.plan":            AdmissionControlPlan,
+		"mergerfs.pool.apply":           AdmissionControlApply,
+		"storage.replace.plan":          AdmissionControlPlan,
+		"storage.replace.apply":         AdmissionControlApply,
+		"mergerfs.maintain.plan":        AdmissionControlPlan,
+		"mergerfs.maintain.apply":       AdmissionControlApply,
+		"storage.probe":                 AdmissionProbe,
+		"zfs.status":                    AdmissionSystemRead,
+		"btrfs.status":                  AdmissionSystemRead,
+		"mdadm.status":                  AdmissionSystemRead,
+		"lvm.status":                    AdmissionSystemRead,
+		"ext4.status":                   AdmissionSystemRead,
+		"xfs.status":                    AdmissionSystemRead,
+		"ext4.format.plan":              AdmissionControlPlan,
+		"ext4.format.apply":             AdmissionControlApply,
+		"storage.partition.plan":        AdmissionControlPlan,
+		"storage.partition.apply":       AdmissionControlApply,
+		"network.ports.list":            AdmissionSystemRead,
+		"network.firewall.config":       AdmissionSystemRead,
+		"docker.endpoints.list":         AdmissionSystemRead,
+		"docker.inventory":              AdmissionServicesRead,
+		"docker.onboarding.detect":      AdmissionServicesRead,
+		"docker.install.status":         AdmissionPackages,
+		"docker.install.source.plan":    AdmissionControlPlan,
+		"docker.install.source.apply":   AdmissionControlApply,
+		"docker.install.packages.plan":  AdmissionControlPlan,
+		"docker.install.packages.apply": AdmissionControlApply,
+		"packages.aptconfig.read":       AdmissionPackages,
+		"packages.aptconfig.plan":       AdmissionControlPlan,
+		"packages.aptconfig.apply":      AdmissionControlApply,
+		"packages.mirrors.inventory":    AdmissionPackages,
+		"packages.mirror.plan":          AdmissionControlPlan,
+		"packages.mirror.apply":         AdmissionControlApply,
 	}
 	reg := Registry()
 	if len(reg) != len(want) {

@@ -38,3 +38,12 @@ path = ["docs/evidence/m2/m2-3/probes/*.out"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 The Homelab Control Authors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# Docker's APT repository signing key (M12-2a), shipped unchanged as published at
+# https://download.docker.com/linux/{debian,ubuntu}/gpg and pinned by fingerprint and SHA-256
+# in backend/internal/dockerinstall/key.go. It is Docker's public key, not Homelab Control code.
+[[annotations]]
+path = ["packaging/common/keys/docker.asc"]
+precedence = "override"
+SPDX-FileCopyrightText = "Docker, Inc."
+SPDX-License-Identifier = "LicenseRef-Docker-public-key"

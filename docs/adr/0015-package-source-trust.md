@@ -31,3 +31,23 @@ The read-only Software Center lists configured package sources with `signed` and
 ## Open decisions
 
 Owner must decide which vendor trust anchors and distro/version pairs are acceptable for the first safe transaction, whether any third-party repository can be eligible, how offline cache freshness is defined, and how key rotations are handled. No automatic enrollment is permitted by this proposal.
+
+## Amendment 1 (2026-12-18, M12-2a, owner-authorized for implementation and isolated testing): Docker's repository
+
+Docker's apt repository is the first enrolled third-party source, by owner decision (2026-12-18, ADR 0017
+item 9). Only this source:
+
+- **Trust anchor:** key `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88` with signing subkey
+  `D330 6A01 8370 199E 527A E799 7EA0 A9C3 F273 FCD8`, shipped in the package at
+  `/usr/share/homelab-control/keys/docker.asc` and pinned by file SHA-256 and fingerprint in the code. Nothing is
+  downloaded to decide trust; the key is checked before any write.
+- **Source:** one deb822 `/etc/apt/sources.list.d/docker.sources`, `Types: deb`, URI
+  `https://download.docker.com/linux/<debian|ubuntu>`, the host's codename (only suites verified to exist,
+  listed in `backend/internal/dockerinstall/sources.go` with the date checked), `Components: stable`, the host's
+  architecture, `Signed-By: /etc/apt/keyrings/docker.asc`. Never `trusted=yes`; APT's signature checks stay on.
+- **Existing sources:** a `docker.sources` or `docker.list` with the same URI, suite, component and a keyring
+  that holds exactly the pinned key is reused unchanged. Any other entry naming `download.docker.com` (another
+  key, suite, component, file name, disabled or `deb-src`) stops the plan and is shown; it is never
+  overwritten. Without a verified suite the fallback is the distribution's packages.
+
+No add-source or key-import operation exists for any other repository.

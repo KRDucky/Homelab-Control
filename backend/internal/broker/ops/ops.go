@@ -104,6 +104,14 @@ type Env struct {
 	AptApply func(ctx context.Context, req aptapply.Request) (aptapply.Result, error)
 	// AptConfigDump overrides `apt-config dump` in tests (stdout).
 	AptConfigDump func(ctx context.Context) (string, error)
+	// M12-2a test overrides. Production leaves them empty: the Debian
+	// architecture comes from the broker binary, apt-cache policy and the
+	// install simulation run unprivileged through Runner, and the two Docker
+	// APT templates run through RootExec.
+	DockerArch        string
+	DockerAptPolicy   func(ctx context.Context, names []string) (string, error)
+	DockerAptSimulate func(ctx context.Context, targets []string) (string, error)
+	DockerAptRoot     func(ctx context.Context, t runner.RootTemplate, targets []string) (runner.Result, error)
 	// Actor is the caller as asserted by hc-api (per-call copy).
 	Actor proto.Actor
 	// Modules is the administrator's module setting (zero value: all enabled).
@@ -375,6 +383,32 @@ func Registry() map[string]Op {
 			Handle:      dockerInventory, AuditArgs: dockerInventoryAuditArgs},
 		{Name: "docker.onboarding.detect", Scope: "docker.read", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
 			Description: "Docker onboarding detect step: installed components, reachable daemons, existing Compose projects and suggested presets (appdata and stacks roots, PUID/PGID/TZ/UMASK, proxy networks). Changes nothing", Handle: dockerOnboardingDetect},
+		// M12-2a (owner 2026-12-18; ADR 0017 item 9, ADR 0014/0015 first use,
+		// ADR 0008 Amendment 23, Proposed): install Docker from Docker's apt
+		// repository or the distribution. Status is a read; the source and
+		// package steps are disruptive plan/apply pairs with step-up. Key and
+		// source files go through hc-apt-apply; apt-get runs only as the two
+		// closed docker-apt templates.
+		{Name: "docker.install.status", Scope: "docker.read", Privilege: PrivUnprivilegedExec, Timeout: 30 * time.Second, Admission: AdmissionPackages,
+			Description: "Docker install status: release, shipped key check, Docker source files, installed Docker packages, candidates and the recommended next step. Changes nothing", Handle: dockerInstallStatus},
+		{Name: "docker.install.source.plan", Scope: "docker.install", Privilege: PrivNone, Timeout: 15 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review adding (or reusing) Docker's apt source with the pinned key and refreshing the package lists, or only refreshing them for the distribution's packages (args: source)",
+			Handle:      dockerSourcePlan, AuditArgs: dockerSourceAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDisruptive}, LockDomain: dockerInstallLock}},
+		{Name: "docker.install.source.apply", Scope: "docker.install", Privilege: PrivRootExec, Timeout: 12 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Write Docker's keyring and docker.sources through hc-apt-apply when absent, then apt-get update as a transient unit (args: source, token; password re-entry)",
+			Handle:      dockerSourceApply, AuditArgs: dockerSourceAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDisruptive}, LockDomain: dockerInstallLock,
+				Templates: []runner.RootTemplate{runner.RootDockerAptUpdate}}},
+		{Name: "docker.install.packages.plan", Scope: "docker.install", Privilege: PrivUnprivilegedExec, Timeout: 60 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review installing Docker's or the distribution's Docker packages from APT's own simulation, bound to candidate versions and origins (args: source)",
+			Handle:      dockerPackagesPlan, AuditArgs: dockerPackagesAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDisruptive}, LockDomain: dockerInstallLock}},
+		{Name: "docker.install.packages.apply", Scope: "docker.install", Privilege: PrivRootExec, Timeout: 28 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Re-simulate, then install the reviewed name=version targets with apt-get as a transient unit and verify them in dpkg's status (args: source, targets, token, confirm; password re-entry)",
+			Handle:      dockerPackagesApply, AuditArgs: dockerPackagesAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDisruptive}, LockDomain: dockerInstallLock,
+				Templates: []runner.RootTemplate{runner.RootDockerAptInstall, runner.RootSystemctlShow}}},
 		// ext4 format (owner 2026-11-23): the closed mkfs.ext4 template is
 		// this pair's apply, and only this pair's apply. Quiet, one by-id
 		// target, no -F. ext4.read does not grant it. The main broker unit

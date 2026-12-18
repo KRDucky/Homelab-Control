@@ -4,7 +4,9 @@
 # One request per connection. The helper writes only
 # /etc/apt/apt.conf.d/60homelab-control, the archive URI of
 # /etc/apt/sources.list or /etc/apt/sources.list.d/{debian,ubuntu}.sources,
-# and backups under /var/lib/homelab-control-apt-apply. It runs no programs and
+# backups under /var/lib/homelab-control-apt-apply, and (M12-2a) Docker's
+# pinned /etc/apt/keyrings/docker.asc and /etc/apt/sources.list.d/docker.sources
+# when neither exists yet. It runs no programs and
 # has no network. Root owns every file it writes, so it needs no capability.
 # Debian and Ubuntu add a drop-in that names the hc-apt-apply AppArmor profile.
 [Unit]

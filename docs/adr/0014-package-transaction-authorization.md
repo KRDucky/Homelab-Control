@@ -61,3 +61,29 @@ Before each component change, cross-check current GitHub code with Graphify's in
 * PackageKit or distro-native transaction APIs: revisit per distro only after reviewing privilege, preview fidelity and supply chain; do not substitute silently.
 
 **Open for owner decision:** first write-enabled Debian/Ubuntu version(s), whether removal and upgrade belong in the first slice, metadata refresh UX, script/hook risk presentation, resource limits and VM acceptance matrix. This ADR intentionally makes no production authorization.
+
+## Amendment 1 (2026-12-18, M12-2a, owner-authorized for implementation and isolated testing): Docker packages
+
+The owner decided on 2026-12-18 that Docker's apt repository is the primary source for Docker (ADR 0017 item 9)
+and authorized M12-2a implementation and isolated testing. This is the first package write and it is narrow:
+
+- **Packages:** only `docker-ce`, `docker-ce-cli`, `containerd.io`, `docker-buildx-plugin`,
+  `docker-compose-plugin` from Docker's repository, or the fallback `docker.io` plus the distribution's
+  Compose v2 package (`docker-compose` on Debian, `docker-compose-v2` on Ubuntu). No other package can be
+  named. Scope `docker.install` (known, never default); `packages.manage` stays unbuilt.
+- **Plan:** APT's own simulation, first with the bare names, then with the exact `name=version` targets it
+  chose. Each candidate's origin is checked with `apt-cache policy` (Docker's packages must come from
+  `https://download.docker.com/linux/<id> <codename>/stable`; the fallback must not come from Docker's host).
+  Removals are allowed only for the distribution's Docker packages (`docker.io`, `docker-doc`,
+  `docker-compose`, `docker-compose-v2`, `podman-docker`, `containerd`, `runc`, `docker-cli`,
+  `docker-buildx`) and then need the typed confirmation `switch to docker-ce`; any other removal, and any
+  downgrade, refuses the plan. The plan says the daemon restarts, that `/var/lib/docker` is kept and that there
+  is no rollback.
+- **Refresh:** `apt-get update` is its own planned and confirmed step (the source step), shown before it runs.
+  The package plan never refreshes or downloads.
+- **Apply:** token, step-up and lock as in ADR 0011; the simulation is run again with the same targets and must
+  give the same changes; then `apt-get install` with the pinned targets through the closed template, then
+  `dpkg` status and `docker.service` state are read back. A failed or timed-out install is reported, never
+  retried.
+
+Everything else in this ADR (general package install, remove and upgrade) remains Proposed and unauthorized.

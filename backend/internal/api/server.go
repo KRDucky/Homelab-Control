@@ -379,6 +379,12 @@ func (s *Server) routes() {
 	s.handle("GET /api/v1/docker/endpoints", auth.ScopeDockerRead, s.handleDockerEndpoints)
 	s.handle("GET /api/v1/docker/endpoints/{id}/inventory", auth.ScopeDockerRead, s.handleDockerInventory)
 	s.handle("GET /api/v1/docker/onboarding/detect", auth.ScopeDockerRead, s.handleDockerDetect)
+	// M12-2a: install Docker (Docker's apt repository; distribution fallback).
+	s.handle("GET /api/v1/docker/install", auth.ScopeDockerRead, s.handleDockerInstallStatus)
+	s.handle("POST /api/v1/docker/install/source/plan", auth.ScopeDockerInstall, s.handleDockerSourcePlan)
+	s.handle("POST /api/v1/docker/install/source/apply", auth.ScopeDockerInstall, s.handleDockerSourceApply)
+	s.handle("POST /api/v1/docker/install/packages/plan", auth.ScopeDockerInstall, s.handleDockerPackagesPlan)
+	s.handle("POST /api/v1/docker/install/packages/apply", auth.ScopeDockerInstall, s.handleDockerPackagesApply)
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "unknown API route")
 	})

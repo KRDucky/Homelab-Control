@@ -273,6 +273,7 @@ var rootExecFiles = map[string]bool{
 	"internal/broker/ops/systemctl.go":          true, // services.systemctl apply (owner 2026-11-21)
 	"internal/broker/ops/ext4format.go":         true, // ext4.format.apply calls RootMkfsExt4
 	"internal/broker/ops/partapply.go":          true, // storage.partition.apply calls RootSfdiskGPT
+	"internal/broker/ops/dockerinstall.go":      true, // M12-2a docker.install applies (Amendment 23)
 	"internal/broker/server/server.go":          true, // passes the handle to root-exec ops only
 	"cmd/hc-broker/main.go":                     true, // creates the single handle
 }
@@ -284,8 +285,9 @@ var rootExecNames = map[string]bool{
 	"RootSystemctlShowInstall": true, "RootSystemctlShow": true, "RootSystemctlShowManager": true,
 	"RootHostnamectlSetStatic": true, "RootHostnamectlSetPretty": true, "RootHostnamectlStatus": true,
 	"RootTimedatectlSetTimezone": true, "RootTimedatectlStatus": true, "RootTimedatectlListTimezones": true,
-	"RootMkfsExt4":  true,
-	"RootSfdiskGPT": true,
+	"RootMkfsExt4":        true,
+	"RootSfdiskGPT":       true,
+	"RootDockerAptUpdate": true, "RootDockerAptInstall": true,
 }
 
 func TestRootExecConfined(t *testing.T) {
@@ -636,7 +638,7 @@ func TestAptApplyHelperConfined(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"homelab-control/backend/cmd/hc-apt-apply", "homelab-control/backend/internal/aptapply", "homelab-control/backend/internal/safefile"} {
+	for _, p := range []string{"homelab-control/backend/cmd/hc-apt-apply", "homelab-control/backend/internal/aptapply", "homelab-control/backend/internal/safefile", "homelab-control/backend/internal/dockerinstall"} {
 		for _, imp := range moduleImports(t, root, p) {
 			switch imp {
 			case "os/exec", "net", "net/http", "syscall/js", "plugin":
@@ -662,6 +664,55 @@ func TestAptApplyHelperConfined(t *testing.T) {
 	for l := range lines {
 		if strings.HasPrefix(l, "ReadWritePaths=") && l != "ReadWritePaths=/etc/apt" {
 			t.Errorf("unexpected writable path: %s", l)
+		}
+	}
+}
+
+// dockerAptTemplateFiles are the only non-test files that may name the
+// M12-2a apt-get templates (ADR 0008 Amendment 23). A second caller is a
+// review of a new package-write path.
+var dockerAptTemplateFiles = map[string]bool{
+	"internal/broker/runner/runner.go":     true, // defines docker-apt.update and docker-apt.install
+	"internal/broker/ops/ops.go":           true, // registry lists them on docker.install.*.apply only
+	"internal/broker/ops/dockerinstall.go": true, // the only caller
+}
+
+func TestDockerAptTemplateConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == "testdata" || d.Name() == "node_modules") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		if dockerAptTemplateFiles[rel] {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		s := string(b)
+		if strings.Contains(s, "RootDockerApt") || strings.Contains(s, "RunDockerAptSimulation") {
+			t.Errorf("%s names a Docker APT template; only docker.install may run apt-get", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for f := range dockerAptTemplateFiles {
+		b, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil || !strings.Contains(string(b), "RootDockerApt") {
+			t.Errorf("%s is a Docker APT template file but does not name the templates", f)
 		}
 	}
 }

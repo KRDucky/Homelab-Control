@@ -19,6 +19,10 @@ const (
 	ActionConfWrite  = "conf.write"
 	ActionConfRemove = "conf.remove"
 	ActionMirrorSet  = "mirror.set"
+	// ActionDockerSource writes Docker's pinned keyring and docker.sources
+	// (M12-2a, owner 2026-12-18). The helper decides every byte itself from
+	// the shipped key and os-release; the request carries nothing else.
+	ActionDockerSource = "docker.source"
 )
 
 // Paths the helper owns besides the vendor files.
@@ -79,6 +83,11 @@ func Validate(r Request) error {
 		return r.Tunables.Validate()
 	case ActionConfRemove:
 		if r.File != "" || r.From != "" || r.To != "" || r.Tunables != (Tunables{}) {
+			return fmt.Errorf("%w: unexpected fields", ErrInvalid)
+		}
+		return nil
+	case ActionDockerSource:
+		if r.File != "" || r.From != "" || r.To != "" || r.Digest != "" || r.Tunables != (Tunables{}) {
 			return fmt.Errorf("%w: unexpected fields", ErrInvalid)
 		}
 		return nil

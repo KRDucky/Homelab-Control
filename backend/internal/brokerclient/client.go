@@ -54,6 +54,12 @@ var opTimeouts = map[string]time.Duration{
 	"docker.endpoints.list":    50 * time.Second,
 	"docker.inventory":         50 * time.Second,
 	"docker.onboarding.detect": 50 * time.Second,
+	// M12-2a: apt-get runs as a transient unit (broker budgets 12 and 28 min).
+	"docker.install.status":         40 * time.Second,
+	"docker.install.source.plan":    25 * time.Second,
+	"docker.install.source.apply":   13 * time.Minute,
+	"docker.install.packages.plan":  75 * time.Second,
+	"docker.install.packages.apply": 29 * time.Minute,
 	// Pool and maintain applies wait on the helper (broker budget 90s).
 	"mergerfs.pool.apply":     110 * time.Second,
 	"mergerfs.maintain.apply": 110 * time.Second,

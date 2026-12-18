@@ -1,0 +1,4 @@
+Docker, Inc. publishes this OpenPGP public key so that anyone can verify packages from its APT
+repository (https://download.docker.com). Homelab Control redistributes it unchanged, only for
+that purpose, and claims no rights in it. No other licence is granted or implied by Homelab
+Control. See docs/compliance/ for the project's licence audit.

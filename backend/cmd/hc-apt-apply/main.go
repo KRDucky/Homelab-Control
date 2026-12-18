@@ -5,8 +5,9 @@
 // Command hc-apt-apply is the opt-in APT configuration helper (owner
 // authorization 2026-11-24). It reads one JSON request from the socket,
 // validates it again, and writes only the managed APT settings file or the
-// archive URI of a vendor source file, after a backup. It executes no
-// programs and has no network. It is not started unless
+// archive URI of a vendor source file, after a backup, or (M12-2a) Docker's
+// pinned keyring and docker.sources, only when they do not exist yet. It
+// executes no programs and has no network. It is not started unless
 // /etc/homelab-control/apt-apply.enabled exists.
 package main
 
@@ -18,12 +19,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
 	"time"
 
 	"homelab-control/backend/internal/aptapply"
+	"homelab-control/backend/internal/dockerinstall"
 	"homelab-control/backend/internal/safefile"
 )
 
@@ -74,6 +77,9 @@ func under(root, abs string) string { return root + abs }
 func execute(req aptapply.Request, root string, now func() time.Time) aptapply.Result {
 	if err := aptapply.Validate(req); err != nil {
 		return result(false, "request refused")
+	}
+	if req.Action == aptapply.ActionDockerSource {
+		return dockerSource(root, runtime.GOARCH)
 	}
 	target := under(root, req.Target())
 	old, err := safefile.Read(target, aptapply.MaxFileBytes)
@@ -192,4 +198,84 @@ func backup(root, target string, old []byte, t time.Time) (string, error) {
 		mine = mine[1:]
 	}
 	return name, nil
+}
+
+// dockerSource writes Docker's keyring and docker.sources (M12-2a). It checks
+// the shipped key against the pinned SHA-256 and fingerprint first, and
+// writes nothing when the check fails, when docker.sources or docker.list
+// exists, or when the keyring exists with anything but the pinned key. An
+// existing keyring with exactly the pinned key is reused, not rewritten.
+func dockerSource(root, goarch string) aptapply.Result {
+	osr, err := safefile.Read(under(root, "/usr/lib/os-release"), 64<<10)
+	if err != nil {
+		osr, err = safefile.Read(under(root, aptapply.OSRelease), 64<<10)
+	}
+	if err != nil {
+		return result(false, "os-release cannot be read")
+	}
+	d := dockerinstall.ParseOSRelease(string(osr))
+	d.Arch = dockerinstall.DebArch(goarch)
+	if !d.HasDockerSuite() {
+		return result(false, "Docker's repository has no verified suite for this release; nothing was written")
+	}
+	key, err := safefile.Read(under(root, dockerinstall.ShippedKeyPath), dockerinstall.MaxKeyBytes)
+	if err != nil {
+		return result(false, "the shipped Docker key cannot be read; nothing was written")
+	}
+	if err := dockerinstall.CheckShippedKey(key); err != nil {
+		return result(false, "the shipped Docker key is not the pinned key; nothing was written")
+	}
+	for _, p := range []string{dockerinstall.SourcesPath, dockerinstall.ListPath} {
+		if _, err := os.Lstat(under(root, p)); !os.IsNotExist(err) {
+			return result(false, p+" already exists; it is not overwritten")
+		}
+	}
+	res := result(true, "")
+	keyring := under(root, dockerinstall.KeyringPath)
+	old, err := safefile.Read(keyring, dockerinstall.MaxKeyBytes)
+	switch {
+	case err == nil:
+		keys, perr := dockerinstall.ParseKeys(old)
+		if perr != nil || !dockerinstall.KeyMatches(keys) || !ownedByRoot(keyring) {
+			return result(false, dockerinstall.KeyringPath+" exists with another key; it is not overwritten")
+		}
+	case os.IsNotExist(err):
+		// The unit's UMask is 0077; APT reads keyrings as _apt, so a directory
+		// this helper creates is set to 0755 explicitly (an existing one is left alone).
+		dir := filepath.Dir(keyring)
+		if err := os.Mkdir(dir, 0o755); err == nil {
+			if err := os.Chmod(dir, 0o755); err != nil {
+				return result(false, "the keyring directory cannot be made readable; nothing was written")
+			}
+		} else if !os.IsExist(err) {
+			return result(false, "the keyring directory cannot be created; nothing was written")
+		}
+		if err := safefile.Write(keyring, key, 0o644); err != nil {
+			return result(false, "the keyring could not be written; nothing else was written")
+		}
+		if got, err := safefile.Read(keyring, dockerinstall.MaxKeyBytes); err != nil || !bytes.Equal(got, key) {
+			return result(false, "the keyring does not read back as the shipped key")
+		}
+		res.Changed++
+	default:
+		return result(false, dockerinstall.KeyringPath+" cannot be read safely; it is not overwritten")
+	}
+	src := []byte(dockerinstall.RenderSources(d))
+	target := under(root, dockerinstall.SourcesPath)
+	if err := safefile.Write(target, src, 0o644); err != nil {
+		return result(false, "docker.sources could not be written")
+	}
+	if got, err := safefile.Read(target, aptapply.MaxFileBytes); err != nil || !bytes.Equal(got, src) {
+		return result(false, "docker.sources does not read back as planned")
+	}
+	res.Changed++
+	res.Digest = aptapply.Digest(src)
+	res.Message = "Wrote " + dockerinstall.SourcesPath
+	if res.Changed == 2 {
+		res.Message += " and " + dockerinstall.KeyringPath
+	} else {
+		res.Message += "; reused " + dockerinstall.KeyringPath
+	}
+	res.Message += "."
+	return res
 }

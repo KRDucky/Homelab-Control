@@ -196,6 +196,11 @@ const (
 	// inventory, onboarding detect) through hc-docker-probe. It grants no
 	// Docker change and is not a default scope.
 	ScopeDockerRead = "docker.read"
+	// ScopeDockerInstall allows the M12-2a Docker install steps: adding
+	// Docker's apt source with the pinned key and installing Docker's (or the
+	// distribution's) Docker packages. Not a default scope; existing accounts
+	// never gain it on load or upgrade.
+	ScopeDockerInstall = "docker.install"
 )
 
 // KnownScopes lists every scope the server understands. Unknown scopes in the
@@ -244,6 +249,7 @@ var KnownScopes = map[string]bool{
 	ScopeNetworkingBondsRead:    true,
 	ScopeNetworkingFirewallRead: true,
 	ScopeDockerRead:             true,
+	ScopeDockerInstall:          true,
 }
 
 // DefaultScopes are granted by `hlctl user add` when --scopes is not given.

@@ -56,7 +56,7 @@ components:
       required: [username, scopes, csrf_token, version]
       properties:
         username: { type: string, pattern: '^[a-z_][a-z0-9_-]{0,31}$' }
-        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read, docker.read] } }
+        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read, docker.read, docker.install] } }
         csrf_token: { type: string }
         version: { type: string }
         step_up_until: { type: string, format: date-time, description: 'When the password re-entry of this session (D-3) lapses; absent when there is none' }
@@ -2312,6 +2312,146 @@ components:
         helper: { $ref: '#/components/schemas/DockerHelperState' }
         reason: { type: string }
         detect: { $ref: '#/components/schemas/DockerDetect' }
+    DockerInstallChange:
+      type: object
+      required: [action, package]
+      properties:
+        action: { type: string, enum: [install, upgrade, downgrade, reinstall, remove] }
+        package: { type: string }
+        old_version: { type: string }
+        version: { type: string }
+        release: { type: string, description: In plans, the candidate's sources from apt-cache policy ("URI suite/component"); otherwise APT's release label }
+        arch: { type: string }
+    DockerInstallDistro:
+      type: object
+      required: [id, codename, arch]
+      properties:
+        id: { type: string }
+        version_id: { type: string }
+        codename: { type: string }
+        arch: { type: string, description: Debian architecture of the broker binary ("" when Docker publishes none) }
+    DockerInstallEntry:
+      type: object
+      required: [file, format, types, uris, suites, components, enabled]
+      properties:
+        file: { type: string }
+        format: { type: string, enum: [deb822, one-line] }
+        types: { type: array, items: { type: string } }
+        uris: { type: array, items: { type: string }, description: URIs without user information }
+        suites: { type: array, items: { type: string } }
+        components: { type: array, items: { type: string } }
+        architectures: { type: array, items: { type: string } }
+        signed_by: { type: string }
+        enabled: { type: boolean }
+    DockerInstallCandidate:
+      type: object
+      required: [package]
+      properties:
+        package: { type: string }
+        installed: { type: string }
+        candidate: { type: string }
+        sources: { type: array, items: { type: string } }
+    DockerInstallStatus:
+      type: object
+      required: [distro, supported, docker_suite, suites_verified, shipped_key, source, installed, engine, compose, candidates, apt_helper, next, alternatives]
+      description: >
+        M12-2a install status. Changes nothing. next is the recommended step;
+        alternatives are other allowed steps (switch-docker replaces docker.io
+        with Docker's packages and is always optional).
+      properties:
+        distro: { $ref: '#/components/schemas/DockerInstallDistro' }
+        supported: { type: boolean }
+        reason: { type: string }
+        docker_suite: { type: boolean, description: Docker's repository has a suite for this release that was verified on suites_verified }
+        suites_verified: { type: string }
+        shipped_key:
+          type: object
+          required: [path, fingerprint, ok]
+          properties:
+            path: { type: string }
+            fingerprint: { type: string }
+            ok: { type: boolean }
+            error: { type: string }
+        source:
+          type: object
+          required: [state, entries, keyring]
+          properties:
+            state: { type: string, enum: [absent, matching, mismatch] }
+            file: { type: string, description: The matching file, reused unchanged }
+            entries: { type: array, items: { $ref: '#/components/schemas/DockerInstallEntry' } }
+            reasons: { type: array, items: { type: string } }
+            keyring: { type: string, enum: [absent, matching, other] }
+        installed:
+          type: array
+          items: { type: object, required: [package, version], properties: { package: { type: string }, version: { type: string } } }
+        engine: { type: string, enum: [docker-ce, docker.io, none] }
+        compose: { type: string, enum: [docker-compose-plugin, docker-compose-v2, docker-compose, none] }
+        candidates: { type: array, items: { $ref: '#/components/schemas/DockerInstallCandidate' } }
+        candidates_note: { type: string }
+        apt_helper: { type: string, enum: [available, disabled] }
+        next: { type: string, enum: [none, source-docker, install-docker, switch-docker, install-distro, blocked] }
+        alternatives: { type: array, items: { type: string, enum: [source-docker, install-docker, switch-docker, install-distro] } }
+        notes: { type: array, items: { type: string } }
+    DockerInstallSourcePlan:
+      type: object
+      required: [source, distro, files, refresh, risk, step_up_required, confirmation_required, token, expires_at, effect, consequences]
+      properties:
+        source: { type: string, enum: [docker, distro] }
+        distro: { $ref: '#/components/schemas/DockerInstallDistro' }
+        files:
+          type: array
+          items:
+            type: object
+            required: [path, action]
+            properties:
+              path: { type: string }
+              action: { type: string, enum: [create, reuse] }
+              mode: { type: string }
+              content: { type: string }
+        fingerprint: { type: string }
+        refresh: { type: string }
+        risk: { type: string, enum: [disruptive] }
+        step_up_required: { type: boolean }
+        confirmation_required: { type: boolean }
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+        effect: { type: string }
+        consequences: { type: array, items: { type: string } }
+    DockerInstallPackagesPlan:
+      type: object
+      required: [source, distro, targets, changes, removals, command, daemon_restart, risk, step_up_required, confirmation_required, token, expires_at, effect, consequences]
+      properties:
+        source: { type: string, enum: [docker, distro] }
+        distro: { $ref: '#/components/schemas/DockerInstallDistro' }
+        targets: { type: array, items: { type: string }, description: name=version; send back unchanged to apply }
+        changes: { type: array, items: { $ref: '#/components/schemas/DockerInstallChange' } }
+        removals: { type: array, items: { $ref: '#/components/schemas/DockerInstallChange' } }
+        command: { type: string }
+        daemon_restart: { type: boolean }
+        typed_confirmation: { type: string, description: Present when the plan removes packages; apply needs confirm equal to it }
+        risk: { type: string, enum: [disruptive] }
+        step_up_required: { type: boolean }
+        confirmation_required: { type: boolean }
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+        effect: { type: string }
+        consequences: { type: array, items: { type: string } }
+    DockerInstallOutcome:
+      type: object
+      required: [operation_id, action, outcome, message, steps]
+      properties:
+        operation_id: { type: string }
+        action: { type: string, enum: [docker, distro] }
+        outcome: { type: string, enum: [succeeded, failed, uncertain] }
+        message: { type: string }
+        steps:
+          type: array
+          items: { type: object, required: [step, ok], properties: { step: { type: string }, ok: { type: boolean }, detail: { type: string } } }
+        installed:
+          type: array
+          items: { type: object, required: [package, version], properties: { package: { type: string }, version: { type: string } } }
+        docker_service: { type: string }
+        log: { type: string }
     FirewallSnapshot:
       type: object
       required: [active, activeReason, alsoActive, backends, source, notes]
@@ -4388,6 +4528,151 @@ paths:
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Broker unavailable, busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/install:
+    get:
+      summary: Docker install status (scope docker.read; M12-2a, changes nothing).
+      description: >
+        Broker op docker.install.status. Reads os-release, the Docker key the
+        package ships (checked against the pinned fingerprint
+        9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88 and file SHA-256),
+        every APT source file that names download.docker.com, dpkg's status
+        and apt-cache policy (unprivileged). Returns the recommended next step.
+      security: [{ session: [] }]
+      x-required-scope: docker.read
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DockerInstallStatus' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker unavailable, dpkg status unreadable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/install/source/plan:
+    post:
+      summary: Review adding Docker's apt source, or refreshing the package lists (scope docker.install).
+      description: >
+        Broker op docker.install.source.plan. source docker - write /etc/apt/keyrings/docker.asc (the shipped, pinned key) and one deb822 /etc/apt/sources.list.d/docker.sources with Signed-By that keyring, through hc-apt-apply, only when absent; an existing matching source is reused; a mismatching one is refused and shown. Then apt-get update. source distro - apt-get update only. Disruptive (password re-entry at apply).
+      security: [{ session: [] }]
+      x-required-scope: docker.install
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source]
+              properties:
+                source: { type: string, enum: [docker, distro] }
+      responses:
+        '200': { description: Plan with a single-use token (120 s), content: { application/json: { schema: { $ref: '#/components/schemas/DockerInstallSourcePlan' } } } }
+        '400': { description: Invalid body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.install, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: Refused (mismatching source, keyring with another key, wrong shipped key, no Docker suite, a removal outside the conflict list, nothing to do) or busy, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker, journal, APT helper or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/install/source/apply:
+    post:
+      summary: Apply the reviewed source step (scope docker.install, password re-entry).
+      description: >
+        Broker op docker.install.source.apply. Re-reads the host and refuses if anything changed, journals the intent, writes the files through hc-apt-apply, reads them back, runs apt-get update as the transient unit homelab-control-docker-apt.service (closed template docker-apt.update) and checks the candidate origin with apt-cache policy.
+      security: [{ session: [] }]
+      x-required-scope: docker.install
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, token]
+              properties:
+                source: { type: string, enum: [docker, distro] }
+                token: { type: string, description: Single-use plan token from POST /docker/install/source/plan }
+      responses:
+        '200': { description: Outcome (succeeded, failed or uncertain) with verified steps, content: { application/json: { schema: { $ref: '#/components/schemas/DockerInstallOutcome' } } } }
+        '400': { description: Invalid body, malformed token or wrong typed confirmation, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.install, step-up required, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: Plan invalid, expired or used; or the host changed since the plan; or another install step is running, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: The broker did not return a result (outcome unknown), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker, journal, APT helper or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/install/packages/plan:
+    post:
+      summary: Review the Docker package install from APT's own simulation (scope docker.install).
+      description: >
+        Broker op docker.install.packages.plan. source docker - docker-ce, docker-ce-cli, containerd.io, docker-buildx-plugin, docker-compose-plugin from Docker's repository (each candidate must come from it). source distro - docker.io and docker-compose (Debian) or docker-compose-v2 (Ubuntu). The plan lists every install, upgrade and removal APT would make; removals are allowed only for the distribution's Docker packages and need a typed confirmation. Downgrades are refused.
+      security: [{ session: [] }]
+      x-required-scope: docker.install
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source]
+              properties:
+                source: { type: string, enum: [docker, distro] }
+      responses:
+        '200': { description: Plan with a single-use token (120 s), content: { application/json: { schema: { $ref: '#/components/schemas/DockerInstallPackagesPlan' } } } }
+        '400': { description: Invalid body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.install, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: Refused (mismatching source, keyring with another key, wrong shipped key, no Docker suite, a removal outside the conflict list, nothing to do) or busy, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker, journal, APT helper or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/install/packages/apply:
+    post:
+      summary: Install the reviewed Docker packages (scope docker.install, password re-entry).
+      description: >
+        Broker op docker.install.packages.apply. Re-runs the simulation with the reviewed name=version targets and refuses if the result differs, journals the intent, runs the closed template docker-apt.install (apt-get as the transient unit homelab-control-docker-apt.service) and verifies every target version in dpkg's status and docker.service's state. No rollback is claimed.
+      security: [{ session: [] }]
+      x-required-scope: docker.install
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [source, targets, token]
+              properties:
+                source: { type: string, enum: [docker, distro] }
+                targets: { type: array, maxItems: 8, items: { type: string }, description: The plan's targets, unchanged }
+                token: { type: string, description: Single-use plan token from POST /docker/install/packages/plan }
+                confirm: { type: string, description: The plan's typed_confirmation when it has one }
+      responses:
+        '200': { description: Outcome (succeeded, failed or uncertain) with verified steps, content: { application/json: { schema: { $ref: '#/components/schemas/DockerInstallOutcome' } } } }
+        '400': { description: Invalid body, malformed token or wrong typed confirmation, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.install, step-up required, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: Plan invalid, expired or used; or the host changed since the plan; or another install step is running, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: The broker did not return a result (outcome unknown), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker, journal, APT helper or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /xfs:
     get:
       summary: Read-only XFS inventory (scope xfs.read).

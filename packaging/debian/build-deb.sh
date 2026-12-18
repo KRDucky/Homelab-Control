@@ -42,6 +42,8 @@ install -Dm0644 "$root/packaging/common/homelab-control-apt-apply.socket" "$stag
 install -Dm0644 "$root/packaging/debian/apparmor/usr.lib.homelab-control.hc-apt-apply" "$stage/etc/apparmor.d/usr.lib.homelab-control.hc-apt-apply"
 install -Dm0644 "$root/packaging/debian/homelab-control-apt-apply@.service.d/apparmor.conf" "$stage/usr/lib/systemd/system/homelab-control-apt-apply@.service.d/apparmor.conf"
 install -Dm0640 "$root/packaging/common/apt-apply.enabled" "$stage/etc/homelab-control/apt-apply.enabled"
+# M12-2a: Docker's apt signing key, pinned by fingerprint and SHA-256 in internal/dockerinstall.
+install -Dm0644 "$root/packaging/common/keys/docker.asc" "$stage/usr/share/homelab-control/keys/docker.asc"
 install -Dm0640 "$root/packaging/common/storage-probe.enabled" "$stage/etc/homelab-control/storage-probe.enabled"
 install -Dm0644 "$root/packaging/common/homelab-control-net-probe@.service" "$stage/usr/lib/systemd/system/homelab-control-net-probe@.service"
 install -Dm0644 "$root/packaging/common/homelab-control-net-probe.socket" "$stage/usr/lib/systemd/system/homelab-control-net-probe.socket"
