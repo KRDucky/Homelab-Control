@@ -586,6 +586,10 @@ Recorded here:
   `files.write`) on any path inside the configured file manager roots, planned, confirmed and audited; Docker
   onboarding, the wizard and project view use it. Replaces the "never runs chmod or chown" rule in
   `docs/dev/CONTAINER-IDENTITY.md`.
+- Fix permissions tool (owner): "maybe add a utility option under tools to "fix permissions" on storage locations
+  like container configs or media like how unraid can fix permissions (docker safe perms etc)". Design: Tools →
+  Fix permissions with check-then-fix profiles (Docker-safe shared storage by default, which skips container config);
+  see "Tools → Fix permissions" in the M12 design.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.

@@ -212,6 +212,29 @@ server the file manager covers. Docker onboarding adds its chosen roots to that 
 - Setting UID or GID 0 is allowed in the file manager (it is a server manager), with a typed acknowledgement.
   Container identity presets still refuse UID/GID 0 and privileged groups.
 
+#### Tools → Fix permissions
+
+The owner asked (2026-12-18) for "a utility option under tools to "fix permissions" on storage locations like
+container configs or media like how unraid can fix permissions (docker safe perms etc)". It is a guided front end
+to `files.permissions.plan/apply` with ready-made profiles. Every run starts with **Check** (a read-only scan
+report: what is wrong, how many entries, which apps are affected); **Fix** turns the same selection into a plan.
+
+| Profile | Targets | Owner and mode | Skips |
+|---|---|---|---|
+| **Docker-safe shared storage** (default) | `dataRoot` and extra roots | Identity preset UID:GID; directories `2775`, files `664` (setgid keeps the group on new files) | `stacksRoot`, `appdataRoot` and every bind-mount source that a project uses as `/config` |
+| **Media and downloads** | The uniform `/data` tree, or chosen subfolders | Same as above | Same as above |
+| **Container config** | Config directories of selected HomeControl-owned or adopted projects | Per service: the identity that service runs as (its `user:` or PUID/PGID); directories `0750`, files `0640` | Services whose image identity is `fixed` or unknown, subtrees owned by a different UID the image uses on purpose (for example a database's own user), `.env` (stays `0600`) and `homecontrol.json` |
+| **Custom** | Any path under the file manager's roots (directory picker) | Owner, group, directory and file modes chosen by the operator | Nothing by default; mount points not crossed without acknowledgement |
+
+- The **container config** profile is opt-in per project and lists every skipped subtree with the reason. It
+  offers to stop the affected projects during the fix and start them afterwards; a database's files are never
+  re-owned while it is running.
+- Named Docker volumes are never touched; only host directories are.
+- The check report is also available per project ("Fix permissions" in the project view) and in the install wizard
+  when a mount's owner does not match the app's identity.
+- API: `GET /api/v1/tools/permissions/profiles`, `POST /api/v1/tools/permissions/check` (scope `files.read` or
+  `docker.read`), then the normal `files.permissions.plan/apply`. The Tools screen is built separately.
+
 ### Uniform data layout
 
 The owner asked (2026-12-18): "wherever possible, make the volume assignments uniform ie /data/media across
@@ -375,7 +398,7 @@ only through `.env`.
 |---|---|---|
 | M12-0 | This design, ADR 0017, decision record, `catalog/sources.json` | Owner review |
 | M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints; onboarding detect step | Debian 13 and Ubuntu 26.04 VM runs |
-| M12-2 | Docker onboarding apply (presets, directories, proxy network); ownership and permission fixes; Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
+| M12-2 | Docker onboarding apply (presets, directories, proxy network); ownership and permission fixes, Tools → Fix permissions; Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
 | M12-3 | Networks manager | ADR 0011 review; VM runs |
 | M12-4 | Catalog schema, curated templates, CI sync job, signed index, host fetch timer | Index signature and schema tests; license review per imported source |
 | M12-5 | Install wizard API (draft, validate, plan, confirm, execute) | VM runs installing curated and imported apps, port conflicts, risk blocks |
