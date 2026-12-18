@@ -257,7 +257,7 @@ func composePlan(kind string) func(context.Context, *Env, json.RawMessage) (any,
 		if env.Writes.Locked(composeLock(req)) {
 			return nil, &proto.Error{Code: proto.CodeBusy, Message: "another operation on this project is in progress"}
 		}
-		cctx, cancel := context.WithTimeout(ctx, composePlanBudget)
+		cctx, cancel := context.WithTimeout(ctx, composePlanBudget[kind])
 		defer cancel()
 		res, err := env.callCompose(cctx, req)
 		if err != nil {
@@ -288,11 +288,14 @@ func composePlan(kind string) func(context.Context, *Env, json.RawMessage) (any,
 	}
 }
 
-// Budgets: a review runs up to three config commands of 30 s each; an apply
-// runs one command of at most 10 minutes (pull, up, recreate).
+// Budgets for the helper call, each below the op's broker timeout (pinned by
+// TestComposeBudgetsFitOpTimeouts). A review runs at most two config commands
+// of 30 s each; an apply runs at most one command: 10 minutes for up, pull and
+// recreate, 3 minutes for the others, none for adopt; an edit apply validates
+// the candidate again (two 30 s commands).
 var (
-	composePlanBudget  = 100 * time.Second
-	composeApplyBudget = 11 * time.Minute
+	composePlanBudget  = map[string]time.Duration{composeinfo.KindLifecycle: 100 * time.Second, composeinfo.KindDestroy: 100 * time.Second, composeinfo.KindAdopt: 60 * time.Second, composeinfo.KindEdit: 100 * time.Second}
+	composeApplyBudget = map[string]time.Duration{composeinfo.KindLifecycle: 11 * time.Minute, composeinfo.KindDestroy: 4 * time.Minute, composeinfo.KindAdopt: 60 * time.Second, composeinfo.KindEdit: 100 * time.Second}
 )
 
 func composeApply(kind string) func(context.Context, *Env, json.RawMessage) (any, error) {
@@ -329,7 +332,7 @@ func composeApply(kind string) func(context.Context, *Env, json.RawMessage) (any
 		}
 		rec.OpID = opID
 		req.Digest, req.Actor = b.StateDigest, env.Actor.User
-		cctx, cancel := context.WithTimeout(context.Background(), composeApplyBudget)
+		cctx, cancel := context.WithTimeout(context.Background(), composeApplyBudget[kind])
 		res, callErr := env.callCompose(cctx, req)
 		cancel()
 		out := classifyCompose(opID, req, res, callErr)

@@ -255,3 +255,20 @@ func TestComposeHelperDownIsUnavailable(t *testing.T) {
 		t.Fatalf("helper down: %v", err)
 	}
 }
+
+// TestComposeBudgetsFitOpTimeouts: the helper call of every plan and apply
+// ends before the broker op's own timeout, so the broker always journals an
+// outcome and answers before hc-api's client gives up (Graphify review of the
+// op table: the apply budget was one 11-minute value for every kind, longer
+// than destroy (5 min), adopt (90 s) and edit (2 min)).
+func TestComposeBudgetsFitOpTimeouts(t *testing.T) {
+	reg := Registry()
+	for kind, name := range composeOpName {
+		for phase, budget := range map[string]time.Duration{"plan": composePlanBudget[kind], "apply": composeApplyBudget[kind]} {
+			op, ok := reg[name+"."+phase]
+			if !ok || budget <= 0 || budget >= op.Timeout {
+				t.Errorf("%s.%s: helper budget %v, op timeout %v", name, phase, budget, op.Timeout)
+			}
+		}
+	}
+}
