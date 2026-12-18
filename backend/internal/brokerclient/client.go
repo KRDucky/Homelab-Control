@@ -50,6 +50,10 @@ var opTimeouts = map[string]time.Duration{
 	"mergerfs.snapraid.status": 75 * time.Second,
 	// M11: two nft runs in hc-net-probe (broker budget 30 s).
 	"network.firewall.config": 40 * time.Second,
+	// M12-1: hc-docker-probe answers within 30 s (broker budget 40 s).
+	"docker.endpoints.list":    50 * time.Second,
+	"docker.inventory":         50 * time.Second,
+	"docker.onboarding.detect": 50 * time.Second,
 	// Pool and maintain applies wait on the helper (broker budget 90s).
 	"mergerfs.pool.apply":     110 * time.Second,
 	"mergerfs.maintain.apply": 110 * time.Second,

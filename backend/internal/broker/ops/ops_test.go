@@ -89,6 +89,11 @@ func TestRegistryIsClosed(t *testing.T) {
 		// M11 (ADR 0008 Amendment 9, Proposed): read-only networking.
 		"network.ports.list":      {PrivRootRead, "networking.ports.read", ""},
 		"network.firewall.config": {PrivRootRead, "networking.firewall.read", ""},
+		// M12-1 (ADR 0008 Amendment 22, Proposed): no broker privilege; the
+		// ops only dial hc-docker-probe.
+		"docker.endpoints.list":    {PrivNone, "docker.read", ""},
+		"docker.inventory":         {PrivNone, "docker.read", ""},
+		"docker.onboarding.detect": {PrivNone, "docker.read", ""},
 		// ext4 format: destructive, not granted by ext4.read.
 		"ext4.format.plan":        {PrivRootRead, "ext4.format", "plan"},
 		"ext4.format.apply":       {PrivRootExec, "ext4.format", "apply"},
@@ -377,6 +382,9 @@ func TestAdmissionClasses(t *testing.T) {
 		"storage.partition.apply":    AdmissionControlApply,
 		"network.ports.list":         AdmissionSystemRead,
 		"network.firewall.config":    AdmissionSystemRead,
+		"docker.endpoints.list":      AdmissionSystemRead,
+		"docker.inventory":           AdmissionServicesRead,
+		"docker.onboarding.detect":   AdmissionServicesRead,
 		"packages.aptconfig.read":    AdmissionPackages,
 		"packages.aptconfig.plan":    AdmissionControlPlan,
 		"packages.aptconfig.apply":   AdmissionControlApply,

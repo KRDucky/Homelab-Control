@@ -192,6 +192,10 @@ const (
 	// ScopeNetworkingFirewallRead allows the active firewall backend and its
 	// saved configuration. It grants no firewall change.
 	ScopeNetworkingFirewallRead = "networking.firewall.read"
+	// ScopeDockerRead allows the M12-1 read-only Docker views (endpoints,
+	// inventory, onboarding detect) through hc-docker-probe. It grants no
+	// Docker change and is not a default scope.
+	ScopeDockerRead = "docker.read"
 )
 
 // KnownScopes lists every scope the server understands. Unknown scopes in the
@@ -239,6 +243,7 @@ var KnownScopes = map[string]bool{
 	ScopeNetworkingPortsRead:    true,
 	ScopeNetworkingBondsRead:    true,
 	ScopeNetworkingFirewallRead: true,
+	ScopeDockerRead:             true,
 }
 
 // DefaultScopes are granted by `hlctl user add` when --scopes is not given.

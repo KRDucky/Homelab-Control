@@ -12,7 +12,7 @@ import (
 
 func TestRegistryIsClosed(t *testing.T) {
 	all := All()
-	if len(all) != 15 || all[0].ID != "services" || all[0].APIPrefix != "/api/v1/services" || all[0].OpPrefix != "services." {
+	if len(all) != 16 || all[0].ID != "services" || all[0].APIPrefix != "/api/v1/services" || all[0].OpPrefix != "services." {
 		t.Fatalf("registry: %+v (new modules need review)", all)
 	}
 	// M11 read-only networking: the broker-backed modules own their op
@@ -26,6 +26,12 @@ func TestRegistryIsClosed(t *testing.T) {
 		if got.ID != want.ID || got.APIPrefix != want.APIPrefix || got.OpPrefix != want.OpPrefix || got.Path != want.Path || len(got.Scopes) != 1 || got.Scopes[0] != want.Scopes[0] {
 			t.Fatalf("M11 module %d: %+v (new modules need review)", i, got)
 		}
+	}
+	if d := all[15]; d.ID != "docker" || d.APIPrefix != "/api/v1/docker" || d.OpPrefix != "docker." || d.Path != "/docker" || len(d.Scopes) != 1 || d.Scopes[0] != "docker.read" {
+		t.Fatalf("M12-1 docker module: %+v (new modules need review)", d)
+	}
+	if ForOp("docker.inventory") != "docker" || ForRoute("/api/v1/docker/endpoints") != "docker" {
+		t.Fatal("M12-1 op/route ownership")
 	}
 	if ForOp("network.ports.list") != "ports" || ForOp("network.firewall.config") != "firewall" || ForRoute("/api/v1/networking/x") != "networking" {
 		t.Fatal("M11 op/route ownership")
@@ -126,7 +132,7 @@ func TestLoadFailsClosed(t *testing.T) {
 		t.Fatal("symlinked setting must fail closed")
 	}
 	_ = os.WriteFile(p, []byte(`{"version":1,"disabled":["nope"]}`), 0o644)
-	if s := LoadOrFailClosed(p, false); s.Enabled("services") || len(s.Disabled()) != 15 {
+	if s := LoadOrFailClosed(p, false); s.Enabled("services") || len(s.Disabled()) != 16 {
 		t.Fatal("invalid setting must disable every module")
 	}
 }

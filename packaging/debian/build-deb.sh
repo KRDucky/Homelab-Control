@@ -22,6 +22,7 @@ install -Dm0755 "$root/build/hc-storage-probe" "$stage/usr/lib/homelab-control/h
 install -Dm0755 "$root/build/hc-mergerfs-apply" "$stage/usr/lib/homelab-control/hc-mergerfs-apply"
 install -Dm0755 "$root/build/hc-apt-apply" "$stage/usr/lib/homelab-control/hc-apt-apply"
 install -Dm0755 "$root/build/hc-net-probe" "$stage/usr/lib/homelab-control/hc-net-probe"
+install -Dm0755 "$root/build/hc-docker-probe" "$stage/usr/lib/homelab-control/hc-docker-probe"
 install -Dm0755 "$root/build/hc-storage-replace" "$stage/usr/lib/homelab-control/hc-storage-replace"
 install -Dm0755 "$root/build/hc-audit-retention" "$stage/usr/bin/hc-audit-retention"
 install -Dm0644 "$root/packaging/common/homelab-control-broker.service" "$stage/usr/lib/systemd/system/homelab-control-broker.service"
@@ -45,6 +46,9 @@ install -Dm0640 "$root/packaging/common/storage-probe.enabled" "$stage/etc/homel
 install -Dm0644 "$root/packaging/common/homelab-control-net-probe@.service" "$stage/usr/lib/systemd/system/homelab-control-net-probe@.service"
 install -Dm0644 "$root/packaging/common/homelab-control-net-probe.socket" "$stage/usr/lib/systemd/system/homelab-control-net-probe.socket"
 install -Dm0640 "$root/packaging/common/net-probe.enabled" "$stage/etc/homelab-control/net-probe.enabled"
+install -Dm0644 "$root/packaging/common/homelab-control-docker-probe@.service" "$stage/usr/lib/systemd/system/homelab-control-docker-probe@.service"
+install -Dm0644 "$root/packaging/common/homelab-control-docker-probe.socket" "$stage/usr/lib/systemd/system/homelab-control-docker-probe.socket"
+install -Dm0640 "$root/packaging/common/docker-probe.enabled" "$stage/etc/homelab-control/docker-probe.enabled"
 install -Dm0644 "$root/packaging/common/homelab-control-storage-replace@.service" "$stage/usr/lib/systemd/system/homelab-control-storage-replace@.service"
 install -Dm0644 "$root/packaging/common/homelab-control-storage-replace.socket" "$stage/usr/lib/systemd/system/homelab-control-storage-replace.socket"
 install -Dm0640 "$root/packaging/common/storage-replace.enabled" "$stage/etc/homelab-control/storage-replace.enabled"
@@ -60,7 +64,7 @@ install -Dm0644 "$root/README.md"  "$stage/usr/share/doc/homelab-control/README.
 # Debian Policy 12.5: machine-readable copyright file (generated, LA-12).
 install -Dm0644 "$root/packaging/debian/copyright" "$stage/usr/share/doc/homelab-control/copyright"
 mkdir -p "$stage/DEBIAN"
-printf '%s\n' /etc/homelab-control/hc-api.env /etc/homelab-control/audit-retention.conf /etc/homelab-control/mergerfs-apply.enabled /etc/homelab-control/apt-apply.enabled /etc/homelab-control/storage-probe.enabled /etc/homelab-control/net-probe.enabled /etc/homelab-control/storage-replace.enabled /etc/apparmor.d/usr.lib.homelab-control.hc-storage-probe /etc/apparmor.d/usr.lib.homelab-control.hc-mergerfs-apply /etc/apparmor.d/usr.lib.homelab-control.hc-apt-apply > "$stage/DEBIAN/conffiles"
+printf '%s\n' /etc/homelab-control/hc-api.env /etc/homelab-control/audit-retention.conf /etc/homelab-control/mergerfs-apply.enabled /etc/homelab-control/apt-apply.enabled /etc/homelab-control/storage-probe.enabled /etc/homelab-control/net-probe.enabled /etc/homelab-control/docker-probe.enabled /etc/homelab-control/storage-replace.enabled /etc/apparmor.d/usr.lib.homelab-control.hc-storage-probe /etc/apparmor.d/usr.lib.homelab-control.hc-mergerfs-apply /etc/apparmor.d/usr.lib.homelab-control.hc-apt-apply > "$stage/DEBIAN/conffiles"
 cat > "$stage/DEBIAN/control" <<CTRL
 Package: homelab-control
 Provides: homelab-control-api
@@ -104,6 +108,9 @@ if [ "$1" = configure ]; then
   fi
   if [ -e /etc/homelab-control/storage-replace.enabled ]; then
     chgrp homelab-control /etc/homelab-control/storage-replace.enabled
+  fi
+  if [ -e /etc/homelab-control/docker-probe.enabled ]; then
+    chgrp homelab-control /etc/homelab-control/docker-probe.enabled
   fi
   chmod 0750 /etc/homelab-control
   install -d -m 0700 -o homelab-control -g homelab-control /var/log/homelab-control

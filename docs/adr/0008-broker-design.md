@@ -668,3 +668,46 @@ live-ruleset helper (PR #205).
 - **Guards:** `cmd/hc-storage-replace/` is in the exec allowlist; `TestStorageReplaceHelperConfined` pins the
   unit; the helper and `replaceexec` may not link broker packages; the op registry and admission tables
   list both ops.
+
+## Amendment 22 (2026-12-18, M12-1, Proposed): read-only Docker views through hc-docker-probe
+
+The owner decided on 2026-12-18 that HomeControl manages Docker Compose itself (ADR 0017) and asked for the
+work to start ("go ahead and do the work"). M12-1 is read-only. Writes (M12-2 onward) each need their own
+ADR 0011 review.
+
+- **Why a helper:** the broker is not root, holds no Docker group and should not: a rootful Docker socket is
+  root-equivalent. Reading a rootless daemon's socket needs access to `/run/user/<uid>`. Both go through one
+  small opt-in helper instead of widening the broker's sandbox or groups.
+- **Helper:** `hc-docker-probe`, socket-activated (`homelab-control-docker-probe.socket`, root-only `0600`,
+  `Accept=yes`, `MaxConnections=1`), opt-in through `/etc/homelab-control/docker-probe.enabled` (shipped),
+  socket not enabled by the package, no `[Install]` on the service. One closed request
+  (`{"version":1,"op":"endpoints"|"inventory"|"detect","endpoint":id}`, unknown fields refused); an endpoint is
+  named by its configured id, never by a path.
+- **Configuration:** `/etc/homelab-control/docker.json` (root-owned, not group or world writable, no symlink,
+  64 KiB cap, strict decode). Missing means one rootful endpoint `system` at `/var/run/docker.sock`. Rootless
+  endpoints name their uid; the socket must be owned by that uid (root for rootful) and not world-writable.
+  Invalid configuration fails closed with an operator message.
+- **Engine API:** stdlib `net/http` over the Unix socket, unversioned paths, GET only, fixed allowlist
+  (`/version`, `/info`, `/containers/json?all=1&size=false`, `/images/json`, `/volumes`, `/networks`, and for
+  detect `/containers/<64-hex>/json`). No proxy, one connection, 16 KiB headers, 8 s per request, 16 MiB body
+  cap, 30 s per call. Docker's error bodies are never returned.
+- **Redaction:** labels are read only for the Compose allowlist (project, service, working directory, config
+  files) and the anonymous-volume marker. Container environment is read only by detect and only for `PUID`,
+  `PGID`, `TZ` and `UMASK`, from at most 200 containers. Commands, other environment, volume mountpoints,
+  container IP addresses and socket paths are never returned. Lists are capped (500 containers, 1000 images and
+  volumes, 256 networks); `truncated` says when a cap was reached.
+- **Ownership:** classification is evidence-based (ADR 0017 item 3): `homecontrol` (`homecontrol.json` regular
+  file in a working directory under `stacksRoot`), a configured manager root (`arcane`, `dockhand`, `komodo`),
+  `git` (`.git` present), else `unknown`. Checks use `lstat` and never follow the marker.
+- **Unit:** `CapabilityBoundingSet=CAP_DAC_OVERRIDE` (rootless sockets under `/run/user/<uid>`, markers in home
+  folders), `PrivateNetwork=yes`, `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX`, `ProtectSystem=strict`
+  with no writable path, `ProtectHome=read-only`, `PrivateDevices=yes`, the system-call filter and kernel
+  protections of the other helpers. No AppArmor profile (owner stance).
+- **Broker:** `docker.endpoints.list`, `docker.inventory` (`{"endpoint": id}`, audit `endpoint=<id>`),
+  `docker.onboarding.detect`; scope `docker.read` (known, not default); no broker privilege; timeout 40 s,
+  client deadline 50 s. The broker re-validates the helper's answer (ids, states, owners, bounds) and reports
+  the helper as `available`, `disabled`, `unavailable` (with the helper's operator reason) or `error`.
+- **Guards:** `TestDockerProbeHelperConfined` pins the unit, forbids `os/exec` and write methods in the helper,
+  keeps `internal/dockerinfo` a pure model package, and fails if `hc-api`, `hlctl` or `hc-broker` link
+  `internal/dockerprobe`. The helper may not link broker packages; the op registry and admission tables list
+  the three ops.
