@@ -9,14 +9,16 @@
 # access to archive.ubuntu.com. Used when no hypervisor is available; a VM
 # (dev/vm) or a CI runner is preferred when you have one.
 #
-# Usage: dev/disposable/systemd-container.sh <resolute|noble|jammy> <package.deb> [extra smoke env...]
+# Usage: dev/disposable/systemd-container.sh <stonking|resolute|noble|jammy> <package.deb> [extra smoke env...]
 set -euo pipefail
-rel=${1:?release (resolute|noble|jammy)}; pkg=${2:?package}; shift 2
-[[ "$rel" =~ ^(resolute|noble|jammy)$ ]] || { echo "unsupported release $rel"; exit 2; }
+rel=${1:?release (stonking|resolute|noble|jammy)}; pkg=${2:?package}; shift 2
+[[ "$rel" =~ ^(stonking|resolute|noble|jammy)$ ]] || { echo "unsupported release $rel"; exit 2; }
 # Older debootstrap packages (e.g. on a 24.04 host) predate 26.04; every Ubuntu
 # release since 7.10 uses the same bootstrap script, so fall back to it.
 dbs_script=()
 [ -e "/usr/share/debootstrap/scripts/$rel" ] || dbs_script=(/usr/share/debootstrap/scripts/gutsy)
+# Ubuntu 26.10 dropped the classic dbus package; dbus-broker provides the system bus there.
+bus=dbus; [ "$rel" = stonking ] && bus=dbus-broker
 root=$(cd "$(dirname "$0")/../.." && pwd)
 rootfs=/srv/hc-rootfs/$rel
 img=hc-$rel-systemd:m1
@@ -24,7 +26,7 @@ if ! docker image inspect "$img" >/dev/null 2>&1; then
   if [ ! -f "$rootfs/.done" ]; then
     rm -rf "$rootfs"; mkdir -p "$rootfs"
     debootstrap --variant=minbase \
-      --include=systemd,systemd-sysv,dbus,adduser,curl,ca-certificates,perl,python3,procps,iproute2,pciutils,usbutils,kmod,udev,openssh-server \
+      --include=systemd,systemd-sysv,$bus,adduser,curl,ca-certificates,perl,python3,procps,iproute2,pciutils,usbutils,kmod,udev,openssh-server \
       "$rel" "$rootfs" http://archive.ubuntu.com/ubuntu "${dbs_script[@]}"
     touch "$rootfs/.done"
   fi
