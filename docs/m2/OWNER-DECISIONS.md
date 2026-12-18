@@ -578,6 +578,9 @@ Recorded here:
 - Uniform volumes (owner): "wherever possible, make the volume assignments uniform ie /data/media across containers
   ie *arr apps so that users dont have to do location matching/overides etc." Design: one `dataRoot` mounted at
   `/data` in every media-family container with a standard tree; see "Uniform data layout" in the M12 design.
+- Directory picker (owner): "or in the wizard provide a file browser type dropdown for selecting the local directory
+  sort of thing." Every path field in onboarding and the wizard uses a directory picker backed by a
+  directories-only confined listing; see "Directory picker (API)" in the M12 design.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.

@@ -226,6 +226,26 @@ exact paths to enter (for example Sonarr root folder `/data/media/tv`, qBittorre
 - The identity preset owns the tree, so all media apps share one UID/GID and UMASK (for example `002`), which avoids
   permission mismatches between apps.
 
+### Directory picker (API)
+
+The owner asked (2026-12-18) for the wizard to "provide a file browser type dropdown for selecting the local
+directory". Every path field in onboarding and the install wizard (`stacksRoot`, `appdataRoot`, `dataRoot`, extra
+roots, per-app overrides) is chosen with a directory picker instead of typed. The screen is the HCIS
+[`PathPicker`](../ui/hcis/components/PathPicker.md) design, built separately; M12 provides its API:
+
+- `GET /api/v1/docker/paths/roots` and `GET /api/v1/docker/paths/entries?root=&path=` list **directories only**
+  under the file manager's configured roots, using the same confined `os.Root` listing as `/files/entries`
+  (ADR 0012): no symlink escape, bounded results, metadata only. Scope `docker.configure`, so the wizard works for
+  operators who do not hold `files.read`.
+- Each entry returns its name, `uid:gid` and mode, whether it is empty, free space, and a filesystem identity
+  (device) so the picker can show the one-filesystem check for the uniform data layout as the operator browses.
+- Selections are `{root, relativePath}`. The plan resolves them to host paths, re-checks them at apply time, and
+  shows the host path in the review step; the browser never sends a host path.
+- **New folder** in the picker does not create anything: it adds the folder to the draft, and the folder is created
+  by the confirmed apply step like any other planned directory.
+- Paths inside another manager's project directory, or inside `stacksRoot` of another project, are listed but
+  marked and not selectable for a new app.
+
 ### Presets and variable matching
 
 The owner asked (2026-12-18) that the wizard "look at the variables in container templates or compose that can be
@@ -301,7 +321,7 @@ layout.
 4. **Storage:** config path from `appdataRoot`; media and downloads as the uniform `/data` mount from `dataRoot`;
    other paths from `extraRoots` (likely matches
    need confirmation), changeable with the existing path picker under configured roots; shows free space from the
-   storage modules.
+   storage modules. Every path is chosen with the [directory picker](#directory-picker-api).
 5. **Identity and timezone:** PUID/PGID/UMASK from the `identity` preset via `containeridentity`, `TZ` from the
    `timezone` preset; privileged groups blocked as today.
 6. **Secrets:** generated or entered; written only to the project `.env` (0600), never to the UI, URL or logs.
