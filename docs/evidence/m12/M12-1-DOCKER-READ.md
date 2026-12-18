@@ -24,6 +24,35 @@ was added.
 | `m12-1-docker-7473fe63-debian` | Debian 13 (trixie), UEFI | 6.12.118+deb13-amd64 | 257.13 | 26.1.5+dfsg1 / 2.26.1 (`docker-compose`) | 66/66 |
 | `m12-1-docker-7473fe63-ubuntu` | Ubuntu 26.04.1 LTS, BIOS | 7.0.0-43-generic | 259.9 | 29.1.3 / 2.40.3 (`docker-compose-v2`) | 66/66 |
 
+### Docker CE from Docker's apt repository
+
+The owner decided on 2026-12-18 that Docker's apt repository is the primary source (design: #213, "Installing
+Docker"). The same 66 checks were rerun on fresh guests with Docker CE instead of the distribution packages, using
+`homelab-control_0.0.0+git.a9f03772_amd64.deb` (sha256
+`ae8e665c7e0e6e9ca3ca947783ce3f8374f917c92789f08cc906b8c0368cb80e`; the helper code is unchanged since `7473fe63`).
+
+How the repository was set up in each guest (test setup only; the M12-2a installer is not part of this PR):
+- the key came from `https://download.docker.com/linux/{debian,ubuntu}/gpg`;
+- the run stopped unless its primary fingerprint was `9DC858229FC7DD38854AE2D88D81803C0EBFCD88` (both: match;
+  key file SHA-256 `1500c1f5…b3a570`, as in the design);
+- the key was written to `/etc/apt/keyrings/docker.asc`, with a deb822 `/etc/apt/sources.list.d/docker.sources`
+  (`Suites` = `VERSION_CODENAME`, `Components: stable`, `Signed-By` that keyring);
+- the packages were `docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+  docker-ce-rootless-extras`.
+
+No distribution Docker package was installed. `apt-cache policy` shows each package installed from Docker's
+repository.
+
+| Guest | Version | Suite | docker-ce / CLI | containerd.io | Compose plugin | buildx | Result |
+|---|---|---|---|---|---|---|---|
+| `m12-1-docker-ce-a9f03772-debian` | Debian 13, UEFI | `trixie` | 5:29.10.2-1~debian.13~trixie | 2.4.3 | 5.8.1 | 0.39.1 | 66/66 |
+| `m12-1-docker-ce-a9f03772-ubuntu` | Ubuntu 26.04.1, BIOS | `resolute` | 5:29.10.2-1~ubuntu.26.04~resolute | 2.4.3 | 5.8.1 | 0.39.1 | 66/66 |
+
+Rootless used `dockerd-rootless-setuptool.sh` from `docker-ce-rootless-extras`. On Ubuntu, the AppArmor profile
+for `/usr/bin/rootlesskit` that the `apparmor` package ships covered Docker's `rootlesskit` as well. The helper
+found the engine, the CLI and the Compose plugin (`/usr/libexec/docker/cli-plugins`) with nothing to install.
+`systemd-analyze security` gave 1.1 on both guests. Both shut down by ACPI. No product fix was needed.
+
 ## Fixtures (in the guests only)
 
 Five Compose projects, each with PUID 1000, TZ Europe/Berlin, UMASK 002, a canary secret in the environment and
@@ -93,8 +122,6 @@ Each check compares the API with an independent observation in the guest: the `d
 
 ## Limits
 
-- Distribution Docker packages only; Docker's own apt repository (third-party, needs owner approval) was not
-  tested.
 - Volume sizes are not reported (no `/system/df` call).
 - The backend does not yet report a `docker` capability for navigation; the UI PR adds it (see
   `docs/m12/UI-HANDOFF.md`).
@@ -104,4 +131,6 @@ Each check compares the API with an independent observation in the guest: the `d
 
 Host: `/mnt/tank/claude-vms/artifacts/m12-1-docker-7473fe63/` (per guest: `check.log`, `setup.log`,
 `rootless-setup.log`, `guest-facts.txt`, `journal.txt`, `evidence/*.json`, `systemd-analyze-security.txt`;
-`harness/`). First attempt: `/mnt/tank/claude-vms/artifacts/m12-1-docker-00960b93/`.
+`harness/`). First attempt: `/mnt/tank/claude-vms/artifacts/m12-1-docker-00960b93/`. Docker CE run:
+`/mnt/tank/claude-vms/artifacts/m12-1-docker-ce-a9f03772/` (adds `apt-policy.txt` per guest, with the
+`docker.sources` file and the key record).
