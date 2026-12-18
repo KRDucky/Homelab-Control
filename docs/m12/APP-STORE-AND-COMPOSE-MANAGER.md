@@ -132,11 +132,56 @@ host preset, see below), `identity`
 `capabilities[]`, `network` (`bridge`, `host`), `healthcheck`, `proxy` (web port, path, WebSocket),
 `platforms` (amd64, arm64), and `risk` flags set by the linter.
 
+### Docker onboarding
+
+The owner asked (2026-12-18) that the presets be "part of the docker onboarding. defining the container config
+storage location, user and group IDs, location of the compose file storage, etc." Onboarding is the first-run
+Docker setup. It defines the presets below, and the app store wizard and new-project flow require it to be done.
+It can be re-run later from settings; re-running changes presets only (see Presets).
+
+Like the install wizard it is an API flow (detect → draft → plan → confirm → apply → verify); the screens are built
+separately.
+
+1. **Detect (read-only).**
+   - Docker Engine and the Compose v2 plugin installed and running; rootful and rootless sockets.
+   - Existing Compose projects and their owners (Arcane, Dockhand, Komodo, Git, unknown), offered for adoption
+     later, never moved.
+   - Existing conventions, as **suggestions only**: the common parent of running containers' bind mounts (for
+     `appdataRoot` and `stacksRoot`), the most used `PUID`/`PGID`/`TZ` values, existing networks named like a proxy
+     network.
+   - The host timezone.
+   - If Docker or the Compose plugin is missing, onboarding stops and says which distro packages provide them
+     (`docker.io` and `docker-compose-v2` on Debian and Ubuntu). It does not install them: package writes are not
+     authorized (owner 2026-11-21).
+2. **Endpoint:** rootful (default) or a rootless endpoint (M12-6).
+3. **Compose file storage (`stacksRoot`):** where HomeControl writes `compose.yaml`, `.env` (0600) and
+   `homecontrol.json` for each project, one directory per project. HomeControl ownership is evidence-based on this
+   root.
+4. **Container config storage (`appdataRoot`):** per-app config directories, `<appdataRoot>/<project>/<service>`.
+   May equal or sit beside `stacksRoot`; both must be under the file manager's configured roots, on a local
+   filesystem, and not inside another manager's project directory.
+5. **Data roots (`dataRoots`):** optional named roots (media, downloads, backups, …), each an existing directory.
+6. **User and group IDs (`identity`):** choose an existing host user and group (listed read-only) or enter IDs,
+   plus UMASK and supplemental groups, saved as a `containeridentity` profile. UID/GID 0 and privileged groups are
+   refused as today. Onboarding does not create users or groups (user and group management is out of scope).
+7. **Timezone:** the host timezone by default, or another IANA zone for containers only.
+8. **Networks and defaults:** create the shared `proxy` network (optional), restart policy, and M10 proxy
+   defaults when a proxy is configured.
+9. **Review → confirm → apply → verify.** The plan lists every directory to create, with owner and mode, the network
+   to create and the preset values. Apply creates only missing directories (never changes an existing directory's
+   owner or mode, never follows symlinks), creates the network, saves the presets, and then verifies each
+   directory's owner and mode and the network's existence.
+
+**Change to the identity rule.** `docs/dev/CONTAINER-IDENTITY.md` says HomeControl never runs chmod or chown.
+Onboarding needs one narrow exception: setting the owner and mode of directories that the same apply step has just
+created under `stacksRoot` and `appdataRoot`. Existing paths are still never changed; for them HomeControl keeps
+showing proposals only. This exception is part of ADR 0017 and needs its review.
+
 ### Presets and variable matching
 
 The owner asked (2026-12-18) that the wizard "look at the variables in container templates or compose that can be
 matched against presets that can be reused like PUID/PGID, Timezone, config locations etc." A **preset** is a
-host-wide value the operator sets once and every install reuses.
+host-wide value the operator sets once, in Docker onboarding, and every install reuses.
 
 **Preset set (v1).**
 
@@ -144,7 +189,8 @@ host-wide value the operator sets once and every install reuses.
 |---|---|---|
 | `identity` | A `containeridentity` profile (`media-application`, `shared-storage`, …): UID, GID, UMASK, supplemental groups | PUID/PGID/UMASK env, `user:`, `group_add` |
 | `timezone` | The host timezone from the host settings module (`timedatectl`) | `TZ` and equivalents |
-| `appdataRoot` | Chosen at first run (no assumed path) | Per-app config directory `<appdataRoot>/<project>/<service>` |
+| `stacksRoot` | Chosen in onboarding (no assumed path) | Where each project's `compose.yaml`, `.env` and `homecontrol.json` live |
+| `appdataRoot` | Chosen in onboarding (no assumed path) | Per-app config directory `<appdataRoot>/<project>/<service>` |
 | `dataRoots` | Named roots: `media`, `downloads`, `backups`, `documents`, … each a path under the file manager's configured roots | Media and data bind mounts |
 | `network` | `default` or the shared `proxy` network | `networks:` |
 | `proxy` | Base domain, entrypoint and certificate resolver from M10 | Exposed web UIs |
@@ -223,8 +269,8 @@ only through `.env`.
 | Phase | Scope | Gate |
 |---|---|---|
 | M12-0 | This design, ADR 0017, decision record, `catalog/sources.json` | Owner review |
-| M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints | Debian 13 and Ubuntu 26.04 VM runs |
-| M12-2 | Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
+| M12-1 | Read-only Docker views (projects with owner, containers, images, volumes, networks) on rootful and rootless endpoints; onboarding detect step | Debian 13 and Ubuntu 26.04 VM runs |
+| M12-2 | Docker onboarding apply (presets, directories, proxy network); Compose lifecycle for HomeControl-owned and adopted projects; YAML/ENV editor | ADR 0011 review; VM runs incl. `down -v` refusal paths |
 | M12-3 | Networks manager | ADR 0011 review; VM runs |
 | M12-4 | Catalog schema, curated templates, CI sync job, signed index, host fetch timer | Index signature and schema tests; license review per imported source |
 | M12-5 | Install wizard API (draft, validate, plan, confirm, execute) | VM runs installing curated and imported apps, port conflicts, risk blocks |

@@ -572,6 +572,9 @@ Recorded here:
   against presets that can be reused like PUID/PGID, Timezone, config locations etc." Design: host-wide presets
   (identity, timezone, appdata and data roots, network, proxy, restart) matched to template variables; see
   "Presets and variable matching" in the M12 design.
+- Onboarding (owner): "it could be part of the docker onboarding. defining the container config storage location,
+  user and group IDs, location of the compose file storage, etc." Presets are set in a first-run Docker
+  onboarding flow; see "Docker onboarding" in the M12 design.
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.

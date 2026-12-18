@@ -49,6 +49,11 @@ store built from curated, imported and linked third-party sources.
    restart policy) live in the state database. Template variables are matched to presets by platform variable,
    variable name, container path and declared image convention, each with a confidence; only exact matches are
    filled without confirmation. Secrets are never presets. Changing a preset never rewrites installed projects.
+   Presets are defined in a first-run **Docker onboarding** plan (endpoint, compose file storage `stacksRoot`,
+   container config storage `appdataRoot`, data roots, identity, timezone, proxy network). Its apply step may set
+   owner and mode only on directories it has just created under `stacksRoot` and `appdataRoot`; this narrows the
+   "never chmod or chown" rule in `docs/dev/CONTAINER-IDENTITY.md` and nothing else. It never creates users or
+   groups and never installs packages.
 9. **Rootless setup.** Uses distro packages or already-configured repositories only; never `curl | sh`, never a new
    repository without ADR 0015 enrollment.
 
