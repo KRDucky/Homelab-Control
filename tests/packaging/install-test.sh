@@ -52,7 +52,7 @@ check "storage probe helper installed, marker packaged" "1 1" "$([ -x /usr/lib/h
 check "mergerfs apply helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-mergerfs-apply ] && echo 1 || echo 0) $([ -e /etc/homelab-control/mergerfs-apply.enabled ] && echo 1 || echo 0)"
 check "mergerfs marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/mergerfs-apply.enabled)"
 units=10
-case "$pkg" in *.deb) units=18 ;; esac  # Debian/Ubuntu also ship the APT settings, live firewall, drive replacement, network probe and Docker probe helper units.
+case "$pkg" in *.deb) units=20 ;; esac  # Debian/Ubuntu also ship the APT settings, live firewall, drive replacement, network probe, Docker probe and Docker Compose helper units.
 check "units installed" "$units" "$(find /usr/lib/systemd/system -maxdepth 1 -type f -name 'homelab-control*' | wc -l)"
 aa=0
 [ -f /usr/lib/systemd/system/homelab-control-mergerfs-apply@.service.d/apparmor.conf ] && aa=1
