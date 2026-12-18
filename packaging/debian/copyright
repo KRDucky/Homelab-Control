@@ -22,6 +22,11 @@ License: Expat
 Comment: Public SDK, schemas, theme definitions and design tokens. The design tokens are
  compiled into the web UI embedded in /usr/bin/hc-api.
 
+Files: packaging/common/keys/docker.asc
+Copyright: Docker, Inc.
+License: Docker-public-key
+Comment: Installed as /usr/share/homelab-control/keys/docker.asc and pinned by fingerprint.
+
 Files: frontend/app/node_modules/@fontsource-variable/inter/*
 Copyright: 2016 The Inter Project Authors (https://github.com/rsms/inter)
 License: OFL-1.1
@@ -860,6 +865,12 @@ License: Expat
  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE.
+
+License: Docker-public-key
+ Docker, Inc. publishes this OpenPGP public key so that anyone can verify packages from its APT
+ repository (https://download.docker.com). Homelab Control redistributes it unchanged, only for
+ that purpose, and claims no rights in it. No other licence is granted or implied by Homelab
+ Control. See docs/compliance/ for the project's licence audit.
 
 License: OFL-1.1
  Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono) JetBrainsMono-Italic[wght].ttf: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)

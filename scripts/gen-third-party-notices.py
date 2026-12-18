@@ -259,8 +259,15 @@ def render_debian():
         "License: Expat",
         "Comment: Public SDK, schemas, theme definitions and design tokens. The design tokens are",
         " compiled into the web UI embedded in /usr/bin/hc-api.",
+        "",
+        # M12-2a: Docker's APT signing key, shipped unchanged (REUSE.toml: LicenseRef-Docker-public-key).
+        "Files: packaging/common/keys/docker.asc",
+        "Copyright: Docker, Inc.",
+        "License: Docker-public-key",
+        "Comment: Installed as /usr/share/homelab-control/keys/docker.asc and pinned by fingerprint.",
     ]
     texts = {"Expat": None}
+    texts["Docker-public-key"] = open(os.path.join(ROOT, "LICENSES", "LicenseRef-Docker-public-key.txt")).read()
     for p in npm:
         lic = DEB_LICENSE.get(p["license"])
         if not lic:
