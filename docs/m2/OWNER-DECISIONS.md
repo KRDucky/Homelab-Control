@@ -529,3 +529,96 @@ Recorded here:
   unit's system-call filter (`@mount`, `@module`, `@swap`, `@reboot`, `@raw-io`, `@clock`, `@debug`),
   `RestrictNamespaces=`, `ProtectKernel*`, no network, read-only devices and AppArmor `deny mount`.
 
+
+## HomeControl manages Docker Compose itself; container app store (owner, 2026-12-18)
+
+- Request (owner): "instead of relying on an API to another docker manager, do a local Docker Compose docker
+  manager with a docker networks manager and add a Docker "app store" that links to Awesome Docker and Awesome
+  Docker Compose for the "apps" and a wizard that walks you through installing them". Follow-up: "add as many
+  3rd party links as possible to the "app store" like compose templates", a service that pulls in new compose
+  files, and publisher groups "like linuxserver and binhex".
+- Decision (owner): **"Replace the 11-12 decision"**. The 2026-11-12 rule (defer Compose edits and lifecycle to
+  Arcane or Dockhand when detected; HomeControl Compose is a fallback with no feature parity) no longer applies.
+- What replaces it:
+  - HomeControl is the primary local Docker Compose manager: projects, containers, images, volumes and a
+    Docker networks manager, through the broker. `hc-api` still never joins the `docker` group.
+  - A container app store: a catalog of third-party templates and link lists, and an install wizard.
+  - Provenance still decides who writes a project (M10 rule in `docs/project/05-FEATURE-CATALOG.md`). Projects
+    created by HomeControl are HomeControl-owned. Projects that Arcane, Dockhand, Komodo or a Git reconciler
+    already own are listed and can be explicitly adopted; they are never edited without adoption. Manager API
+    adapters (for example `arcanediscovery`) stay as optional connections, not as the default path.
+  - Still out of scope: Git-sync, Restic, Grype/Trivy, multi-remote Docker hosts, visual graph,
+    in-container file browser.
+- Other managers (owner): "if the user wants to run arcane/dockhand/komodo they can but let the Homelab Control
+  tool act as the docker manager". HomeControl does not detect a manager and step aside.
+- Daemon mode (owner): "Rootful by default but give the option to setup rootless". The broker talks to the
+  system daemon (`/var/run/docker.sock`) by default; a guided rootless setup is an option. This replaces the
+  rootless-only constraint in `composediscovery/docker.go` for the M12 manager.
+- Catalog (owner): "Catalog is fine". The proposed catalog design is approved: HomeControl's own curated
+  templates, imported third-party template sources (for example linuxserver.io, binhex, Portainer and app-store
+  repositories) where their licenses allow it, link-only listings (Awesome Docker, Awesome Compose and similar)
+  where they do not, and a scheduled job that rebuilds a signed catalog index from the sources. Nothing from a
+  source installs without the wizard and an explicit confirmation.
+- Timing (owner): "As for timing, it is your pick." Chosen: M12 starts now, before the M10 proxy write slices,
+  because proxy writes are safest on HomeControl-owned projects. M10 read-only work continues in parallel.
+- WebUI (owner): "dont worry about building the webui. I will let claude design handle that after you are ready".
+  M12 delivers the API, OpenAPI contract and tests; screens are built separately against it.
+- LinuxServer.io (owner): "in short, they do not care they just ask that if you fork their images that you update
+  the branding", citing https://docs.linuxserver.io/misc/support-policy/#unsupported-and-known-to-be-broken and
+  https://docs.linuxserver.io/general/container-branding/. The `lsio-api` source no longer waits on terms.
+  HomeControl uses upstream images unchanged, never sets `init` or `entrypoint` on them, and tells users that
+  LinuxServer.io does not support containers created by management tools.
+- Presets (owner): "the wizard should look at the variables in container templates or compose that can be matched
+  against presets that can be reused like PUID/PGID, Timezone, config locations etc." Design: host-wide presets
+  (identity, timezone, appdata and data roots, network, proxy, restart) matched to template variables; see
+  "Presets and variable matching" in the M12 design.
+- Onboarding (owner): "it could be part of the docker onboarding. defining the container config storage location,
+  user and group IDs, location of the compose file storage, etc." Presets are set in a first-run Docker
+  onboarding flow; see "Docker onboarding" in the M12 design.
+- Uniform volumes (owner): "wherever possible, make the volume assignments uniform ie /data/media across containers
+  ie *arr apps so that users dont have to do location matching/overides etc." Design: one `dataRoot` mounted at
+  `/data` in every media-family container with a standard tree; see "Uniform data layout" in the M12 design.
+- Directory picker (owner): "or in the wizard provide a file browser type dropdown for selecting the local directory
+  sort of thing." Every path field in onboarding and the wizard uses a directory picker backed by a
+  directories-only confined listing; see "Directory picker (API)" in the M12 design.
+- Ownership (owner): "Let HomeControl run Chown and Chmod now that it is handling Docker locally", then "it is a
+  server manager after all". `chown`/`chmod` is a general file manager write (`files.permissions.plan/apply`,
+  `files.write`) on any path inside the configured file manager roots, planned, confirmed and audited; Docker
+  onboarding, the wizard and project view use it. Replaces the "never runs chmod or chown" rule in
+  `docs/dev/CONTAINER-IDENTITY.md`.
+- Fix permissions tool (owner): "maybe add a utility option under tools to "fix permissions" on storage locations
+  like container configs or media like how unraid can fix permissions (docker safe perms etc)". Design: Tools →
+  Fix permissions with check-then-fix profiles; see "Tools → Fix permissions" in the M12 design. Follow-up (owner):
+  "it should fix the permissions/owner on config folders too. since a common issue is that a container directory
+  gets made with root:root instead of the configured puid:pgid". The default profile re-owns root-owned config
+  folders to each service's PUID:PGID, and HomeControl pre-creates bind-mount folders with that owner before `up`.
+- Implementation (owner): "go ahead and do the work". M12 implementation and isolated testing are authorized in the
+  phase order of the M12 design, one pull request per phase, each with Graphify review and Debian/Ubuntu VM
+  evidence before it is called complete.
+- UI hints (owner): "be sure to leave hints for Claude Design so that it can make the UI properly that matches the
+  features". Every M12 phase pull request updates `docs/m12/UI-HANDOFF.md`: screens, the API calls and fields
+  behind them, loading/empty/error/forbidden/unavailable states, confirmation flows, HCIS components to use, and
+  what is not available yet.
+- Docker install source (owner): "add the docker apt repo as the primary source." Docker's apt repository is the
+  primary source for Docker Engine and Compose, distribution packages the fallback. Key verified 2026-12-18:
+  fingerprint `9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88`, signing subkey
+  `D330 6A01 8370 199E 527A E799 7EA0 A9C3 F273 FCD8`; `trixie` and `resolute` `InRelease` good signatures. This is
+  the first approved third-party repository (ADR 0015) and authorizes package writes only for the Docker packages
+  listed in the M12 design ("Installing Docker"). It narrows the 2026-11-21 "packages stay out" rule for those
+  packages only.
+- GPUs (owner): "add a gpu driver installer that also handles docker stuff i.e cuda/amd/intel docker stuff and if
+  they have a gpu for stuff like encodes/ai etc factor that into the compose stuff." Design: "GPU drivers and GPU
+  containers" in the M12 design, phase M12-7. NVIDIA Container Toolkit repository key verified 2026-12-18:
+  `C95B 321B 61E8 8C18 09C4 F759 DDCA E044 F796 ECB0` (matches the owner's MediaMouse keyring); enrolled as the
+  second third-party source for `nvidia-container-toolkit` and its `libnvidia-container` packages only. No AMD,
+  Intel or CUDA repository is added.
+- Vendor repositories (owner): "the nvidia repo is fine. if proper support requires the manufacturer repo, add it."
+  Distribution packages first; a manufacturer repository is added when the distribution cannot properly support
+  the hardware or feature, decided from a reviewed GPU-generation table. First case: NVIDIA's CUDA repository for
+  the driver on Debian 13 (Debian has 550; RTX 50-series needs ≥ 570), key `0218 2E60 104F CDC2 6EAE 1B85 97A5 D4CB
+  8793 F200` verified 2026-12-18, driver packages only.
+- Ubuntu interim releases (owner): "add support for .10 ubuntu releases". The current Ubuntu interim release (26.10
+  `stonking` today, the owner's MediaMouse release) is a supported target alongside the LTS releases and Debian.
+- Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
+  after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
+  authorize any Docker write; each write keeps its ADR 0011 review.
