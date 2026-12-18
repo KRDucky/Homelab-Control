@@ -34,6 +34,7 @@ import (
 	"homelab-control/backend/internal/auth"
 	"homelab-control/backend/internal/btrfsinfo"
 	"homelab-control/backend/internal/composediscovery"
+	"homelab-control/backend/internal/composeinfo"
 	"homelab-control/backend/internal/containeridentity"
 	"homelab-control/backend/internal/ext4info"
 	"homelab-control/backend/internal/f2fsinfo"
@@ -379,6 +380,18 @@ func (s *Server) routes() {
 	s.handle("GET /api/v1/docker/endpoints", auth.ScopeDockerRead, s.handleDockerEndpoints)
 	s.handle("GET /api/v1/docker/endpoints/{id}/inventory", auth.ScopeDockerRead, s.handleDockerInventory)
 	s.handle("GET /api/v1/docker/onboarding/detect", auth.ScopeDockerRead, s.handleDockerDetect)
+	// M12-2: Compose lifecycle, adoption and YAML/ENV editor through the opt-in
+	// hc-docker-compose helper (ADR 0008 Amendment 23, Proposed).
+	s.handle("GET /api/v1/docker/endpoints/{id}/projects/{project}/source", auth.ScopeDockerConfigure, s.handleDockerProjectSource)
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/env/reveal", auth.ScopeDockerConfigure, s.handleDockerProjectReveal)
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/lifecycle/plan", auth.ScopeDockerOperate, s.composePlanHandler(composeinfo.KindLifecycle))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/lifecycle/apply", auth.ScopeDockerOperate, s.composeApplyHandler(composeinfo.KindLifecycle))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/destroy/plan", auth.ScopeDockerDestroy, s.composePlanHandler(composeinfo.KindDestroy))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/destroy/apply", auth.ScopeDockerDestroy, s.composeApplyHandler(composeinfo.KindDestroy))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/adopt/plan", auth.ScopeDockerConfigure, s.composePlanHandler(composeinfo.KindAdopt))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/adopt/apply", auth.ScopeDockerConfigure, s.composeApplyHandler(composeinfo.KindAdopt))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/edit/plan", auth.ScopeDockerConfigure, s.composePlanHandler(composeinfo.KindEdit))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/edit/apply", auth.ScopeDockerConfigure, s.composeApplyHandler(composeinfo.KindEdit))
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "unknown API route")
 	})
@@ -555,6 +568,9 @@ func requestBodyCap(r *http.Request) int64 {
 	// File-manager write slice: content write is bounded by MaxContentBytes (+1
 	// so the handler can detect the oversize read itself); a multipart upload is
 	// bounded by MaxUploadBytes plus a small allowance for the envelope.
+	if r.Method == http.MethodPost && composeEditPath(r.URL.Path) {
+		return composeEditMaxBody
+	}
 	if r.Method == http.MethodPut && r.URL.Path == "/api/v1/files/content" {
 		return filesinfo.MaxContentBytes + 1
 	}

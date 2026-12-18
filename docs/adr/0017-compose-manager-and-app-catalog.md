@@ -8,7 +8,10 @@
 **Date:** 2026-12-18
 **Implementation:** M12-1 (read-only views and the onboarding detect step) is implemented on branch
 `feat/m12-1-docker-readonly` and awaits owner acceptance; see [`../m12/M12-1-READ-ONLY-DOCKER.md`](../m12/M12-1-READ-ONLY-DOCKER.md)
-and ADR 0008 Amendment 22 (Proposed). M12-2 onward are not started.
+and ADR 0008 Amendment 22 (Proposed). M12-2 part 2 (Compose lifecycle for HomeControl-owned and adopted
+projects, adoption, the YAML/`.env` editor API) is implemented on branch `feat/m12-2-compose-lifecycle` for
+isolated testing (owner 2026-12-18); see [`../m12/M12-2-COMPOSE-LIFECYCLE.md`](../m12/M12-2-COMPOSE-LIFECYCLE.md)
+and ADR 0008 Amendment 23 (Proposed). Item 1's "own reviewed helper" is `hc-docker-compose`.
 **Related:** ADR 0001, 0006, 0008, 0011, 0015; design [`../m12/APP-STORE-AND-COMPOSE-MANAGER.md`](../m12/APP-STORE-AND-COMPOSE-MANAGER.md).
 **Replaces:** the 2026-11-12 "defer to Arcane/Dockhand" rule in `docs/project/05-FEATURE-CATALOG.md` and
 `docs/m2/CAPABILITY-MATRIX.md`.
@@ -84,6 +87,8 @@ store built from curated, imported and linked third-party sources.
 - Rootful socket access through the broker is root-equivalent; the op list and its tests are the security
   boundary. The existing rootless-only constraint stays for `hc-docker-metadata`.
 - The guard tests in `backend/internal/guard` must cover the new ops (only `broker/runner` executes programs).
+  M12-2 adds one reviewed exemption: `internal/composeexec` (the `hc-docker-compose` helper) runs only its closed
+  `docker compose` grammar, pinned by `TestDockerComposeHelperConfined`.
 - The catalog build tool runs only in CI. Python's standard library has no YAML parser, so the tool needs one pinned,
   hash-checked YAML package in its CI environment; it is never installed on hosts or linked into Go binaries.
 - The catalog pipeline adds a CI workflow and a signing key; release signing (ADR 0009) is a prerequisite for

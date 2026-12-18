@@ -22,8 +22,10 @@ import (
 const Version = 1
 
 const (
-	// MaxRequest bounds a request frame.
-	MaxRequest = 16 << 10
+	// MaxRequest bounds a request frame. 256 KiB carries one 64 KiB compose
+	// file through the M12-2 editor ops; hc-api refuses (413) an edit whose
+	// JSON encoding would not fit.
+	MaxRequest = 256 << 10
 	// MaxResponse bounds a response frame.
 	MaxResponse = 4 << 20
 	// DefaultSocket is the packaged socket path (systemd socket unit).
