@@ -54,6 +54,18 @@ var opTimeouts = map[string]time.Duration{
 	"docker.endpoints.list":    50 * time.Second,
 	"docker.inventory":         50 * time.Second,
 	"docker.onboarding.detect": 50 * time.Second,
+	// M12-2: hc-docker-compose (broker budgets: reads 40 s, plans 2 min and
+	// 90 s, applies 12 min, 5 min, 90 s and 2 min).
+	"docker.project.source":          50 * time.Second,
+	"docker.project.reveal":          50 * time.Second,
+	"docker.project.lifecycle.plan":  130 * time.Second,
+	"docker.project.lifecycle.apply": 13 * time.Minute,
+	"docker.project.destroy.plan":    130 * time.Second,
+	"docker.project.destroy.apply":   6 * time.Minute,
+	"docker.project.adopt.plan":      100 * time.Second,
+	"docker.project.adopt.apply":     100 * time.Second,
+	"docker.project.edit.plan":       130 * time.Second,
+	"docker.project.edit.apply":      130 * time.Second,
 	// M12-2: hc-files-perms walks are bounded by MaxEntries (broker budget
 	// 4 min 20 s; onboarding apply rescans before it creates, 8 min 20 s).
 	"files.permissions.check": 5 * time.Minute,

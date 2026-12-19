@@ -21,7 +21,7 @@
 #
 # Usage:
 #   dev/vm/hc-vm.sh preflight
-#   dev/vm/hc-vm.sh fetch-image <release>          # 26.04 | 24.04
+#   dev/vm/hc-vm.sh fetch-image <release>          # 26.10 | 26.04 | 24.04
 #   dev/vm/hc-vm.sh create <name> <release>        # e.g. hc-test-u2604 26.04
 #   dev/vm/hc-vm.sh wait <name>                    # wait for DHCP + SSH + cloud-init
 #   dev/vm/hc-vm.sh ip <name>
@@ -33,7 +33,7 @@
 set -euo pipefail
 
 CONN=qemu:///system
-POOL=hc-test
+POOL=${HC_VM_POOL:-hc-test}   # override to use another existing libvirt pool; never created here
 NET=default
 PREFIX=hc-test-
 MARK="created-by=homelab-control/dev/vm/hc-vm.sh"
@@ -50,9 +50,10 @@ need_name() { [[ "${1:-}" =~ ^hc-test-[a-z0-9][a-z0-9-]{0,40}$ ]] || die "VM nam
 
 codename() {
   case "$1" in
+    26.10) echo stonking ;;   # interim release (owner 2026-12-18)
     26.04) echo resolute ;;
     24.04) echo noble ;;
-    *) die "unsupported release '$1' (26.04 or 24.04)" ;;
+    *) die "unsupported release '$1' (26.10, 26.04 or 24.04)" ;;
   esac
 }
 
@@ -112,7 +113,7 @@ pool_path() { v pool-dumpxml "$POOL" | sed -n 's|.*<path>\(.*\)</path>.*|\1|p' |
 
 make_seed() {
   local name=$1 out=$2 d
-  d=$(mktemp -d); trap 'rm -rf "$d"' RETURN
+  d=$(mktemp -d); trap 'rm -rf "$d"; trap - RETURN' RETURN   # one-shot: a RETURN trap outlives the function and would fire, with d unset, when create returns
   [ -f "$state/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C "hc-vm-test" -f "$state/id_ed25519"
   cat > "$d/user-data" <<EOF
 #cloud-config

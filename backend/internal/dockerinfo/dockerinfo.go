@@ -208,6 +208,11 @@ type Project struct {
 	Containers       int      `json:"containers"`
 	Running          int      `json:"running"`
 	AdoptionRequired bool     `json:"adoptionRequired"`
+	// Adopted is set when hc-docker-compose holds an adoption record for the
+	// project (M12-2). AdoptionChanged is set when its files no longer match
+	// the recorded hashes; writes are refused until it is adopted again.
+	Adopted         bool `json:"adopted"`
+	AdoptionChanged bool `json:"adoptionChanged"`
 }
 
 // Container is a container without its environment, command or labels.
@@ -520,8 +525,13 @@ func validProject(p Project) error {
 	if p.Endpoint != "" && !ValidID(p.Endpoint) {
 		return fmt.Errorf("invalid project %q endpoint", p.Name)
 	}
-	if p.AdoptionRequired != (p.Owner != OwnerHomeControl) {
+	// Only HomeControl's own projects and adopted projects whose files still
+	// match the record need no adoption.
+	if p.AdoptionRequired != (p.Owner != OwnerHomeControl && (!p.Adopted || p.AdoptionChanged)) {
 		return fmt.Errorf("project %q: adoption flag disagrees with owner", p.Name)
+	}
+	if p.Owner == OwnerHomeControl && p.Adopted {
+		return fmt.Errorf("project %q: HomeControl's own projects are not adopted", p.Name)
 	}
 	return nil
 }

@@ -261,6 +261,39 @@ Use the HCIS **`SafePermissionsManager`** and **`OperationPreview`** designs. Fl
 Stopping containers during a fix, per-app identities (`user:`/PUID per service), progress reporting and
 cancelling a running fix are **not available yet**.
 
+## M12-2 part 2: Compose lifecycle, adoption, editor (backend on branch `feat/m12-2-compose-lifecycle`, not accepted)
+
+Contract: OpenAPI paths `/docker/endpoints/{id}/projects/{project}/…`, schemas `Compose*`. Design:
+[`M12-2-COMPOSE-LIFECYCLE.md`](M12-2-COMPOSE-LIFECYCLE.md). Scopes `docker.operate`, `docker.configure`,
+`docker.destroy` are not default; hide each control when the session lacks its scope.
+
+- **Project row / detail.** Inventory projects now carry `adopted` and `adoptionChanged`. Show the owner badge
+  plus: "Managed by HomeControl", "Adopted" or "Adopted — files changed" (warning), or "Managed by <owner>".
+  `adoptionRequired: true` disables lifecycle and edit controls with the reason from `writeBlock`/`refused`.
+- **Lifecycle.** Buttons Start, Stop, Restart, Up (apply changes), Pull images, Recreate (per service, from
+  `services`), Down. Every click calls `/lifecycle/plan` first and opens `OperationPreview` with
+  `review.commands` (mono), `review.consequences`, `risk`. When `step_up_required` the confirm step asks for the
+  password (`POST /auth/step-up`) before `/lifecycle/apply` with the same body plus `token`. Show `run.steps[].output`
+  (already masked) in a collapsible log and `run.observed` as "N of M running". Pull and Up can take minutes:
+  show progress text, not a spinner alone; the request stays open up to ~12 minutes.
+- **Down with volumes.** Separate, destructive action (not a checkbox on Down), only with `docker.destroy`. The
+  preview lists `review.volumes` one per line and asks to type `review.confirmText` (the project name);
+  the confirm button stays disabled until it matches. `/destroy/apply` body is `{token, confirm}`.
+- **Adoption.** "Adopt project" on foreign projects: `/adopt/plan` shows `review.adoptFiles` (path, sha256
+  short, size) and the consequences (another manager may overwrite; Git pull may overwrite). `review.reAdoption`
+  means "accept the changed files" — show `project.adoption.changed`.
+- **Editor.** `GET /source` gives `files[]` (path, content, sha256) and `env.entries[]` (keys only, never values).
+  Compose files: a code editor (mono, line numbers); Save → `/edit/plan` `{file, base: sha256, content}` → show
+  `review.diff` (unified diff) and `review.validation` (`message` on failure, `warnings[]`, e.g. LinuxServer.io
+  init/entrypoint) → `/edit/apply` with the same body plus `token`. `.env`: a key/value table where values show
+  `••••`; "Reveal" calls `/env/reveal` (step-up, one value, do not cache it); edits send `set`/`unset` for the
+  changed keys only, and the review lists `envChanges` (key + added/changed/removed), never values.
+  Multi-line entries (`multiline: true`) are read-only. A `409`/`conflict: true` means the file changed: offer
+  "Reload" and keep the user's text in a scratch area.
+- **Errors.** `refused` is operator text; show it as is. `outcome: uncertain` → "The result is unknown; check the
+  project before trying again." The helper disabled (`503`) → explain enabling
+  `homelab-control-docker-compose.socket`.
+
 ## Wording and accessibility
 
 - Use "endpoint" in the UI only next to the label; users see "System Docker" or "Rootless (alice)".
@@ -269,6 +302,5 @@ cancelling a running fix are **not available yet**.
 
 ## Not available yet (backend not built)
 
-M12-2 (other parts): Compose lifecycle, YAML/`.env` editor, adoption, Docker install. Docker network creation from
-onboarding. M12-3: networks manager. M12-4/M12-5: app catalog and install wizard. M12-6: rootless guided setup.
-M10: proxy routes for projects.
+M12-2a: Docker installation. M12-3: networks manager and proxy-network creation during onboarding.
+M12-4/M12-5: app catalog and install wizard. M12-6: rootless guided setup. M10: proxy routes for projects.

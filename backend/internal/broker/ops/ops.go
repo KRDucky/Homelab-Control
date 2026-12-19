@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	. "homelab-control/backend/internal/broker/types"
+	"homelab-control/backend/internal/composeinfo"
 	"homelab-control/backend/internal/dockerinfo"
 	"homelab-control/backend/internal/filesperms"
 	"homelab-control/backend/internal/mergerfsapply"
@@ -104,6 +105,10 @@ type Env struct {
 	// Production dials storage-replace.sock. The broker never runs zpool,
 	// mdadm or btrfs itself.
 	ReplaceHelper func(ctx context.Context, req replaceexec.Request) (replaceexec.Result, error)
+	// ComposeHelper overrides the hc-docker-compose socket helper in tests.
+	// Production dials docker-compose.sock. The broker never runs docker or
+	// docker compose and never writes a project file itself.
+	ComposeHelper func(ctx context.Context, req composeinfo.Request) (composeinfo.Result, error)
 	// AptApply overrides the hc-apt-apply socket helper in tests. Production
 	// dials apt-apply.sock. The broker never writes APT files itself.
 	AptApply func(ctx context.Context, req aptapply.Request) (aptapply.Result, error)
@@ -380,7 +385,50 @@ func Registry() map[string]Op {
 			Handle:      dockerInventory, AuditArgs: dockerInventoryAuditArgs},
 		{Name: "docker.onboarding.detect", Scope: "docker.read", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
 			Description: "Docker onboarding detect step: installed components, reachable daemons, existing Compose projects and suggested presets (appdata and stacks roots, PUID/PGID/TZ/UMASK, proxy networks). Changes nothing", Handle: dockerOnboardingDetect},
-		// M12-2 (owner 2026-12-18; ADR 0008 Amendment 23, Proposed): onboarding
+		// M12-2 (ADR 0008 Amendment 23, Proposed): Compose lifecycle, adoption
+		// and the YAML/ENV editor. No broker privilege: the ops dial the opt-in
+		// hc-docker-compose helper, which resolves the project afresh and runs
+		// only closed docker compose templates. docker.operate, docker.configure
+		// and docker.destroy are known scopes, never defaults.
+		{Name: "docker.project.source", Scope: "docker.configure", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
+			Description: "A Compose project's files for the editor: compose files and .env with every value masked, file hashes, owner and adoption state, through hc-docker-compose. Changes nothing",
+			Handle:      dockerProjectSource, AuditArgs: composeAuditArgs},
+		{Name: "docker.project.reveal", Scope: "docker.configure", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
+			Description: "One .env value of a Compose project, after a password re-entry; the value is never journaled or audited",
+			Handle:      dockerProjectReveal, AuditArgs: composeAuditArgs},
+		{Name: "docker.project.lifecycle.plan", Scope: "docker.operate", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlPlan,
+			Description: "Review up, down (never with volumes), restart, stop, start, pull or recreate of one service of a HomeControl-owned or adopted Compose project. Nothing is run",
+			Handle:      composePlan(composeinfo.KindLifecycle), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskReversible, RiskDisruptive}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.lifecycle.apply", Scope: "docker.operate", Privilege: PrivNone, Timeout: 12 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Run a reviewed Compose lifecycle action through hc-docker-compose after the project is resolved again and its digest matches",
+			Handle:      composeApply(composeinfo.KindLifecycle), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskReversible, RiskDisruptive}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.destroy.plan", Scope: "docker.destroy", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlPlan,
+			Description: "Review docker compose down --volumes of a HomeControl-owned or adopted project: lists every named volume that would be deleted. Nothing is run",
+			Handle:      composePlan(composeinfo.KindDestroy), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.destroy.apply", Scope: "docker.destroy", Privilege: PrivNone, Timeout: 5 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Run a reviewed docker compose down --volumes after step-up and the typed project name",
+			Handle:      composeApply(composeinfo.KindDestroy), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.adopt.plan", Scope: "docker.configure", Privilege: PrivNone, Timeout: 90 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review adoption of another manager's Compose project: the directory and the SHA-256 of its compose files and .env. Nothing is recorded",
+			Handle:      composePlan(composeinfo.KindAdopt), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskReversible}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.adopt.apply", Scope: "docker.configure", Privilege: PrivNone, Timeout: 90 * time.Second, Admission: AdmissionControlApply,
+			Description: "Record a reviewed adoption in hc-docker-compose's adoption record; the project's files are not touched",
+			Handle:      composeApply(composeinfo.KindAdopt), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskReversible}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.edit.plan", Scope: "docker.configure", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlPlan,
+			Description: "Review a change to one compose file or to .env keys: diff (keys only for .env), base hash check and docker compose config --quiet on the candidate. Nothing is written",
+			Handle:      composePlan(composeinfo.KindEdit), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskReversible}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.edit.apply", Scope: "docker.configure", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Write a reviewed compose or .env change with a root-only backup, after the base hash and validation pass again",
+			Handle:      composeApply(composeinfo.KindEdit), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskReversible}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		// M12-2 (owner 2026-12-18; ADR 0008 Amendment 24, Proposed): onboarding
 		// directories and ownership/permission fixes. No broker privilege: the
 		// ops dial the opt-in hc-files-perms helper, which alone holds
 		// CAP_CHOWN/CAP_FOWNER and re-resolves every {root, path} selection.

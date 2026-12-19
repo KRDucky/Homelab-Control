@@ -52,7 +52,7 @@ check "storage probe helper installed, marker packaged" "1 1" "$([ -x /usr/lib/h
 check "mergerfs apply helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-mergerfs-apply ] && echo 1 || echo 0) $([ -e /etc/homelab-control/mergerfs-apply.enabled ] && echo 1 || echo 0)"
 check "mergerfs marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/mergerfs-apply.enabled)"
 units=10
-case "$pkg" in *.deb) units=20 ;; esac  # Debian/Ubuntu also ship the APT settings, live firewall, drive replacement, network probe, Docker probe and ownership helper units.
+case "$pkg" in *.deb) units=22 ;; esac  # Debian/Ubuntu also ship the APT settings, live firewall, drive replacement, network probe, Docker probe, Docker Compose and ownership helper units.
 check "units installed" "$units" "$(find /usr/lib/systemd/system -maxdepth 1 -type f -name 'homelab-control*' | wc -l)"
 aa=0
 [ -f /usr/lib/systemd/system/homelab-control-mergerfs-apply@.service.d/apparmor.conf ] && aa=1
@@ -67,6 +67,8 @@ case "$pkg" in
     check "docker probe helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-docker-probe ] && echo 1 || echo 0) $([ -e /etc/homelab-control/docker-probe.enabled ] && echo 1 || echo 0)"
     check "docker probe marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/docker-probe.enabled)"
     check "docker probe socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-docker-probe.socket 2>/dev/null || true)"
+    check "docker compose helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-docker-compose ] && echo 1 || echo 0) $([ -e /etc/homelab-control/docker-compose.enabled ] && echo 1 || echo 0)"
+    check "docker compose socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-docker-compose.socket 2>/dev/null || true)"
     check "files perms helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-files-perms ] && echo 1 || echo 0) $([ -e /etc/homelab-control/files-perms.enabled ] && echo 1 || echo 0)"
     check "files perms marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/files-perms.enabled)"
     check "files perms socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-files-perms.socket 2>/dev/null || true)"

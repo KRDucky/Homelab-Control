@@ -1,0 +1,62 @@
+<!-- SPDX-FileCopyrightText: 2026 The Homelab Control Authors -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+# M12-2 part 2: Compose lifecycle, adoption and the YAML/ENV editor
+
+**Status:** implemented for isolated testing (owner authorization 2026-12-18). Not accepted, not merged, not
+activated in production. Decisions: ADR 0017 item 1, ADR 0011, ADR 0008 Amendment 23 (all Proposed).
+Evidence: [`../evidence/m12/M12-2-COMPOSE-LIFECYCLE.md`](../evidence/m12/M12-2-COMPOSE-LIFECYCLE.md).
+M12-2 part 1 (onboarding apply, Fix permissions) and M12-2a (Docker install) are separate branches.
+
+## What it does
+
+| API (`/api/v1/docker/endpoints/{id}/projects/{project}/…`) | Scope | Risk |
+|---|---|---|
+| `GET source` | `docker.configure` | read: compose files with hashes, `.env` as keys only |
+| `POST env/reveal` `{key}` | `docker.configure` + step-up | read: one value, audited by key |
+| `POST lifecycle/plan` / `apply` `{action, service?}` | `docker.operate` | up, start, pull: reversible; down, stop, restart, recreate: disruptive (step-up) |
+| `POST destroy/plan` / `apply` `{confirm}` | `docker.destroy` | `down --volumes`: destructive (step-up and the typed project name) |
+| `POST adopt/plan` / `apply` | `docker.configure` | reversible: records file hashes |
+| `POST edit/plan` / `apply` `{file, base, content \| set/unset}` | `docker.configure` | reversible: backup kept |
+
+Every write is plan → confirm → execute (ADR 0011): the plan returns the exact `docker compose` argv, the
+consequences, and a single-use plan token (120 s) bound to the helper's digest. None of the three scopes is a
+default scope; existing accounts are not changed.
+
+## Path of a write
+
+```
+UI → hc-api (session, CSRF, scope, body shape, audit "requested")
+   → hc-broker op docker.project.<kind>.apply (token, step-up, per-project lock, journal intent)
+   → unix socket → hc-docker-compose (root, opt-in, socket-activated)
+        resolve project afresh → recompute digest → refuse unless equal and writable
+        → docker compose <closed template>  (rootless: as the endpoint's uid)
+   ← outcome + masked output + observed containers → journal outcome → audit outcome
+```
+
+- **Ownership gate.** Owner comes from evidence (ADR 0017 item 3). `homecontrol` projects are writable.
+  Projects of `arcane`, `dockhand`, `komodo`, `git` or `unknown` are refused ("adopt it before HomeControl changes
+  it") until adopted. Adoption records the directory and SHA-256 of each compose file and `.env`. When any
+  recorded file changes outside HomeControl, writes are refused again ("changed since it was adopted") and the
+  inventory shows `adoptionChanged`. HomeControl's own saves update the record.
+- **Concurrency.** The editor sends `base`, the hash it read; a different current hash is a `conflict`. Plan
+  digests cover files, owner, adoption, services and (for destroy) the named-volume list, so a change between
+  review and apply is refused with nothing run.
+- **Validation.** A candidate file is written next to the original (hidden sibling, `0600`, owner kept) and
+  checked with `docker compose config --quiet` (which never prints the interpolated model); the error is returned
+  with `.env` values masked. LinuxServer.io images with `init` or `entrypoint` produce a warning.
+- **`down -v`.** `down` never takes `--volumes`. Volume removal is the separate `destroy` op under
+  `docker.destroy`; its review lists every named volume (label `com.docker.compose.project`) and the number of
+  anonymous volumes; the apply needs a step-up and the project name typed exactly.
+- **Secrets.** `.env` values are never in argv (`--env-file` names a file), URLs, audit, the operation journal,
+  source or review answers. Compose output is capped at 8 KiB with every `.env` value replaced by `••••`.
+
+## Limits (honest)
+
+- Builds are not supported (`--no-build`); a service with only `build:` fails `up`.
+- A project started with an `--env-file` other than `.env`, or with containers from different compose files, is
+  shown but not changed.
+- Edits are one file at a time; a crash between rename and journal outcome leaves the new file in place and the
+  journal entry `uncertain` (ADR 0011 recovery).
+- Output masking is by value: a secret shorter than four characters, or one Compose transforms, is not masked.
+- Compose's own `include:` and `extends:` files are validated but not hashed; edits to them do not block writes.

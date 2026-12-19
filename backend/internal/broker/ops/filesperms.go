@@ -26,7 +26,7 @@ import (
 )
 
 // M12-2 ownership and permission fixes (owner 2026-12-18: "Let HomeControl
-// run Chown and Chmod"; ADR 0017 item 8, ADR 0008 Amendment 23, Proposed).
+// run Chown and Chmod"; ADR 0017 item 8, ADR 0008 Amendment 24, Proposed).
 // The broker holds no file-ownership capability. Every op dials the opt-in,
 // socket-activated hc-files-perms helper, which re-resolves each {root, path}
 // selection against the file manager's roots, refuses protected system paths

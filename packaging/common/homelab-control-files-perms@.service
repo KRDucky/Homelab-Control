@@ -9,7 +9,7 @@ RefuseManualStart=yes
 [Service]
 Type=oneshot
 # Owner 2026-12-18: "Let HomeControl run Chown and Chmod" (ADR 0017 item 8,
-# ADR 0008 Amendment 23, Proposed). The helper reads one closed request,
+# ADR 0008 Amendment 24, Proposed). The helper reads one closed request,
 # re-resolves every {root, path} selection against the root-owned
 # /etc/homelab-control/files.json, refuses protected system paths and
 # symlinks, and changes owner, group and mode through file descriptors. It

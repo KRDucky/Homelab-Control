@@ -712,7 +712,64 @@ ADR 0011 review.
   `internal/dockerprobe`. The helper may not link broker packages; the op registry and admission tables list
   the three ops.
 
-## Amendment 23 (2026-12-18, M12-2 part 1, Proposed): ownership and permission changes through hc-files-perms
+## Amendment 23 (2026-12-18, M12-2, Proposed): Compose lifecycle, adoption and editor through hc-docker-compose
+
+The owner authorized M12-2 part 2 (Compose lifecycle for HomeControl-owned and adopted projects, adoption, the
+YAML/`.env` editor API) for implementation and isolated testing on 2026-12-18. Acceptance, merge and production
+activation are separate owner decisions. ADR 0017 item 1 said writes get their own reviewed helper; this is it.
+Design and threat notes: [`docs/m12/M12-2-COMPOSE-LIFECYCLE.md`](../m12/M12-2-COMPOSE-LIFECYCLE.md).
+
+- **Why a second helper:** `hc-docker-probe` is GET-only and must stay so. Running `docker compose` against a
+  rootful socket is root-equivalent, so writes get their own opt-in unit and grammar instead of widening the
+  probe. `hc-api` never joins the `docker` group; the broker opens no Docker socket and writes no project file.
+- **Helper:** `hc-docker-compose`, socket-activated (`homelab-control-docker-compose.socket`, root `0600`,
+  `Accept=yes`, `MaxConnections=4`), opt-in through `/etc/homelab-control/docker-compose.enabled` (shipped),
+  socket not enabled by the package, no `[Install]` on the service. One JSON request per connection
+  (`composeinfo.Request`, unknown fields refused, 192 KiB cap).
+- **Fresh resolution:** every call reads `docker.json`, the project's containers and labelled volumes through
+  the probe's GET-only client, the working directory and compose files from Compose's labels (or the adoption
+  record, or `stacksRoot/<project>` with `homecontrol.json` for HomeControl's own stopped project), the owner
+  (ADR 0017 item 3) and the SHA-256 of every compose file and `.env` through an `os.Root` (no symlinks, no path
+  outside the directory, 1 MiB per file). A review returns a digest over the request, the project (directory,
+  owner, adoption, files, services) and the review (argv, volumes, new content hash); the broker binds it into
+  the plan token (ADR 0011); the apply recomputes it and runs only if it is equal.
+- **Write gate:** lifecycle, destroy and edit run only on projects whose owner is `homecontrol` or that are
+  adopted with unchanged hashes. Adoption records the directory, owner at adoption and file hashes in
+  `/var/lib/homelab-control-docker/adoptions.json` (root `0600`, flock, atomic replace). Any outside change to a
+  recorded file blocks writes until the project is adopted again; HomeControl's own saves update the record.
+- **Closed grammar (`composeexec.ValidArgv`, checked again by the runner):** `docker compose --ansi never
+  --project-name P --project-directory DIR -f DIR/F… [--env-file DIR/F] VERB` with VERB one of `up --detach
+  --no-build`, `down`, `restart`, `stop`, `start`, `pull`, `up --detach --no-build --no-deps --force-recreate
+  SERVICE`, `down --volumes`, `config --quiet`, `config --services`, `config --no-interpolate --format json`.
+  Plain `config` (which prints interpolated secrets), `exec`, `run`, `build`, `cp` and every other flag are
+  outside it. Fixed environment (`PATH`, `LC_ALL=C`, private `HOME`/`DOCKER_CONFIG`, `DOCKER_HOST=unix://<the
+  endpoint's socket>`); a rootless endpoint's commands run as its uid and primary gid; own process group killed
+  on timeout (30 s config, 3 min stop/down/restart, 10 min up/pull/recreate).
+- **Secrets:** `.env` values never appear in argv, URLs, audit, the journal or source/review answers. Compose's
+  output (capped 8 KiB) has every `.env` value of four or more characters replaced by `••••`. `reveal` returns
+  one value to a session with a step-up in the last 5 minutes; the audit names the key.
+- **Editor:** a compose file is replaced whole (≤64 KiB, base hash required, unified diff); `.env` is changed
+  key by key (`set`/`unset`; multi-line and duplicate keys refused). The candidate is written as a hidden sibling
+  (`O_EXCL|O_NOFOLLOW`, original owner, `0600`), checked with `docker compose config --quiet`, removed. The apply
+  copies the old file to a root-only backup (20 kept per project), writes a sibling, fsyncs, keeps owner and mode
+  (`.env` `0600`) and renames it into place. Not transactional across files; there is only one file per edit.
+- **Risk and scopes:** `docker.operate` (lifecycle; up/start/pull reversible, down/stop/restart/recreate
+  disruptive with step-up), `docker.destroy` (`down --volumes`, destructive, step-up and the typed project name,
+  review lists every named volume and the anonymous-volume count), `docker.configure` (source, reveal, adopt,
+  edit). None is a default scope. Per-project lock `docker-project:<endpoint>/<project>`.
+- **Unit:** root with `CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+  CAP_SETUID CAP_SETGID CAP_KILL`, `NoNewPrivileges=yes`, `PrivateNetwork=yes`, `IPAddressDeny=any`,
+  `RestrictAddressFamilies=AF_UNIX`, `ProtectSystem=full` (project directories stay writable),
+  `StateDirectory=homelab-control-docker` (`0711`), `PrivateDevices=yes`, the system-call filter of the other
+  helpers, no AppArmor profile (owner stance).
+- **Broker:** ten ops `docker.project.{source,reveal}` and `docker.project.{lifecycle,destroy,adopt,edit}.{plan,
+  apply}`, no broker privilege. `proto.MaxRequest` grows from 16 KiB to 256 KiB so a 64 KiB file fits in one
+  frame. hc-api extends its write deadline to 14 minutes for slow applies.
+- **Guards:** `TestDockerComposeHelperConfined` pins the unit, one `exec.Command` behind `ValidArgv`, no network
+  packages in the helper, `composeinfo` free of I/O, and `hc-api`, `hlctl` and `hc-broker` never linking
+  `internal/composeexec`. `internal/composeexec/` is the only new entry in the exec allowlist.
+
+## Amendment 24 (2026-12-18, M12-2 part 1, Proposed): ownership and permission changes through hc-files-perms
 
 The owner authorized M12-2 implementation and isolated testing on 2026-12-18 and asked that HomeControl "run
 Chown and Chmod" for container folders (ADR 0017 item 8). Acceptance and production activation stay separate
