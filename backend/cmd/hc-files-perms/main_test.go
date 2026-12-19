@@ -44,3 +44,13 @@ func TestRunRejectsUnknownFieldsAndOversize(t *testing.T) {
 		t.Fatal("oversize accepted")
 	}
 }
+
+func TestRejectTrailingDataBeforeResolution(t *testing.T) {
+	const req = `{"version":1,"action":"scan","targets":[{"root":"data","path":"app","dirMode":"0750"}]}`
+	for _, suffix := range []string{"{}", "]", "null", "!"} {
+		var out bytes.Buffer
+		if err := run(strings.NewReader(req+suffix), &out, func(string) (string, bool) { t.Fatal("resolved malformed request"); return "", false }); err == nil || out.Len() != 0 {
+			t.Fatal(suffix)
+		}
+	}
+}

@@ -293,3 +293,32 @@ func TestUnknownRootAndBadRequest(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestHardLinkAfterReview(t *testing.T) {
+	root, outside, e := fixture(t)
+	file := "appdata/sonarr/config.xml"
+	run := func(target filesperms.Target, action string) filesperms.TargetReport {
+		res := e.Run(filesperms.Request{Version: filesperms.ProtocolVersion, Action: action, Targets: []filesperms.Target{target}})
+		if len(res.Targets) != 1 {
+			t.Fatalf("response: %+v", res)
+		}
+		return res.Targets[0]
+	}
+	direct := filesperms.Target{Root: "data", Path: file, FileMode: md("0644")}
+	tree := filesperms.Target{Root: "data", Path: "appdata", Recursive: true, FileMode: md("0644")}
+	direct.Expect = run(direct, filesperms.ActionScan).State
+	tree.Expect = run(tree, filesperms.ActionScan).State
+	alias := filepath.Join(outside, "alias")
+	if err := os.Link(filepath.Join(root, file), alias); err != nil {
+		t.Fatal(err)
+	}
+	if got := run(direct, filesperms.ActionApply); got.Refused != filesperms.RefuseHardlink {
+		t.Fatal(got)
+	}
+	if got := run(tree, filesperms.ActionApply); got.Skipped[filesperms.SkipHardlink] != 1 {
+		t.Fatal(got)
+	}
+	if modeOf(t, alias).Perm() != 0600 {
+		t.Fatal("changed file outside root")
+	}
+}

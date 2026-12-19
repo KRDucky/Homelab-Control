@@ -60,6 +60,9 @@ func run(in io.Reader, out io.Writer, resolve walk.Resolver) error {
 	if err := dec.Decode(&req); err != nil {
 		return fmt.Errorf("request: %w", err)
 	}
+	if dec.Decode(new(json.RawMessage)) != io.EOF {
+		return errors.New("trailing request data")
+	}
 	res := walk.New(resolve).Run(req)
 	body, err := json.Marshal(res)
 	if err != nil {

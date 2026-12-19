@@ -70,6 +70,7 @@ const (
 	RefuseProtected    = "protected_path"
 	RefuseContains     = "contains_protected_path"
 	RefuseSymlink      = "symlink"
+	RefuseHardlink     = "hard_link"
 	RefuseNotFound     = "not_found"
 	RefuseNotDirectory = "not_directory"
 	RefuseTooLarge     = "too_many_entries"
@@ -81,6 +82,7 @@ const (
 // Skip reasons counted in reports.
 const (
 	SkipSymlink     = "symlink"
+	SkipHardlink    = "hard_link"
 	SkipOtherOwner  = "other_owner"
 	SkipMount       = "mount_point"
 	SkipPrivateFile = "private_file"

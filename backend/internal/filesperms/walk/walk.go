@@ -182,6 +182,10 @@ func (e *Engine) target(t filesperms.Target, apply bool, budget *int) filesperms
 		rep.Kind = "directory"
 	case unix.S_IFREG:
 		rep.Kind = "file"
+		if st.Nlink != 1 {
+			rep.Refused = filesperms.RefuseHardlink
+			return rep
+		}
 		if t.Recursive {
 			rep.Refused = filesperms.RefuseNotDirectory
 			return rep
@@ -303,6 +307,12 @@ func (w *walker) entry(fd int, st *unix.Stat_t, rel, _ string, top bool) {
 	*w.budget--
 	w.rep.Entries++
 	if st.Mode&unix.S_IFMT == unix.S_IFREG {
+		// A second name may be outside the authorized tree. Use the
+		// descriptor stat, including when the link appeared after planning.
+		if st.Nlink != 1 {
+			w.skip(filesperms.SkipHardlink)
+			return
+		}
 		w.rep.Bytes += st.Size
 	}
 	uid, gid, mode, modeSet := w.want(st)
