@@ -203,7 +203,7 @@ const (
 	// adopted projects: up, down (never with volumes), restart, stop, start,
 	// pull and recreate of one service.
 	ScopeDockerOperate = "docker.operate"
-	// ScopeDockerConfigure allows adoption, the YAML/ENV editor (read, save,
+	// ScopeDockerConfigure allows onboarding and presets, adoption, the YAML/ENV editor (read, save,
 	// reveal of one .env value after step-up).
 	ScopeDockerConfigure = "docker.configure"
 	// ScopeDockerDestroy allows down --volumes (named volumes are deleted)

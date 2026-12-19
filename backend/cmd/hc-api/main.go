@@ -171,7 +171,7 @@ func main() {
 		users, al, hostinfo.NewCollector(), webui.FS()).
 		WithHardware(hwinfo.New())
 	if db != nil {
-		srv.WithSessionStore(db.Sessions()).WithAuditPager(db.Audit()).WithStorageSnapshots(db.StorageSnapshots()).WithLayouts(db.Layouts())
+		srv.WithSessionStore(db.Sessions()).WithAuditPager(db.Audit()).WithStorageSnapshots(db.StorageSnapshots()).WithLayouts(db.Layouts()).WithPresets(db.Settings())
 	}
 	if *oidcConfig != "" {
 		oc, err := oidclogin.LoadConfig(*oidcConfig)
