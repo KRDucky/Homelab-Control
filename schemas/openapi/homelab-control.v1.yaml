@@ -56,7 +56,7 @@ components:
       required: [username, scopes, csrf_token, version]
       properties:
         username: { type: string, pattern: '^[a-z_][a-z0-9_-]{0,31}$' }
-        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read, docker.read] } }
+        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read, docker.read, docker.operate, docker.configure, docker.destroy] } }
         csrf_token: { type: string }
         version: { type: string }
         step_up_until: { type: string, format: date-time, description: 'When the password re-entry of this session (D-3) lapses; absent when there is none' }
@@ -2166,7 +2166,9 @@ components:
         services: { type: array, items: { type: string } }
         containers: { type: integer }
         running: { type: integer }
-        adoptionRequired: { type: boolean, description: True unless owner is homecontrol; later write phases refuse until the project is adopted }
+        adoptionRequired: { type: boolean, description: "True unless owner is homecontrol or the project is adopted with unchanged files (M12-2); writes are refused until it is adopted" }
+        adopted: { type: boolean, description: hc-docker-compose holds an adoption record for this project (M12-2) }
+        adoptionChanged: { type: boolean, description: The project's files no longer match the adoption record; adopt again before HomeControl changes it }
     DockerContainer:
       type: object
       required: [id, name, image, imageId, state, status, created, ports, mounts, networks]
@@ -2305,6 +2307,165 @@ components:
         distro: { type: string }
         installPackages: { type: array, items: { type: string }, description: Distribution packages that would provide missing components (shown, never installed here) }
         containersScanned: { type: integer }
+    ComposeFile:
+      type: object
+      required: [path, kind, exists, size]
+      properties:
+        path: { type: string, description: Relative to the working directory }
+        kind: { type: string, enum: [compose, env] }
+        exists: { type: boolean }
+        sha256: { type: string, description: Empty when .env does not exist }
+        size: { type: integer }
+    ComposeProject:
+      type: object
+      required: [endpoint, name, owner, evidence, workingDir, files, services, containers, running, writable]
+      properties:
+        endpoint: { type: string }
+        name: { type: string }
+        owner: { type: string, enum: [homecontrol, arcane, dockhand, komodo, git, unknown] }
+        evidence: { type: array, items: { type: string } }
+        workingDir: { type: string }
+        files: { type: array, items: { $ref: '#/components/schemas/ComposeFile' } }
+        services: { type: array, items: { type: string } }
+        containers: { type: integer }
+        running: { type: integer }
+        adoption:
+          type: object
+          required: [adoptedAt, adoptedBy, ownerAtAdoption, current, changed]
+          properties:
+            adoptedAt: { type: string, format: date-time }
+            adoptedBy: { type: string }
+            ownerAtAdoption: { type: string }
+            current: { type: boolean, description: Every file still matches the recorded hash }
+            changed: { type: array, items: { type: string } }
+        writable: { type: boolean, description: HomeControl's own project, or adopted with unchanged files }
+        writeBlock: { type: string, description: Why writes are refused }
+    ComposeSourceView:
+      type: object
+      properties:
+        project: { $ref: '#/components/schemas/ComposeProject' }
+        refused: { type: string }
+        source:
+          type: object
+          required: [files, env]
+          properties:
+            files:
+              type: array
+              items:
+                type: object
+                required: [path, sha256, content, truncated]
+                properties:
+                  path: { type: string }
+                  sha256: { type: string, description: Send as base when saving }
+                  content: { type: string }
+                  truncated: { type: boolean }
+            env:
+              type: object
+              required: [path, exists, entries]
+              properties:
+                path: { type: string, enum: [.env] }
+                exists: { type: boolean }
+                sha256: { type: string, description: Send as base when saving; empty when .env does not exist }
+                entries:
+                  type: array
+                  description: Every line of .env without its value.
+                  items:
+                    type: object
+                    required: [line, kind]
+                    properties:
+                      line: { type: integer }
+                      kind: { type: string, enum: [var, comment, blank, other] }
+                      key: { type: string }
+                      empty: { type: boolean }
+                      multiline: { type: boolean, description: Multi-line values are not editable here }
+    ComposeReview:
+      type: object
+      required: [kind, action, risk, commands, consequences]
+      properties:
+        kind: { type: string, enum: [lifecycle, destroy, adopt, edit] }
+        action: { type: string, enum: [up, down, restart, stop, start, pull, recreate, down-volumes, adopt, edit] }
+        service: { type: string }
+        risk: { type: string, enum: [reversible, disruptive, destructive] }
+        commands: { type: array, items: { type: array, items: { type: string } }, description: The exact docker compose argv (the socket is passed in the environment, not shown) }
+        consequences: { type: array, items: { type: string } }
+        volumes: { type: array, items: { type: string }, description: "destroy: every named volume that is deleted" }
+        confirmText: { type: string, description: "destroy: the text to type (the project name)" }
+        file: { type: string }
+        diff: { type: string, description: Unified diff of a compose file (never of .env) }
+        diffTruncated: { type: boolean }
+        envChanges:
+          type: array
+          items: { type: object, required: [key, change], properties: { key: { type: string }, change: { type: string, enum: [added, changed, removed] } } }
+        validation:
+          type: object
+          required: [ok, warnings]
+          properties:
+            ok: { type: boolean }
+            message: { type: string, description: "docker compose config --quiet error, .env values masked" }
+            warnings: { type: array, items: { type: string } }
+        adoptFiles: { type: array, items: { $ref: '#/components/schemas/ComposeFile' } }
+        newSha256: { type: string }
+        reAdoption: { type: boolean }
+    ComposePlan:
+      type: object
+      required: [risk, step_up_required]
+      properties:
+        project: { $ref: '#/components/schemas/ComposeProject' }
+        review: { $ref: '#/components/schemas/ComposeReview' }
+        refused: { type: string, description: Why no token was issued (not owned and not adopted, files changed since adoption, invalid compose, stale base hash, ...) }
+        conflict: { type: boolean, description: "The base hash or the project changed; reload and try again" }
+        risk: { type: string, enum: [reversible, disruptive, destructive] }
+        step_up_required: { type: boolean }
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+    ComposeOutcome:
+      type: object
+      required: [operation_id, outcome, message]
+      properties:
+        operation_id: { type: string }
+        outcome: { type: string, enum: [succeeded, failed, uncertain] }
+        message: { type: string }
+        recovery: { type: array, items: { type: string } }
+        run:
+          type: object
+          required: [steps]
+          properties:
+            steps:
+              type: array
+              items:
+                type: object
+                required: [argv, exitCode, output]
+                properties:
+                  argv: { type: array, items: { type: string } }
+                  exitCode: { type: integer }
+                  output: { type: string, description: Tail of Compose's output with every .env value masked }
+            observed:
+              type: object
+              properties:
+                containers: { type: integer }
+                running: { type: integer }
+                states: { type: object, additionalProperties: { type: integer } }
+                volumes: { type: array, items: { type: string } }
+            files: { type: array, items: { $ref: '#/components/schemas/ComposeFile' } }
+            backup: { type: string, description: Root-only backup of the previous file }
+            adopted: { type: boolean }
+    ComposeRevealView:
+      type: object
+      required: [key, value]
+      properties:
+        key: { type: string }
+        value: { type: string }
+    ComposeEditBody:
+      type: object
+      additionalProperties: false
+      required: [file, base]
+      properties:
+        file: { type: string, description: "A compose file path from files[] or .env" }
+        base: { type: string, description: "The sha256 the editor read (empty string for a .env that does not exist)" }
+        content: { type: string, maxLength: 65536, description: "Compose files: the whole new text" }
+        set: { type: object, additionalProperties: { type: string }, description: ".env: keys to add or change (one-line values)" }
+        unset: { type: array, items: { type: string }, description: ".env: keys to remove" }
+        token: { type: string, description: apply only }
     DockerDetectView:
       type: object
       required: [helper]
@@ -4361,6 +4522,302 @@ paths:
         '404': { description: Module disabled, or no endpoint with this id is configured, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Broker unavailable, busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/source:
+    get:
+      summary: Open a Compose project in the editor (scope docker.configure; M12-2, reads only).
+      description: >
+        Broker op docker.project.source asks the opt-in hc-docker-compose helper,
+        which resolves the project afresh (Compose labels, the adoption record,
+        or the stacks root for HomeControl's own stopped projects) and returns
+        each compose file's text and SHA-256 and .env as a list of lines with
+        keys only: values are never returned here. project.writable and
+        writeBlock say whether HomeControl may change it. Audit records the
+        endpoint and project.
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+      responses:
+        '200': { description: OK (refused says why the files could not be read), content: { application/json: { schema: { $ref: '#/components/schemas/ComposeSourceView' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/env/reveal:
+    post:
+      summary: Reveal one .env value (scope docker.configure; needs a password re-entry within 5 minutes).
+      description: >
+        Body {"key": NAME}. The broker checks the session's step-up time; the
+        value is returned once and is never written to the audit log or the
+        operation journal (the audit records the key name).
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [key], properties: { key: { type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]{0,127}$' } } }
+      responses:
+        '200': { description: The value, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeRevealView' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: The key is not defined or .env cannot be read, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/lifecycle/plan:
+    post:
+      summary: Review a Compose lifecycle action (scope docker.operate; M12-2). Nothing is run.
+      description: >
+        action is up, down, restart, stop, start, pull or recreate (recreate
+        needs service). down never removes volumes; that is
+        /destroy/plan under docker.destroy, and any other field is refused.
+        The helper refuses projects HomeControl does not own unless they are
+        adopted with unchanged files, runs docker compose config --quiet and
+        --services, and returns the exact argv and a plan token (120 s, single
+        use) bound to a digest of the project directory, owner, adoption state
+        and every file hash. down, stop, restart and recreate are disruptive
+        and their apply needs a step-up.
+      security: [{ session: [] }]
+      x-required-scope: docker.operate
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { type: string, enum: [up, down, restart, stop, start, pull, recreate] }
+                service: { type: string }
+      responses:
+        '200': { description: The plan (token empty and refused set when it is refused), content: { application/json: { schema: { $ref: '#/components/schemas/ComposePlan' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.operate, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/lifecycle/apply:
+    post:
+      summary: Run a reviewed Compose lifecycle action (scope docker.operate; step-up for disruptive actions).
+      description: >
+        Body is the reviewed action (and service) plus token. The helper
+        resolves the project again and runs only if the digest is unchanged;
+        the outcome is succeeded (exit 0), failed (non-zero exit or refused
+        before running) or uncertain (no answer). The response includes the
+        command output with .env values masked and the observed containers.
+        Commands may take up to 10 minutes (pull, up).
+      security: [{ session: [] }]
+      x-required-scope: docker.operate
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action, token]
+              properties:
+                action: { type: string, enum: [up, down, restart, stop, start, pull, recreate] }
+                service: { type: string }
+                token: { type: string }
+      responses:
+        '200': { description: The observed outcome, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeOutcome' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.operate, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/destroy/plan:
+    post:
+      summary: Review docker compose down --volumes (scope docker.destroy; M12-2). Nothing is run.
+      description: >
+        Lists every named volume (com.docker.compose.project label) and the
+        number of anonymous volumes that would be deleted, and returns
+        confirmText, the project name the operator must type. Body is {}.
+        Destructive: the apply needs a step-up and the typed name.
+      security: [{ session: [] }]
+      x-required-scope: docker.destroy
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: false } } }
+      responses:
+        '200': { description: The plan, content: { application/json: { schema: { $ref: '#/components/schemas/ComposePlan' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.destroy, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/destroy/apply:
+    post:
+      summary: Run a reviewed down --volumes (scope docker.destroy; step-up and the typed project name).
+      description: >
+        Refused without confirm, with a confirm that is not the project name,
+        without a step-up, or when the volume list or files changed since the
+        review. Deleted volumes cannot be recovered.
+      security: [{ session: [] }]
+      x-required-scope: docker.destroy
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [token, confirm], properties: { token: { type: string }, confirm: { type: string } } }
+      responses:
+        '200': { description: The observed outcome, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeOutcome' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.destroy, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/adopt/plan:
+    post:
+      summary: Review adoption of another manager's Compose project (scope docker.configure; M12-2).
+      description: >
+        Lists the files whose SHA-256 would be recorded (compose files from
+        the project's labels and .env) and what adoption means for the owner
+        (arcane, dockhand, komodo, git or unknown). HomeControl's own projects
+        and projects already adopted with unchanged files are refused. Nothing
+        is moved or rewritten. Body is {}.
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: false } } }
+      responses:
+        '200': { description: The plan, content: { application/json: { schema: { $ref: '#/components/schemas/ComposePlan' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/adopt/apply:
+    post:
+      summary: Record a reviewed adoption (scope docker.configure).
+      description: >
+        Writes the record to hc-docker-compose's root-only adoption file when
+        the files still hash as reviewed. From then on lifecycle and editor
+        writes are allowed while the hashes match; any outside change blocks
+        them until the project is adopted again.
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false, required: [token], properties: { token: { type: string } } }
+      responses:
+        '200': { description: The outcome, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeOutcome' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/edit/plan:
+    post:
+      summary: Review a change to a compose file or to .env keys (scope docker.configure; M12-2). Nothing is written.
+      description: >
+        base must be the sha256 the editor read; a different current hash is
+        refused with conflict (optimistic concurrency). A compose file is
+        replaced as a whole (content, at most 64 KiB) and the review shows a
+        unified diff. .env is changed key by key (set, unset) and the review
+        lists the keys only. The candidate is validated with docker compose
+        config --quiet next to the original; errors are returned with .env
+        values masked. LinuxServer.io images with init or entrypoint produce a
+        warning.
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ComposeEditBody' } } }
+      responses:
+        '200': { description: The plan, content: { application/json: { schema: { $ref: '#/components/schemas/ComposePlan' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: The change is too large, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/endpoints/{id}/projects/{project}/edit/apply:
+    post:
+      summary: Save a reviewed change (scope docker.configure).
+      description: >
+        Body is the reviewed change plus token. The helper checks the base
+        hash and validates again, copies the previous file to a root-only
+        backup, writes the new file atomically (owner and mode kept; .env
+        0600) and, for an adopted project, records the new hashes. Running
+        containers change only on the next up.
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
+        - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: '#/components/schemas/ComposeEditBody' } } }
+      responses:
+        '200': { description: The outcome, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeOutcome' } } } }
+        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: The change is too large, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/onboarding/detect:
     get:
       summary: Docker onboarding detect step (scope docker.read; M12-1, changes nothing).

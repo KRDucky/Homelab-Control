@@ -94,6 +94,7 @@ jobs:
             build/hc-net-probe
             build/hc-docker-probe
             build/hc-storage-replace
+            build/hc-docker-compose
             build/hlctl
             build/SHA256SUMS
             build/*.deb

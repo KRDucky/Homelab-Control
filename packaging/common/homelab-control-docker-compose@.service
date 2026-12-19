@@ -1,0 +1,66 @@
+[Unit]
+Description=Homelab Control Docker Compose helper (closed docker compose templates, adoption, editor; M12-2)
+Requires=homelab-control-docker-compose.socket
+After=homelab-control-docker-compose.socket
+ConditionPathExists=/etc/homelab-control/docker-compose.enabled
+# Instances are started only by socket activation, never by hand.
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+# ADR 0017, ADR 0008 Amendment 23 (Proposed). One request per connection:
+# resolve the project afresh (docker.json, the GET-only Engine API client,
+# Compose labels or the adoption record, owner evidence, file hashes), refuse
+# writes on projects HomeControl does not own or has not adopted, and run
+# only the closed docker compose argv templates. The rootful Docker socket is
+# root-equivalent: this unit, its op list and its tests are the boundary.
+# hc-api never joins the docker group and the broker opens no Docker socket.
+ExecStart=/usr/lib/homelab-control/hc-docker-compose
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+Group=root
+# CAP_DAC_OVERRIDE/CAP_DAC_READ_SEARCH: project directories and rootless
+# sockets owned by other users. CAP_CHOWN/CAP_FOWNER: a saved file keeps its
+# owner and mode. CAP_SETUID/CAP_SETGID: docker compose for a rootless
+# endpoint runs as that endpoint's user. CAP_KILL: a timed-out command of
+# that user is killed.
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL
+NoNewPrivileges=yes
+# Unix sockets only: the CLI talks to the daemon, the daemon pulls images.
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+# /usr, /boot and /etc read-only. Project directories (/srv, /opt, /home, …)
+# stay writable for the editor; the helper's own state is its StateDirectory.
+ProtectSystem=full
+StateDirectory=homelab-control-docker
+StateDirectoryMode=0711
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@mount @swap @reboot @raw-io @module @obsolete @debug @cpu-emulation @clock
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/var/lib/homelab-control -/var/log/homelab-control -/var/log/homelab-control-broker
+UMask=0077
+# One apply runs at most one 10-minute command (pull, up, recreate).
+TimeoutStartSec=12min
+MemoryMax=512M
+TasksMax=128
+LimitCORE=0
+
+# No [Install] section: the helper cannot be enabled at boot.

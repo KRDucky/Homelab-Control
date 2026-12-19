@@ -55,6 +55,7 @@ backend:
 	cd backend && CGO_ENABLED=0 $(GO) build $(GOFLAGS_BUILD) -ldflags '$(LDFLAGS)' -o ../$(OUT)/hc-net-probe ./cmd/hc-net-probe
 	cd backend && CGO_ENABLED=0 $(GO) build $(GOFLAGS_BUILD) -ldflags '$(LDFLAGS)' -o ../$(OUT)/hc-docker-probe ./cmd/hc-docker-probe
 	cd backend && CGO_ENABLED=0 $(GO) build $(GOFLAGS_BUILD) -ldflags '$(LDFLAGS)' -o ../$(OUT)/hc-storage-replace ./cmd/hc-storage-replace
+	cd backend && CGO_ENABLED=0 $(GO) build $(GOFLAGS_BUILD) -ldflags '$(LDFLAGS)' -o ../$(OUT)/hc-docker-compose ./cmd/hc-docker-compose
 	cd $(RUST_DIR) && $(CARGO) fetch --locked
 	cd $(RUST_DIR) && reg=$$(ls -d "$(CARGO_HOME_DIR)"/registry/src/index.crates.io-* 2>/dev/null | head -1); \
 	  RUSTFLAGS="$(RUSTFLAGS_BUILD)$${reg:+ --remap-path-prefix=$$reg=/crates}" \
@@ -63,7 +64,7 @@ backend:
 	cp $(RUST_BIN) $(OUT)/hc-audit-retention
 
 build: frontend backend
-	cd $(OUT) && sha256sum hc-api hc-broker hlctl hc-audit-retention hc-storage-probe hc-mergerfs-apply hc-apt-apply hc-net-probe hc-docker-probe hc-storage-replace > SHA256SUMS && cat SHA256SUMS
+	cd $(OUT) && sha256sum hc-api hc-broker hlctl hc-audit-retention hc-storage-probe hc-mergerfs-apply hc-apt-apply hc-net-probe hc-docker-probe hc-storage-replace hc-docker-compose > SHA256SUMS && cat SHA256SUMS
 
 test: test-go test-rust test-frontend test-release
 
