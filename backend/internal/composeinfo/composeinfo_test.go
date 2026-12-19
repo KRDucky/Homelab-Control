@@ -212,3 +212,15 @@ func TestRiskClasses(t *testing.T) {
 		t.Error("kind risks")
 	}
 }
+
+func TestRequestRequiresEOF(t *testing.T) {
+	const req = `{"version":1,"kind":"source","mode":"read","endpoint":"system","project":"media"}`
+	if _, err := UnmarshalRequest([]byte(req + "\n")); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"{}", "]", "}", "null", "!"} {
+		if _, err := UnmarshalRequest([]byte(req + suffix)); err == nil {
+			t.Fatalf("accepted suffix %q", suffix)
+		}
+	}
+}

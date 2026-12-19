@@ -178,8 +178,8 @@ Contract: OpenAPI paths `/docker/endpoints/{id}/projects/{project}/…`, schemas
 - **Lifecycle.** Buttons Start, Stop, Restart, Up (apply changes), Pull images, Recreate (per service, from
   `services`), Down. Every click calls `/lifecycle/plan` first and opens `OperationPreview` with
   `review.commands` (mono), `review.consequences`, `risk`. When `step_up_required` the confirm step asks for the
-  password (`POST /auth/step-up`) before `/lifecycle/apply` with the same body plus `token`. Show `run.steps[].output`
-  (already masked) in a collapsible log and `run.observed` as "N of M running". Pull and Up can take minutes:
+  password (`POST /auth/step-up`) before `/lifecycle/apply` with the same body plus `token`. Show each step exit code
+  (diagnostic text is withheld) and `run.observed` as "N of M running". Pull and Up can take minutes:
   show progress text, not a spinner alone; the request stays open up to ~12 minutes.
 - **Down with volumes.** Separate, destructive action (not a checkbox on Down), only with `docker.destroy`. The
   preview lists `review.volumes` one per line and asks to type `review.confirmText` (the project name);

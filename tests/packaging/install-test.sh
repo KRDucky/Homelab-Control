@@ -68,6 +68,7 @@ case "$pkg" in
     check "docker probe marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/docker-probe.enabled)"
     check "docker probe socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-docker-probe.socket 2>/dev/null || true)"
     check "docker compose helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-docker-compose ] && echo 1 || echo 0) $([ -e /etc/homelab-control/docker-compose.enabled ] && echo 1 || echo 0)"
+    check "docker compose marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/docker-compose.enabled)"
     check "docker compose socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-docker-compose.socket 2>/dev/null || true)"
     check "storage replace helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-storage-replace ] && echo 1 || echo 0) $([ -e /etc/homelab-control/storage-replace.enabled ] && echo 1 || echo 0)"
     check "storage replace socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-storage-replace.socket 2>/dev/null || true)" ;;
