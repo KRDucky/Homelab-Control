@@ -154,6 +154,9 @@ type Server struct {
 	files filesinfo.Set
 	// filePlans holds single-use delete-plan tokens (no broker file op).
 	filePlans *filePlanStore
+	// presets is the state database's settings store (M12-2 Docker presets);
+	// nil answers 503 on the onboarding and preset routes.
+	presets PresetStore
 	// oidc is the optional single sign-on provider (nil = disabled).
 	oidc *oidclogin.Flow
 }
@@ -392,6 +395,17 @@ func (s *Server) routes() {
 	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/adopt/apply", auth.ScopeDockerConfigure, s.composeApplyHandler(composeinfo.KindAdopt))
 	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/edit/plan", auth.ScopeDockerConfigure, s.composePlanHandler(composeinfo.KindEdit))
 	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/edit/apply", auth.ScopeDockerConfigure, s.composeApplyHandler(composeinfo.KindEdit))
+	// M12-2: onboarding apply (presets and directories), the directory
+	// picker, and ownership/permission fixes through hc-files-perms.
+	s.handle("GET /api/v1/docker/presets", auth.ScopeDockerRead, s.handleDockerPresets)
+	s.handle("POST /api/v1/docker/onboarding/plan", auth.ScopeDockerConfigure, s.handleDockerOnboardingPlan)
+	s.handle("POST /api/v1/docker/onboarding/apply", auth.ScopeDockerConfigure, s.handleDockerOnboardingApply)
+	s.handle("GET /api/v1/docker/paths/roots", auth.ScopeDockerConfigure, s.handleDockerPathRoots)
+	s.handle("GET /api/v1/docker/paths/entries", auth.ScopeDockerConfigure, s.handleDockerPathEntries)
+	s.handle("POST /api/v1/files/permissions/plan", auth.ScopeFilesWrite, s.handleFilesPermissionsPlan)
+	s.handle("POST /api/v1/files/permissions/apply", auth.ScopeFilesWrite, s.handleFilesPermissionsApply)
+	s.handle("GET /api/v1/tools/permissions/profiles", auth.ScopeFilesRead, s.handlePermissionProfiles)
+	s.handle("POST /api/v1/tools/permissions/check", auth.ScopeFilesRead, s.handlePermissionCheck)
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "unknown API route")
 	})

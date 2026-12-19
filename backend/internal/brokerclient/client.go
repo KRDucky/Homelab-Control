@@ -66,6 +66,13 @@ var opTimeouts = map[string]time.Duration{
 	"docker.project.adopt.apply":     100 * time.Second,
 	"docker.project.edit.plan":       130 * time.Second,
 	"docker.project.edit.apply":      130 * time.Second,
+	// M12-2: hc-files-perms walks are bounded by MaxEntries (broker budget
+	// 4 min 20 s; onboarding apply rescans before it creates, 8 min 20 s).
+	"files.permissions.check": 5 * time.Minute,
+	"files.permissions.plan":  5 * time.Minute,
+	"files.permissions.apply": 5 * time.Minute,
+	"docker.onboarding.plan":  5 * time.Minute,
+	"docker.onboarding.apply": 9 * time.Minute,
 	// Pool and maintain applies wait on the helper (broker budget 90s).
 	"mergerfs.pool.apply":     110 * time.Second,
 	"mergerfs.maintain.apply": 110 * time.Second,

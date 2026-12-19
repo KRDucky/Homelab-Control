@@ -2473,6 +2473,115 @@ components:
         helper: { $ref: '#/components/schemas/DockerHelperState' }
         reason: { type: string }
         detect: { $ref: '#/components/schemas/DockerDetect' }
+    PathRef:
+      type: object
+      additionalProperties: false
+      required: [root, path]
+      description: A directory selection under a file manager root (M12-2). The browser never sends a host path.
+      properties:
+        root: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+        path: { type: string, maxLength: 4096, description: 'Relative path inside the root; empty is the root itself' }
+    DockerPresets:
+      type: object
+      additionalProperties: false
+      required: [identity, timezone, stacksRoot, appdataRoot]
+      description: >
+        Host-wide Docker presets (M12-2, design "Presets and variable matching"). Defaults: version 1,
+        endpoint system, umask 002, network default, restart unless-stopped. UID/GID 0, GID 0 as a
+        supplemental group and privileged host groups (docker, sudo, adm, …) are refused.
+      properties:
+        version: { type: integer, enum: [1] }
+        endpoint: { type: string }
+        identity:
+          type: object
+          additionalProperties: false
+          required: [uid, gid]
+          properties:
+            uid: { type: integer, minimum: 1, maximum: 4294967294 }
+            gid: { type: integer, minimum: 1, maximum: 4294967294 }
+            umask: { type: string, pattern: '^0?[0-7]{3}$' }
+            supplementalGroups: { type: array, maxItems: 32, items: { type: integer, minimum: 1 } }
+            profile: { type: string, description: containeridentity profile id }
+        timezone: { type: string, description: IANA zone }
+        stacksRoot: { $ref: '#/components/schemas/PathRef' }
+        appdataRoot: { $ref: '#/components/schemas/PathRef' }
+        dataRoot: { oneOf: [{ $ref: '#/components/schemas/PathRef' }, { type: 'null' }] }
+        createDataTree: { type: boolean, description: 'Create torrents/{movies,tv,music,books}, usenet/{incomplete,complete/...} and media/{movies,tv,music,books} under dataRoot' }
+        extraRoots:
+          type: array
+          maxItems: 8
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, root, path]
+            properties:
+              name: { type: string, pattern: '^[a-z][a-z0-9-]{0,31}$' }
+              root: { type: string }
+              path: { type: string }
+        network: { type: string, description: 'Docker network preset (default or a shared proxy network name); saved only, not created in M12-2 part 1' }
+        restart: { type: string, enum: ['no', always, unless-stopped, on-failure] }
+    FilesPermsTarget:
+      type: object
+      additionalProperties: false
+      required: [root, path]
+      description: >
+        One ownership/permission change (M12-2). At least one of uid, gid, dirMode or fileMode. Modes are
+        3-4 octal digits; set-user-ID and any write bit for other (777, 666) are refused; file modes carry
+        no set-group-ID or sticky bit. A file keeps execute bits it already has for classes fileMode lets read.
+      properties:
+        root: { type: string }
+        path: { type: string }
+        uid: { type: integer, minimum: 0, maximum: 4294967294 }
+        gid: { type: integer, minimum: 0, maximum: 4294967294 }
+        dirMode: { type: string, pattern: '^[0-7]{3,4}$' }
+        fileMode: { type: string, pattern: '^[0-7]{3,4}$' }
+        recursive: { type: boolean }
+        crossMounts: { type: boolean, description: Enter mount points inside the tree }
+        includeOtherOwners: { type: boolean, description: 'Also change entries owned by another non-root UID (skipped with their subtree by default)' }
+        keepPrivateFiles: { type: boolean, description: Skip files named .env and homecontrol.json }
+        expect: { type: string, description: 'Apply only: the plan''s scanned state of the selected entry (plan.expect[i])' }
+    FilesPermsTargetReport:
+      type: object
+      description: >
+        Scan or apply result of one target. refused is one of unknown_root, bad_path, protected_path,
+        contains_protected_path, symlink, not_found, not_directory, too_many_entries, changed_since_plan,
+        unreadable, special_file. skipped counts symlink, other_owner, mount_point, private_file,
+        special_file, protected_path, too_deep. groups are first-level directories (for example one
+        project's config folder) with their own counts.
+      properties:
+        root: { type: string }
+        path: { type: string }
+        refused: { type: string }
+        kind: { type: string, enum: [directory, file] }
+        owner: { type: string, description: 'uid:gid before the change' }
+        mode: { type: string }
+        state: { type: string }
+        entries: { type: integer }
+        match: { type: integer }
+        change: { type: integer }
+        bytes: { type: integer }
+        skipped: { type: object, additionalProperties: { type: integer } }
+        mountPoints: { type: integer }
+        groups: { type: array, items: { type: object, properties: { name: { type: string }, owner: { type: string }, entries: { type: integer }, change: { type: integer }, skipped: { type: integer } } } }
+        changed: { type: integer }
+        failed: { type: integer }
+        partial: { type: boolean }
+        failedPaths: { type: array, maxItems: 20, items: { type: string } }
+    OnboardingDirReport:
+      type: object
+      properties:
+        root: { type: string }
+        path: { type: string }
+        refused: { type: string }
+        exists: { type: boolean }
+        missing: { type: integer, description: Path components that do not exist yet }
+        owner: { type: string }
+        mode: { type: string }
+        device: { type: string, description: 'major:minor of the directory or its nearest existing parent' }
+        matches: { type: boolean, description: An existing directory already has the planned owner and mode (it is never changed) }
+        created: { type: integer }
+        failed: { type: boolean }
+        verified: { type: boolean }
     FirewallSnapshot:
       type: object
       required: [active, activeReason, alsoActive, backends, source, notes]
@@ -3661,6 +3770,91 @@ paths:
         '404': { description: Unknown root or path, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'delete_conflict (the target changed; nothing deleted) or not_empty', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: No browseable roots or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /files/permissions/plan:
+    post:
+      summary: Review an ownership and permission change (chown/chmod) under the file manager roots (scope files.write; M12-2).
+      description: >
+        Broker op files.permissions.plan through the opt-in hc-files-perms helper. Scans every target
+        (optionally recursive) and reports entries that match, would change or are skipped, mount points,
+        size, first-level groups and the selected entry's current owner and mode (kept so a new plan can
+        restore them). Protected paths (the shared parents /, /var, /var/lib, /srv, /mnt, /media, /opt,
+        /tmp themselves, and anything in /etc, /usr, /boot, /proc, /sys, /dev, /run, /home, /root,
+        /var/lib/docker, /var/log, …; see /tools/permissions/profiles protectedPaths) and any target that
+        contains one, symlinks, and more than 250 000 entries are refused. A token is issued only when
+        no target is refused and something would change. UID or GID 0 needs acknowledgeRootOwner "root".
+        Risk disruptive: apply needs a password re-entry. There is no rollback.
+      security: [{ session: [] }]
+      x-required-scope: files.write
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: false, required: [targets], properties: { targets: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/FilesPermsTarget' } }, acknowledgeRootOwner: { type: string, enum: [root] } } } } }
+      responses:
+        '200': { description: 'helper, reason, ready, risk, step_up_required, token, expires_at, targets (reports), expect (scanned state per target), consequences', content: { application/json: { schema: { type: object, properties: { ready: { type: boolean }, token: { type: string }, expect: { type: array, items: { type: string } }, targets: { type: array, items: { $ref: '#/components/schemas/FilesPermsTargetReport' } } } } } } }
+        '400': { description: Invalid targets or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.write, Origin/CSRF rejected, or policy_denied (UID/GID 0 without the acknowledgement)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: busy, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /files/permissions/apply:
+    post:
+      summary: Apply a reviewed ownership and permission change (scope files.write; password re-entry; M12-2).
+      description: >
+        Send the plan's targets with expect set from plan.expect, the same acknowledgeRootOwner and the
+        token. The broker refuses a different request (409 conflict); the helper refuses a target whose
+        selected entry changed since the scan (refused changed_since_plan). Entries are changed through
+        file descriptors after their device and inode are compared; symlinks are never followed. The
+        outcome reports changed, skipped and failed counts and up to 20 failed relative paths; a partial
+        result is reported as failed with no rollback.
+      security: [{ session: [] }]
+      x-required-scope: files.write
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: false, required: [targets, token], properties: { targets: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/FilesPermsTarget' } }, acknowledgeRootOwner: { type: string, enum: [root] }, token: { type: string, maxLength: 2048 } } } } }
+      responses:
+        '200': { description: 'operation_id, outcome, message, targets (reports with changed, failed, partial)', content: { application/json: { schema: { type: object } } } }
+        '400': { description: Invalid targets, body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.write, Origin/CSRF rejected, step_up_required or policy_denied', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'plan_invalid, conflict or busy; nothing was changed', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: outcome_unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /tools/permissions/profiles:
+    get:
+      summary: Tools → Fix permissions profiles (scope files.read; M12-2).
+      description: >
+        Docker-safe (default), container-config, media and custom, with their targets, owner and modes,
+        and skips; presetsConfigured tells whether the preset-based profiles can run; protectedPaths lists
+        the system trees that are always refused.
+      security: [{ session: [] }]
+      x-required-scope: files.read
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      responses:
+        '200': { description: 'profiles, presetsConfigured, protectedPaths (trees refused with everything inside), protectedParents (refused themselves only)', content: { application/json: { schema: { type: object } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing files.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /tools/permissions/check:
+    post:
+      summary: Check step of Tools → Fix permissions (scope files.read; read-only; M12-2).
+      description: >
+        Expands a profile from the saved Docker presets (projects for container-config, subfolders for
+        media, custom for custom) into targets and runs the read-only broker op files.permissions.check.
+        Returns the targets (send them unchanged to /files/permissions/plan to fix) and the report.
+        Preset-based profiles answer 409 onboarding_required until Docker onboarding was applied.
+      security: [{ session: [] }]
+      x-required-scope: files.read
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: false, required: [profile], properties: { profile: { type: string, enum: [docker-safe, container-config, media, custom] }, projects: { type: array, items: { type: string } }, subfolders: { type: array, items: { type: string } }, custom: { $ref: '#/components/schemas/FilesPermsTarget' } } } } }
+      responses:
+        '200': { description: 'profile, targets, report {helper, reason, targets}', content: { application/json: { schema: { type: object, properties: { profile: { type: string }, targets: { type: array, items: { $ref: '#/components/schemas/FilesPermsTarget' } }, report: { type: object, properties: { helper: { type: string, enum: [available, disabled, error] }, reason: { type: string }, targets: { type: array, items: { $ref: '#/components/schemas/FilesPermsTargetReport' } } } } } } } } }
+        '400': { description: Invalid profile parameters, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing files.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: onboarding_required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/search:
     get:
       summary: Search the local package cache (read-only; scope packages.read).
@@ -4845,6 +5039,107 @@ paths:
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Broker unavailable, busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/presets:
+    get:
+      summary: Saved Docker presets (scope docker.read; M12-2).
+      description: >
+        Returns configured false until Docker onboarding was applied. Presets live in the state
+        database; changing them never rewrites installed projects.
+      security: [{ session: [] }]
+      x-required-scope: docker.read
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      responses:
+        '200': { description: 'configured, presets, updatedAt, updatedBy', content: { application/json: { schema: { type: object, required: [configured], properties: { configured: { type: boolean }, presets: { $ref: '#/components/schemas/DockerPresets' }, updatedAt: { type: string, format: date-time }, updatedBy: { type: string } } } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: State database or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/onboarding/plan:
+    post:
+      summary: Review Docker onboarding presets and the directories they create (scope docker.configure; M12-2).
+      description: >
+        Broker op docker.onboarding.plan through the opt-in hc-files-perms helper (dirscan). Lists
+        stacksRoot and appdataRoot (0750), dataRoot and the optional standard data tree and extra roots
+        (2775), all owned by the identity preset, with whether each exists, how many components are
+        missing, the current owner and mode, and the filesystem device. dataTree reports whether
+        torrents, usenet and media are on one filesystem. Nothing is created. plan.token is present only
+        when no directory is refused (protected path, symlink, not a directory). Risk reversible.
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: false, required: [presets], properties: { presets: { $ref: '#/components/schemas/DockerPresets' } } } } }
+      responses:
+        '200': { description: 'presets (normalised), roles (per directory, in plan order), plan {helper, reason, ready, risk, step_up_required, token, expires_at, dirs}, dataTree, network, notes', content: { application/json: { schema: { type: object, properties: { presets: { $ref: '#/components/schemas/DockerPresets' }, roles: { type: array, items: { type: string } }, plan: { type: object, properties: { dirs: { type: array, items: { $ref: '#/components/schemas/OnboardingDirReport' } } } }, dataTree: { type: object }, network: { type: string }, notes: { type: array, items: { type: string } } } } } } }
+        '400': { description: invalid_presets (with an operator sentence) or invalid body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.configure, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: busy (onboarding being applied), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker, state database or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/onboarding/apply:
+    post:
+      summary: Create the reviewed onboarding directories and save the presets (scope docker.configure; M12-2).
+      description: >
+        Broker op docker.onboarding.apply. Rescans the directories and refuses (409 conflict) when
+        anything changed since the plan or the presets differ; then creates only missing directories
+        with the identity owner and planned mode through hc-files-perms (never changing an existing
+        directory, never following a symlink) and verifies each. The presets are saved in the state
+        database only when the outcome is succeeded (presetsSaved). No password re-entry (risk reversible).
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, additionalProperties: false, required: [presets, token], properties: { presets: { $ref: '#/components/schemas/DockerPresets' }, token: { type: string, maxLength: 2048 } } } } }
+      responses:
+        '200': { description: 'operation_id, outcome (succeeded, failed, uncertain), message, dirs, presetsSaved', content: { application/json: { schema: { type: object, properties: { operation_id: { type: string }, outcome: { type: string }, message: { type: string }, presetsSaved: { type: boolean }, dirs: { type: array, items: { $ref: '#/components/schemas/OnboardingDirReport' } } } } } } }
+        '400': { description: Invalid presets, body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.configure, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'plan_invalid, conflict (changed since the plan) or busy; nothing was created', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: outcome_unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Broker, helper, state database or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/paths/roots:
+    get:
+      summary: File manager roots for the directory picker (scope docker.configure; M12-2).
+      description: Root ids and labels only, never host paths. Same roots as /files/roots, without needing files.read.
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      parameters:
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      responses:
+        '200': { description: roots and browseAvailable, content: { application/json: { schema: { type: object } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: Missing docker.configure, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: Audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /docker/paths/entries:
+    get:
+      summary: Subdirectories of one directory for the directory picker (scope docker.configure; M12-2).
+      description: >
+        Directories only, under a configured root, with the confined O_NOFOLLOW listing of /files/entries
+        (ADR 0012): symlinks are not listed or followed, at most 4096 names. Each entry has its
+        {root, path} selection, info {name, owner uid:gid, mode, empty (null when unknown), device
+        major:minor, freeBytes}, and selectable (false inside the saved stacks root). self describes
+        the listed directory. hc-api lists as its own service user, so a directory it cannot read is a 403.
+      security: [{ session: [] }]
+      x-required-scope: docker.configure
+      parameters:
+        - { name: root, in: query, required: true, schema: { type: string } }
+        - { name: path, in: query, required: false, schema: { type: string } }
+        - { name: Origin, in: header, required: true, schema: { type: string } }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      responses:
+        '200': { description: 'root, path, self, entries, omitted', content: { application/json: { schema: { type: object } } } }
+        '400': { description: Path is not a relative path or not a directory, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing docker.configure, Origin/CSRF rejected, path outside the root or not readable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: Unknown root or path, or module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: No browseable roots or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /xfs:
     get:
       summary: Read-only XFS inventory (scope xfs.read).

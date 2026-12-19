@@ -86,7 +86,8 @@ var registry = []Module{
 	{ID: "bonds", Title: "Bonds / LACP", Description: "read-only kernel bonding and LACP (802.3ad) inventory with the observed configuration stack", Scopes: []string{"networking.bonds.read"}, APIPrefix: "/api/v1/bonds", Path: "/network/bonds"},
 	{ID: "firewall", Title: "Firewall", Description: "read-only view of the active firewall backend and its saved configuration", Scopes: []string{"networking.firewall.read"}, APIPrefix: "/api/v1/firewall", OpPrefix: "network.firewall.", Path: "/network/firewall"},
 	// M12-1: read-only Docker views through the opt-in hc-docker-probe helper.
-	{ID: "docker", Title: "Docker", Description: "read-only Docker endpoints, Compose projects with ownership, containers, images, volumes and networks, plus the onboarding detect step", Scopes: []string{"docker.read"}, APIPrefix: "/api/v1/docker", OpPrefix: "docker.", Path: "/docker"},
+	// M12-2: onboarding (presets and directories) and the directory picker.
+	{ID: "docker", Title: "Docker", Description: "Docker endpoints, Compose projects with ownership, containers, images, volumes and networks, plus onboarding (detect, presets and directories) and the directory picker", Scopes: []string{"docker.read", "docker.configure"}, APIPrefix: "/api/v1/docker", OpPrefix: "docker.", Path: "/docker"},
 }
 
 // All returns the registered modules.

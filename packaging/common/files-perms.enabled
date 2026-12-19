@@ -1,0 +1,3 @@
+# Packaged marker for homelab-control-files-perms.socket (M12-2 ownership and
+# permission helper). The package does not enable the socket.
+# Remove this file to make ConditionPathExists fail and turn the helper off.
