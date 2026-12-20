@@ -6,6 +6,7 @@ package storagetools
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -85,6 +86,32 @@ func TestBtrfsTemplatesAreReadOnly(t *testing.T) {
 			if strings.Contains(" "+joined+" ", " "+w+" ") {
 				t.Fatalf("template %q contains %q", joined, w)
 			}
+		}
+	}
+}
+
+// btrfs replace status -1 prints one line (btrfs-progs cmds/replace.c); these
+// are the forms seen on Ubuntu 26.04 and Debian 13 guests, plus running.
+func TestParseBtrfsReplace(t *testing.T) {
+	pct := func(v float64) *float64 { return &v }
+	for in, want := range map[string]BtrfsReplace{
+		"Never started\n": {State: "never", Text: "Never started"},
+		" 12.3% done, 0 write errs, 0 uncorr. read errs\n": {State: "running", Percent: pct(12.3), Text: "12.3% done, 0 write errs, 0 uncorr. read errs"},
+		"Started on  1.Dec 09:37:30, finished on  1.Dec 09:37:41, 0 write errs, 0 uncorr. read errs\n": {State: "finished",
+			Text: "Started on  1.Dec 09:37:30, finished on  1.Dec 09:37:41, 0 write errs, 0 uncorr. read errs"},
+		"Started on  1.Dec 09:01:50, canceled on  1.Dec 09:01:51 at 0.0%, 0 write errs, 0 uncorr. read errs\n": {State: "canceled",
+			Text: "Started on  1.Dec 09:01:50, canceled on  1.Dec 09:01:51 at 0.0%, 0 write errs, 0 uncorr. read errs"},
+		"Started on  1.Dec 09:01:50, suspended on  1.Dec 09:02:10 at 40.0%, 0 write errs, 0 uncorr. read errs\n": {State: "suspended",
+			Text: "Started on  1.Dec 09:01:50, suspended on  1.Dec 09:02:10 at 40.0%, 0 write errs, 0 uncorr. read errs"},
+	} {
+		got, err := ParseBtrfsReplace([]byte(in))
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %+v %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "something else\n", strings.Repeat("x", 600)} {
+		if _, err := ParseBtrfsReplace([]byte(bad)); err == nil {
+			t.Errorf("%q accepted", bad)
 		}
 	}
 }

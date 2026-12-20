@@ -262,8 +262,81 @@ describe('Firewall page', () => {
     expect(screen.getByRole('table', { name: /user rules/i })).toBeTruthy();
     expect(screen.getByText('lan ssh')).toBeTruthy();
     expect(screen.queryByRole('heading', { name: /firewalld zones/i })).toBeNull();
-    expect(screen.getByText(/does not read\s+the live kernel ruleset/)).toBeTruthy();
+    expect(screen.getByText(/the kernel's current nftables ruleset/)).toBeTruthy();
     expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('shows the live nftables ruleset when the helper answers', async () => {
+    vi.mocked(getFirewall).mockResolvedValue({
+      ...ufw,
+      live: {
+        available: true,
+        source: 'live kernel ruleset (nft list ruleset)',
+        nftVersion: '1.1.6',
+        rules: 5,
+        truncated: false,
+        errors: [],
+        text: 'table inet filter {\n\tchain input {\n\t\ttcp dport 22 accept\n\t}\n}\n',
+        tables: [
+          {
+            family: 'inet',
+            name: 'filter',
+            chains: [
+              { name: 'input', type: 'filter', hook: 'input', priority: 0, policy: 'drop', rules: 4 },
+              { name: 'helper', rules: 1 },
+            ],
+          },
+        ],
+      },
+    });
+    render(<Firewall csrf="t" onUnauthorized={onUnauthorized} />);
+    expect(await screen.findByRole('heading', { name: 'Live ruleset' })).toBeTruthy();
+    expect(screen.getByText(/1 tables, 5 rules/)).toBeTruthy();
+    expect(screen.getByText('filter input (priority 0)')).toBeTruthy();
+    expect(screen.getByText('regular chain')).toBeTruthy();
+    expect(screen.getByLabelText('Live nftables ruleset').textContent).toContain('tcp dport 22 accept');
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+
+  it('does not report zero tables for a ruleset too large to summarize', async () => {
+    vi.mocked(getFirewall).mockResolvedValue({
+      ...ufw,
+      live: {
+        available: true,
+        source: 'live kernel ruleset (nft list ruleset)',
+        rules: 0,
+        truncated: true,
+        errors: [
+          "the ruleset is too large to summarize (nft -j output is over 1 MiB); only the start of nft's text is shown",
+        ],
+        text: 'table inet filter {\n',
+        tables: [],
+      },
+    });
+    render(<Firewall csrf="t" onUnauthorized={onUnauthorized} />);
+    expect(await screen.findByText(/too large to summarize/)).toBeTruthy();
+    expect(screen.getByText(/not all of it is shown/)).toBeTruthy();
+    expect(screen.queryByText(/0 tables/)).toBeNull();
+  });
+
+  it('says how to enable the live ruleset helper when it is off', async () => {
+    vi.mocked(getFirewall).mockResolvedValue({
+      ...ufw,
+      live: {
+        available: false,
+        reason: 'the live ruleset helper (homelab-control-net-probe.socket) is not enabled or did not answer',
+        source: 'live kernel ruleset (nft list ruleset)',
+        rules: 0,
+        truncated: false,
+        errors: [],
+        text: '',
+        tables: [],
+      },
+    });
+    render(<Firewall csrf="t" onUnauthorized={onUnauthorized} />);
+    expect(await screen.findByText(/The live kernel ruleset was not read/)).toBeTruthy();
+    expect(screen.getByText('systemctl enable --now homelab-control-net-probe.socket')).toBeTruthy();
+    expect(screen.queryByLabelText('Live nftables ruleset')).toBeNull();
   });
 
   it('explains when no firewall service is active', async () => {

@@ -41,7 +41,7 @@ set -e
 mkdir -p "$tmp/ev"
 "$vm" ssh "$name" 'sudo tar -C /opt/hc -cf - out' | tar -C "$tmp/ev" -xf -
 cp "$tmp/guest-console.log" "$tmp/ev/out/guest-console.log"
-cn=$(case "$rel" in 26.04) echo resolute;; 24.04) echo noble;; esac)
+cn=$(case "$rel" in 26.10) echo stonking;; 26.04) echo resolute;; 24.04) echo noble;; esac)
 {
   echo "host_kernel=$(uname -r)"
   echo "host_os=$(. /etc/os-release && echo "$PRETTY_NAME")"

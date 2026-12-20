@@ -126,6 +126,15 @@ with `PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX` and no network capa
 boundary. Reading the live ruleset with the distro tools needs a separate helper with network access,
 as M7 did for storage. That is new architecture and needs its own owner decision and ADR review.
 
+**Update 2026-11-27 (owner-authorized, ADR 0008 Amendment 20):** the Firewall page also shows the live kernel
+ruleset. The opt-in, socket-activated helper `hc-net-probe` runs `nft -j list ruleset` and `nft list ruleset`
+with `CAP_NET_ADMIN` in the host network namespace and no IP traffic. The broker parses the JSON (tables,
+chains, hooks, policies, rule counts) and passes `nft`'s own text through. On Debian and Ubuntu, ufw, firewalld
+and iptables-nft all keep their rules in nftables; iptables-legacy rules are not read. The package installs
+the helper but does not enable it. Without it, `live.available` is false with the reason.
+Disposable-VM end-to-end on Ubuntu 26.04.1 and Debian 13 with the Jenkins-built package passed 21/21 each
+([`evidence/m11/LIVE-RULESET.md`](evidence/m11/LIVE-RULESET.md)). Not M11 acceptance.
+
 ## M10 reverse proxy (Traefik): review note (2026-11-27; not M10 acceptance)
 
 The M6–M11 review found M10 talks to the services' own APIs (Traefik API, Docker Engine API over its
@@ -471,6 +480,50 @@ package install. MergerFS tooling JSON is unchanged (types aliased). Not P0 comp
 not production. Ext4 format has broker unit tests with a fake child. A live
 `mkfs.ext4` in a guest has not been run for this caller. Do not format the MediaMouse host.
 
+## M9 guided drive replacement: planner (first checkpoint, 2026-11-27; not M9 acceptance)
+
+The owner authorized M9 on 2026-11-27 ("For M9 create the code and build it"). This first checkpoint is
+the read-only planner. `POST /api/v1/storage/replace/plan` (scope `storage.read` plus `zfs.read`,
+`mdadm.read` or `btrfs.read`, CSRF, audit detail is the technology) takes the technology, the pool or
+array, the member as the tool names it, and the replacement disk's `/dev/disk/by-id` name. It reads
+`zpool status`, `mdadm --detail` or the Btrfs reports through the existing read-only storage helper,
+and the storage graph. It checks for a running resilver or rebuild and the redundancy left, and that the
+new disk is a blank whole disk with a persistent identity and is large enough. Blank is certified only
+from probed signatures (`lsblk` through the storage helper, when the session has `storage.probe`); without
+a probe the check fails, because an unmounted filesystem has no edge in the unprobed graph. For an md
+member that is a partition, the new disk must hold the old disk's whole partition table, which the plan
+copies. It lists the procedure as
+the distribution's own commands: `zpool replace`; `mdadm --add` and `--replace --with`, or `--remove`
+then `--add` for a faulty member, with `sfdisk --dump` to copy a partition table; `btrfs replace start
+-r`. Every report has `executes: false` and every step `executable: false`. Nothing is run, and the
+Storage page panel has no button that runs anything.
+
+**M9-2 (2026-12-01, ADR 0008 Amendment 21):** running the plan. `POST /api/v1/storage/replace/review` and
+`/apply` (scope `storage.replace`, not a default; apply needs step-up and the new disk's typed label serial)
+go through the broker to the opt-in helper `hc-storage-replace`, which re-plans from fresh tool output and
+`lsblk` signatures on every call, reads the new disk itself (exclusive open, `wipefs --no-act`, sysfs, first
+and last MiB) so `lsblk` alone never certifies it blank, and runs only the reviewed `zpool replace`, `mdadm`
+or `btrfs replace` commands (closed grammar, digest-bound plan token, first failure stops). The Storage page panel offers
+"Review running this replacement" to sessions with `storage.replace`. Copying a partition table for an md
+member that is a partition is not run. Tested with the real
+OpenZFS 2.4, mdadm 4.5 and btrfs-progs 6.17 fixtures of the storage-tools parsers, and end to end on
+disposable VMs with the installed CI build (#210 at `1b98a8bd`): Ubuntu 26.04 31/31 (md, Btrfs, ZFS) and
+Debian 13 27/27 (md, Btrfs), including a disk `lsblk` called blank that was refused
+(`docs/evidence/m9/REPLACE.md`). Validated, not owner-accepted.
+
+**M9 guided drive swap (2026-12-01):** the Storage page's "Replace this drive" guide starts from the failing
+drive and tells the user when to act, after the host confirms each step: insert the new drive (the old one
+stays in), confirm the new drive's label serial, review and run the replacement, wait for the rebuild
+(`zpool status`, `mdadm --detail`, or `btrfs replace status -1`, now read by the storage probe), then remove the
+old drive by its serial and its manual bay, if assigned. It waits until the drive is gone. A drive that disappears when it must stay in raises an
+alarm at once. `POST /api/v1/storage/replace/locate` (storage.read) finds the pool, array or filesystem a
+disk serves, and the plan accepts the new disk by its persistent identity. The guide needs a free bay or port
+for the new drive; swapping in the same bay (old drive removed first) is not covered yet. VM-tested
+end to end with real hot-plug (the new disk attached live at "insert", the old one detached live at "remove")
+on Ubuntu 26.04 (md, Btrfs, ZFS: 37/37) and Debian 13 (md, Btrfs: 26/26) at `6eb9b8a9`; evidence in
+`docs/evidence/m9/GUIDED.md`. The browser UI itself was exercised by component-flow tests, not in a browser on
+the VMs. Not M9 acceptance.
+
 ## M6 partition planner (first checkpoint; not acceptance)
 
 Partition nodes in the storage graph include `start_bytes` when sysfs `start` is readable
@@ -515,8 +568,14 @@ not an installed package and not the Web UI.
 
 **Update 2026-11-27 (M6–M11 review, "use the standard tools"):** the planner already leaves the write to
 `sfdisk` and reads disk geometry from sysfs. Two copied insertion sorts were replaced by the standard
-library, with no behaviour change. After `sfdisk` exits 0 the new table is still not read back. Reading
-it back with `sfdisk --json` needs a new closed root template, which needs its own review.
+library, with no behaviour change.
+
+**Update 2026-11-27 (owner-authorized read-back):** after `sfdisk` exits 0, `storage.partition.apply`
+reads the table back with the closed read-only template `sfdisk --json -- <by-id>` (ADR 0008
+Amendment 10) and compares label, start, size and type GUID with the plan. A match is `succeeded`; a
+mismatch or a failed read-back is `uncertain`. Tested with real `sfdisk --json` output (util-linux
+2.42.2, sparse image file). Not VM-tested end to end: the main broker is still `PrivateDevices=yes`,
+so the partition write cannot reach a disk in an installed build. Not M6 acceptance.
 
 ## M2-3: expanded service management (development authorized 2026-11-04; implementation not accepted)
 
@@ -990,13 +1049,13 @@ reference.
 
 The full blocker list, B1–B5, is in `docs/m2/M2-READINESS.md`; B5 (root child processes) is not repeated here.
 
-No licence/release blocker remains for Phase 1 prereleases (LA-13 closed 2026-10-21). CI and releases build with the same exact Go version (1.27.4 since 2026-11-27, `packaging/release/toolchain.env`); govulncheck is pinned (v1.9.0).
+No licence/release blocker remains for Phase 1 prereleases (LA-13 closed 2026-10-21). CI and releases build with the same exact Go version (1.27.5 since 2026-12-18, `packaging/release/toolchain.env`); govulncheck is pinned (v1.9.0).
 
 ## Not done / limits
 - Earlier M1 evidence (d1077e4a) was never committed and is withdrawn (see evidence README).
 - Ubuntu 22.04 under real systemd: not verified (CI covers 24.04 runner and 26.04 container; VM covers 26.04).
 - PAM login deferred; upstream pin 2.670; licence decided (ADR 0005: GPL-3.0-or-later core, MIT SDK/schemas/themes/tokens); one unsigned development prerelease, v0.1.0-dev.1, published 2026-10-21 (ADR 0009), and none since.
-- The login throttle is in memory (sessions are persisted since PR #13); no TLS management; govulncheck runs in CI only (v1.9.0 on Go 1.27.4).
+- The login throttle is in memory (sessions are persisted since PR #13); no TLS management; govulncheck runs in CI only (v1.9.0 on Go 1.27.5).
 - No storage-configuration writes exist (M2-4 is read-only inventory). Privileged host-changing working
   skeletons on `main` are M2-2 start/stop/restart (scope `services.operate`), M2-3 boot-time enable/disable
   (scope `services.configure`), and M2-6 hostname/timezone apply (scope `host.settings.apply`). Those later

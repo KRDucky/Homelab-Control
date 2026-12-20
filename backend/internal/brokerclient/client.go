@@ -30,7 +30,10 @@ type Client struct {
 // They exceed the broker's own op timeout so the broker's answer (including
 // an "uncertain" outcome) is received rather than cut off.
 var opTimeouts = map[string]time.Duration{
-	"services.unit.apply": 75 * time.Second,
+	// M9-2: the replacement helper probes afresh on both calls (broker 2 min and 8 min).
+	"storage.replace.plan":  150 * time.Second,
+	"storage.replace.apply": 9 * time.Minute,
+	"services.unit.apply":   75 * time.Second,
 	// M2-3: plan 15 s and apply 55 s in the broker (revalidation including the
 	// boot-pull walk, the root template, read-back).
 	"services.enablement.plan":  20 * time.Second,
@@ -45,6 +48,31 @@ var opTimeouts = map[string]time.Duration{
 	"services.unit.logs":    20 * time.Second,
 	// SnapRAID status loads the content file in the helper (broker budget 60s).
 	"mergerfs.snapraid.status": 75 * time.Second,
+	// M11: two nft runs in hc-net-probe (broker budget 30 s).
+	"network.firewall.config": 40 * time.Second,
+	// M12-1: hc-docker-probe answers within 30 s (broker budget 40 s).
+	"docker.endpoints.list":    50 * time.Second,
+	"docker.inventory":         50 * time.Second,
+	"docker.onboarding.detect": 50 * time.Second,
+	// M12-2: hc-docker-compose (broker budgets: reads 40 s, plans 2 min and
+	// 90 s, applies 12 min, 5 min, 90 s and 2 min).
+	"docker.project.source":          50 * time.Second,
+	"docker.project.reveal":          50 * time.Second,
+	"docker.project.lifecycle.plan":  130 * time.Second,
+	"docker.project.lifecycle.apply": 13 * time.Minute,
+	"docker.project.destroy.plan":    130 * time.Second,
+	"docker.project.destroy.apply":   6 * time.Minute,
+	"docker.project.adopt.plan":      100 * time.Second,
+	"docker.project.adopt.apply":     100 * time.Second,
+	"docker.project.edit.plan":       130 * time.Second,
+	"docker.project.edit.apply":      130 * time.Second,
+	// M12-2: hc-files-perms walks are bounded by MaxEntries (broker budget
+	// 4 min 20 s; onboarding apply rescans before it creates, 8 min 20 s).
+	"files.permissions.check": 5 * time.Minute,
+	"files.permissions.plan":  5 * time.Minute,
+	"files.permissions.apply": 5 * time.Minute,
+	"docker.onboarding.plan":  5 * time.Minute,
+	"docker.onboarding.apply": 9 * time.Minute,
 	// Pool and maintain applies wait on the helper (broker budget 90s).
 	"mergerfs.pool.apply":     110 * time.Second,
 	"mergerfs.maintain.apply": 110 * time.Second,

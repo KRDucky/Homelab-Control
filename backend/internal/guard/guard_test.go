@@ -38,7 +38,10 @@ var forbiddenCalls = map[string]bool{
 
 // allowedExecRoots lists the only directories allowed to execute programs.
 // Adding an entry requires security review (ADR 0008).
-var allowedExecRoots = []string{"internal/broker/runner/", "internal/storageprobe/", "cmd/hc-mergerfs-apply/"}
+// internal/netprobe/: the M11 hc-net-probe helper runs only nft -j list ruleset and nft list ruleset.
+// cmd/hc-storage-replace/: the M9-2 helper runs only replaceexec.ValidArgv commands.
+// internal/composeexec/: the M12-2 hc-docker-compose helper runs only composeexec.ValidArgv commands.
+var allowedExecRoots = []string{"internal/broker/runner/", "internal/storageprobe/", "cmd/hc-mergerfs-apply/", "internal/netprobe/", "cmd/hc-storage-replace/", "internal/composeexec/"}
 
 func TestNoProcessExecution(t *testing.T) {
 	root, err := filepath.Abs("../..")
@@ -140,6 +143,7 @@ func TestEveryAPIRouteIsWrapped(t *testing.T) {
 
 // privileged packages that must never be linked into hc-api or hlctl.
 var privilegedPkgs = []string{
+	"homelab-control/backend/internal/composeexec",
 	"homelab-control/backend/internal/broker/runner",
 	"homelab-control/backend/internal/broker/ops",
 	"homelab-control/backend/internal/broker/server",
@@ -228,6 +232,14 @@ func TestStorageProbeNoLinkPrivilegedCode(t *testing.T) {
 		"homelab-control/backend/internal/mergerfsapply",
 		"homelab-control/backend/cmd/hc-apt-apply",
 		"homelab-control/backend/internal/aptapply",
+		"homelab-control/backend/cmd/hc-net-probe",
+		"homelab-control/backend/internal/netprobe",
+		"homelab-control/backend/cmd/hc-docker-probe",
+		"homelab-control/backend/internal/dockerprobe",
+		"homelab-control/backend/cmd/hc-storage-replace",
+		"homelab-control/backend/internal/replaceexec",
+		"homelab-control/backend/cmd/hc-docker-compose",
+		"homelab-control/backend/internal/composeexec",
 	} {
 		visited := map[string]bool{}
 		queue := []string{start}
@@ -386,6 +398,13 @@ var sfdiskTemplateFiles = map[string]bool{
 	"internal/broker/runner/runner.go": true,
 	"internal/broker/ops/ops.go":       true,
 	"internal/broker/ops/partapply.go": true,
+	// Parses `sfdisk --json` output for the read-back; it cannot execute
+	// anything (only the runner can, see the exec guards above).
+	"internal/partplan/readback.go": true,
+	// Names sfdisk in a printed md replacement step; it runs nothing.
+	"internal/replaceplan/tech.go": true,
+	// Names sfdisk only to refuse the partition-table copy step.
+	"internal/replaceexec/replaceexec.go": true,
 }
 
 func TestSfdiskTemplateConfined(t *testing.T) {
@@ -647,6 +666,315 @@ func TestAptApplyHelperConfined(t *testing.T) {
 	for l := range lines {
 		if strings.HasPrefix(l, "ReadWritePaths=") && l != "ReadWritePaths=/etc/apt" {
 			t.Errorf("unexpected writable path: %s", l)
+		}
+	}
+}
+
+// TestNetProbeHelperConfined keeps hc-net-probe a reader of the live firewall
+// ruleset: no network client code, and a unit with CAP_NET_ADMIN only, no IP
+// traffic, netlink and the activation socket only, and no writable path.
+func TestNetProbeHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-net-probe", "homelab-control/backend/internal/netprobe"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "net", "net/http", "syscall/js", "plugin":
+				t.Errorf("%s imports %s", p, imp)
+			}
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-net-probe@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{"CapabilityBoundingSet=CAP_NET_ADMIN", "AmbientCapabilities=CAP_NET_ADMIN", "NoNewPrivileges=yes",
+		"ProtectSystem=strict", "PrivateDevices=yes", "IPAddressDeny=any", "RestrictAddressFamilies=AF_NETLINK AF_UNIX",
+		"ConditionPathExists=/etc/homelab-control/net-probe.enabled", "RefuseManualStart=yes"} {
+		if !lines[want] {
+			t.Errorf("hc-net-probe unit lacks %q", want)
+		}
+	}
+	for l := range lines {
+		if strings.HasPrefix(l, "ReadWritePaths=") || strings.HasPrefix(l, "PrivateNetwork=") || strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "[Install]") {
+			t.Errorf("hc-net-probe unit must not set %s", l)
+		}
+	}
+}
+
+// TestDockerProbeHelperConfined keeps hc-docker-probe (M12-1) the only Docker
+// socket client and a reader: no exec, its unit holds CAP_DAC_OVERRIDE only,
+// Unix sockets only in a private network namespace, nothing writable, opt-in
+// and socket-activated only. hc-api, hlctl and the broker never link it, and
+// the shared model package opens no socket.
+func TestDockerProbeHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-docker-probe", "homelab-control/backend/internal/dockerprobe"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "os/exec", "syscall/js", "plugin", "net/rpc", "crypto/tls":
+				t.Errorf("%s imports %s", p, imp)
+			}
+		}
+	}
+	for _, imp := range moduleImports(t, root, "homelab-control/backend/internal/dockerinfo") {
+		if imp == "net" || imp == "net/http" || imp == "os/exec" || strings.HasPrefix(imp, "homelab-control/") {
+			t.Errorf("dockerinfo must stay a pure model package; it imports %s", imp)
+		}
+	}
+	for _, start := range []string{"homelab-control/backend/cmd/hc-api", "homelab-control/backend/cmd/hlctl", "homelab-control/backend/cmd/hc-broker"} {
+		visited := map[string]bool{}
+		queue := []string{start}
+		for len(queue) > 0 {
+			p := queue[0]
+			queue = queue[1:]
+			if visited[p] {
+				continue
+			}
+			visited[p] = true
+			if p == "homelab-control/backend/internal/dockerprobe" {
+				t.Errorf("%s links the Docker socket client internal/dockerprobe", start)
+			}
+			for _, imp := range moduleImports(t, root, p) {
+				if strings.HasPrefix(imp, "homelab-control/backend/") {
+					queue = append(queue, imp)
+				}
+			}
+		}
+	}
+	src, err := os.ReadFile(filepath.Join(root, "internal/dockerprobe/dockerprobe.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, banned := range []string{"http.MethodPost", "http.MethodDelete", "http.MethodPut", `"POST"`, `"DELETE"`, `"PUT"`, `DialContext(ctx, "tcp"`} {
+		if strings.Contains(string(src), banned) {
+			t.Errorf("dockerprobe contains %s: the helper sends GET requests over Unix sockets only", banned)
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-docker-probe@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{"CapabilityBoundingSet=CAP_DAC_OVERRIDE", "AmbientCapabilities=CAP_DAC_OVERRIDE", "NoNewPrivileges=yes",
+		"ProtectSystem=strict", "ProtectHome=read-only", "PrivateDevices=yes", "PrivateNetwork=yes", "IPAddressDeny=any", "RestrictAddressFamilies=AF_UNIX",
+		"ConditionPathExists=/etc/homelab-control/docker-probe.enabled", "RefuseManualStart=yes"} {
+		if !lines[want] {
+			t.Errorf("hc-docker-probe unit lacks %q", want)
+		}
+	}
+	for l := range lines {
+		if strings.HasPrefix(l, "ReadWritePaths=") || strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "SupplementaryGroups=") || strings.HasPrefix(l, "[Install]") {
+			t.Errorf("hc-docker-probe unit must not set %s", l)
+		}
+	}
+}
+
+// TestStorageReplaceHelperConfined pins the M9-2 helper unit: read-write only
+// on the reviewed block-device classes and /dev/zfs (never mknod, never a
+// character device), CAP_SYS_ADMIN and CAP_SYS_RAWIO only, no network, opt-in,
+// socket-activated only. The helper imports no network client.
+func TestStorageReplaceHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-storage-replace", "homelab-control/backend/internal/replaceexec"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "net", "net/http", "syscall/js", "plugin":
+				t.Errorf("%s imports %s", p, imp)
+			}
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-storage-replace@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{"CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_RAWIO", "NoNewPrivileges=yes", "DevicePolicy=closed",
+		"PrivateNetwork=yes", "IPAddressDeny=any", "ProtectSystem=full",
+		"ConditionPathExists=/etc/homelab-control/storage-replace.enabled", "RefuseManualStart=yes",
+		// btrfs replace start (without -B) daemonizes a child that does the
+		// copy inside its ioctl; killing it cancels the replace (VM finding
+		// 2026-12-01: "canceled ... at 0.0%"). Only the main process is stopped.
+		"KillMode=process"} {
+		if !lines[want] {
+			t.Errorf("hc-storage-replace unit lacks %q", want)
+		}
+	}
+	allowed := map[string]bool{"DeviceAllow=block-sd rw": true, "DeviceAllow=block-blkext rw": true, "DeviceAllow=block-virtblk rw": true,
+		"DeviceAllow=block-md rw": true, "DeviceAllow=block-device-mapper r": true, "DeviceAllow=/dev/zfs rw": true}
+	for l := range lines {
+		if strings.HasPrefix(l, "DeviceAllow=") && !allowed[l] {
+			t.Errorf("unreviewed device rule: %s", l)
+		}
+		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") {
+			t.Errorf("hc-storage-replace unit must not set %s", l)
+		}
+	}
+}
+
+// TestDockerComposeHelperConfined pins the M12-2 hc-docker-compose helper
+// (ADR 0008 Amendment 23): it is the only unit that runs docker compose; it
+// runs only composeexec.ValidArgv argv through one exec site; its unit holds
+// the reviewed capabilities only, Unix sockets only in a private network
+// namespace, opt-in and socket-activated only. hc-api, hlctl and the broker
+// never link it, and the shared model composeinfo stays free of I/O.
+func TestDockerComposeHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-docker-compose", "homelab-control/backend/internal/composeexec"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "net", "net/http", "syscall/js", "plugin", "net/rpc", "crypto/tls":
+				t.Errorf("%s imports %s", p, imp)
+			}
+		}
+	}
+	for _, imp := range moduleImports(t, root, "homelab-control/backend/internal/composeinfo") {
+		if imp == "os" || imp == "net" || imp == "net/http" || imp == "os/exec" || imp == "syscall" || strings.HasPrefix(imp, "homelab-control/") {
+			t.Errorf("composeinfo must stay a pure model package; it imports %s", imp)
+		}
+	}
+	for _, start := range []string{"homelab-control/backend/cmd/hc-api", "homelab-control/backend/cmd/hlctl", "homelab-control/backend/cmd/hc-broker"} {
+		visited := map[string]bool{}
+		queue := []string{start}
+		for len(queue) > 0 {
+			p := queue[0]
+			queue = queue[1:]
+			if visited[p] {
+				continue
+			}
+			visited[p] = true
+			if p == "homelab-control/backend/internal/composeexec" {
+				t.Errorf("%s links the Compose helper internal/composeexec", start)
+			}
+			for _, imp := range moduleImports(t, root, p) {
+				if strings.HasPrefix(imp, "homelab-control/backend/") {
+					queue = append(queue, imp)
+				}
+			}
+		}
+	}
+	// One exec site, and it checks the grammar itself.
+	ents, err := os.ReadDir(filepath.Join(root, "internal/composeexec"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(root, "internal/composeexec", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := strings.Count(string(src), "exec.Command")
+		if e.Name() != "run.go" && n > 0 {
+			t.Errorf("%s calls exec.Command; only run.go may", e.Name())
+		}
+		if e.Name() == "run.go" && (n != 1 || !strings.Contains(string(src), "if !ValidArgv(c.Argv)")) {
+			t.Errorf("run.go must have exactly one exec.Command, guarded by ValidArgv")
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-docker-compose@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{"CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SETUID CAP_SETGID CAP_KILL",
+		"NoNewPrivileges=yes", "PrivateNetwork=yes", "IPAddressDeny=any", "RestrictAddressFamilies=AF_UNIX", "ProtectSystem=full", "PrivateDevices=yes",
+		"StateDirectory=homelab-control-docker", "ConditionPathExists=/etc/homelab-control/docker-compose.enabled", "RefuseManualStart=yes"} {
+		if !lines[want] {
+			t.Errorf("hc-docker-compose unit lacks %q", want)
+		}
+	}
+	for l := range lines {
+		if strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "SupplementaryGroups=") || strings.HasPrefix(l, "AmbientCapabilities=CAP_SYS") || strings.HasPrefix(l, "[Install]") {
+			t.Errorf("hc-docker-compose unit must not set %s", l)
+		}
+	}
+}
+
+// TestFilesPermsHelperConfined pins the M12-2 ownership helper (ADR 0008
+// Amendment 24, Proposed): only file-ownership capabilities, no network, no
+// device access, opt-in and socket-activated only, and the walk engine is
+// linked by hc-files-perms alone, never by hc-api, hlctl or the broker.
+func TestFilesPermsHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-files-perms", "homelab-control/backend/internal/filesperms", "homelab-control/backend/internal/filesperms/walk"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "os/exec", "net", "net/http", "crypto/tls", "plugin", "net/rpc", "syscall/js":
+				t.Errorf("%s imports %s", p, imp)
+			}
+		}
+	}
+	for _, start := range []string{"homelab-control/backend/cmd/hc-api", "homelab-control/backend/cmd/hlctl", "homelab-control/backend/cmd/hc-broker"} {
+		visited := map[string]bool{}
+		queue := []string{start}
+		for len(queue) > 0 {
+			p := queue[0]
+			queue = queue[1:]
+			if visited[p] {
+				continue
+			}
+			visited[p] = true
+			if p == "homelab-control/backend/internal/filesperms/walk" {
+				t.Errorf("%s links the ownership walk engine internal/filesperms/walk", start)
+			}
+			for _, imp := range moduleImports(t, root, p) {
+				if strings.HasPrefix(imp, "homelab-control/backend/") {
+					queue = append(queue, imp)
+				}
+			}
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-files-perms@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{
+		"CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH",
+		"AmbientCapabilities=CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH",
+		"NoNewPrivileges=yes", "ProtectSystem=full", "ProtectHome=yes", "PrivateDevices=yes", "PrivateNetwork=yes", "IPAddressDeny=any",
+		"RestrictAddressFamilies=AF_UNIX", "ConditionPathExists=/etc/homelab-control/files-perms.enabled", "RefuseManualStart=yes",
+	} {
+		if !lines[want] {
+			t.Errorf("hc-files-perms unit lacks %q", want)
+		}
+	}
+	for l := range lines {
+		if strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "SupplementaryGroups=") || strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "ReadWritePaths=") {
+			t.Errorf("hc-files-perms unit must not set %s", l)
 		}
 	}
 }

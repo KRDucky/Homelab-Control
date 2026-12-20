@@ -1,0 +1,28 @@
+host_kernel=7.3.0-11-generic
+host_os=Ubuntu 26.10
+host_cpu=AMD Ryzen 9 9900X 12-Core Processor
+libvirt=Compiled against library: libvirt 12.6.0 Using library: libvirt 12.6.0 Using API: QEMU 12.6.0 Running hypervisor: QEMU 11.0.3  
+qemu=QEMU emulator version 11.0.3 (Debian 1:11.0.3+ds-2ubuntu2.1)
+virt_install=5.1.0
+vm_name=hc-test-u2610-ci release=26.10
+== verified cloud image
+release=26.10 codename=stonking
+url=https://cloud-images.ubuntu.com/releases/stonking/release/ubuntu-26.10-server-cloudimg-amd64.img
+sha256=6a412b880c4ba62ce0a4834eebaf62dcc922471f186198871694284799e18680
+signing_key=D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
+serial=
+verified_at=2026-12-18T19:34:00Z
+== domain
+<name>hc-test-u2610-ci</name>
+<memory unit='KiB'>4194304</memory>
+<vcpu placement='static'>2</vcpu>
+<type arch='x86_64' machine='pc-i440fx-stonking'>hvm</type>
+<source file='/mnt/tank/claude-vms/images/hc-test-u2610-ci.qcow2' index='2'/>
+<source file='/mnt/tank/claude-vms/images/hc-test-base-ubuntu-26.10.qcow2'/>
+<source file='/mnt/tank/claude-vms/images/hc-test-u2610-ci-seed.iso' index='1'/>
+<source network='default' portid='1658aad3-d614-4be7-b24e-640b20326e58' bridge='virbr0'/>
+<model type='virtio'/>
+<source path='/dev/pts/6'/>
+<model name='isa-serial'/>
+<source path='/dev/pts/6'/>
+guest_validate_exit=0

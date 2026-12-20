@@ -203,3 +203,14 @@ func TestPatchServiceLabelsRejectsInvalidYAMLWithoutWriting(t *testing.T) {
 		t.Fatal("invalid candidate replaced original", err)
 	}
 }
+
+func TestLabelDocumentBoundaries(t *testing.T) {
+	for _, body := range []string{"", "key: {", "key: [abc] text", "bad:\x00", "x: \xff", strings.Repeat("x", maxComposeBytes+1)} {
+		if CheckLabelDocument(body) != ErrComposeValidation {
+			t.Fatal("unsupported input accepted")
+		}
+	}
+	if err := CheckLabelDocument("networks: [proxy] # external\n"); err != nil {
+		t.Fatal(err)
+	}
+}
