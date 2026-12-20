@@ -123,3 +123,20 @@ the worker never migrates and refuses any schema version but 3. Design and failu
 differs from the database's). The owner approved the time-limited exception in `rust-advisory-exceptions.json` on
 2026-11-16 (expires 2027-01-31); the gate fails again after that date unless sqlx ships a compatible
 release or the exception is renewed.
+
+## Amendment 5 (proposed, 2026-12-20) Offline Compose analysis
+
+For the standalone environment analyzer, the owner requested native Compose support and waived
+ADR 0017's parser restriction. Interpolation references, source lines and unexpanded defaults
+must survive parsing. Running the CLI would also cross the offline analysis boundary.
+
+Use the Compose Specification project's compose-go v2.18.0 dotenv and template packages
+(Apache-2.0), which require Go 1.26.11. Use the YAML organization's go.yaml.in/yaml/v4
+v4.0.0 (Apache-2.0) for source nodes. Both are maintained upstream and compatible with
+GPL-3.0-or-later. The template package imports logrus v1.10.1 (MIT, maintenance mode).
+Supply explicit lookups, disable substitution logging and discard upstream error text.
+Go module tidy also requires go.yaml.in/yaml/v3 v3.0.6 (MIT and Apache-2.0, security
+maintenance) through logrus tests. The allowlist pins all four hashes. None is linked
+into a shipped command. Revisit notices and linkage before integrating a command.
+Keep govulncheck and the broker dependency check in CI. The initial package scan
+reported no reachable vulnerabilities.

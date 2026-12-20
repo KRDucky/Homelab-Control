@@ -1,0 +1,1 @@
+services: {child: {environment: [NAME=$INPUT]}}

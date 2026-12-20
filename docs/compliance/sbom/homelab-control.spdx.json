@@ -1,15 +1,15 @@
 {
   "SPDXID": "SPDXRef-DOCUMENT",
   "creationInfo": {
-    "comment": "Inputs sha256 14b6c9f49699b3ba186c34cf43e61ea534814e276d36602868b2f1719f7e002e over frontend/app/package-lock.json, backend/go.mod, backend/go.sum, backend/go-deps-allowlist.json, backend/audit-retention/Cargo.lock, backend/audit-retention/rust-deps-allowlist.json, scripts/gen-sbom.py. Build toolchain (CI): Go 1.27.5, Node.js 26.13.0, npm lockfileVersion 3, Vite 8.3.4, TypeScript 6.0.3. Package-payload inventories are produced per build by scripts/package-inventory.sh.",
-    "created": "2026-12-18T11:33:20Z",
+    "comment": "Inputs sha256 60d7c9b26974ac566f4efea387618f1afbd2d36011a28b35f1b01d75854e3c22 over frontend/app/package-lock.json, backend/go.mod, backend/go.sum, backend/go-deps-allowlist.json, backend/audit-retention/Cargo.lock, backend/audit-retention/rust-deps-allowlist.json, scripts/gen-sbom.py. Build toolchain (CI): Go 1.27.5, Node.js 26.13.0, npm lockfileVersion 3, Vite 8.3.4, TypeScript 6.0.3. Package-payload inventories are produced per build by scripts/package-inventory.sh.",
+    "created": "2026-12-20T22:21:30Z",
     "creators": [
       "Person: Ian comings",
       "Tool: homelab-control-gen-sbom-1.0"
     ]
   },
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://github.com/KRDucky/Homelab-Control/spdx/14b6c9f49699b3ba186c34cf43e61ea534814e276d36602868b2f1719f7e002e",
+  "documentNamespace": "https://github.com/KRDucky/Homelab-Control/spdx/60d7c9b26974ac566f4efea387618f1afbd2d36011a28b35f1b01d75854e3c22",
   "name": "homelab-control-source-sbom",
   "packages": [
     {
@@ -26,7 +26,7 @@
     },
     {
       "SPDXID": "SPDXRef-Package-go-stdlib",
-      "comment": "Statically linked into all three binaries. go.mod minimum: go 1.26.0; CI release toolchain: 1.27.5. Third-party Go modules are listed separately (ADR 0006 amendment 1).",
+      "comment": "Statically linked into all three binaries. go.mod minimum: go 1.26.11; CI release toolchain: 1.27.5. Third-party Go modules are listed separately (ADR 0006 amendment 1).",
       "copyrightText": "Copyright 2009 The Go Authors.",
       "downloadLocation": "https://go.dev/dl/",
       "externalRefs": [
@@ -275,6 +275,78 @@
       "licenseDeclared": "BSD-3-Clause",
       "name": "golang.org/x/oauth2",
       "versionInfo": "v0.37.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-go-github.com-compose-spec-compose-go-v2-v2.18.0",
+      "comment": "In the Go module graph only; not compiled into any binary. go.sum h1:Wfhi7ng4P4BplxBEo2jH6W5v0LgcLuDPfGwFh59da5M=. Native Compose dotenv and template packages for offline analysis.",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://proxy.golang.org/github.com/compose-spec/compose-go/v2/@v/v2.18.0.zip",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:golang/github.com/compose-spec/compose-go/v2@v2.18.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "github.com/compose-spec/compose-go/v2",
+      "versionInfo": "v2.18.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-go-go.yaml.in-yaml-v4-v4.0.0",
+      "comment": "In the Go module graph only; not compiled into any binary. go.sum h1:/LG1pNO84Z4l603j/xMn69CcS5OYhMQ/f7l2LoQUGuw=. YAML node tree with source lines, no automatic file resolution.",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://proxy.golang.org/go.yaml.in/yaml/v4/@v/v4.0.0.zip",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:golang/go.yaml.in/yaml/v4@v4.0.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "Apache-2.0",
+      "name": "go.yaml.in/yaml/v4",
+      "versionInfo": "v4.0.0"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-go-github.com-sirupsen-logrus-v1.10.1",
+      "comment": "In the Go module graph only; not compiled into any binary. go.sum h1:xi4336Zh11WpU14fXR6I67V3yaTPQYwRx2WEtHbRg4Q=. Compose template dependency. Substitution logging disabled.",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://proxy.golang.org/github.com/sirupsen/logrus/@v/v1.10.1.zip",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:golang/github.com/sirupsen/logrus@v1.10.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "name": "github.com/sirupsen/logrus",
+      "versionInfo": "v1.10.1"
+    },
+    {
+      "SPDXID": "SPDXRef-Package-go-go.yaml.in-yaml-v3-v3.0.6",
+      "comment": "In the Go module graph only; not compiled into any binary. go.sum h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=. Test dependency of logrus via testify. No production import.",
+      "copyrightText": "NOASSERTION",
+      "downloadLocation": "https://proxy.golang.org/go.yaml.in/yaml/v3/@v/v3.0.6.zip",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:golang/go.yaml.in/yaml/v3@v3.0.6",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT AND Apache-2.0",
+      "name": "go.yaml.in/yaml/v3",
+      "versionInfo": "v3.0.6"
     },
     {
       "SPDXID": "SPDXRef-Package-cargo-adler2-2.0.1",
@@ -9328,6 +9400,26 @@
       "relatedSpdxElement": "SPDXRef-Package-go-golang.org-x-oauth2-v0.37.0",
       "relationshipType": "CONTAINS",
       "spdxElementId": "SPDXRef-Package-homelab-control"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-homelab-control",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-go-github.com-compose-spec-compose-go-v2-v2.18.0"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-homelab-control",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-go-go.yaml.in-yaml-v4-v4.0.0"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-homelab-control",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-go-github.com-sirupsen-logrus-v1.10.1"
+    },
+    {
+      "relatedSpdxElement": "SPDXRef-Package-homelab-control",
+      "relationshipType": "OPTIONAL_DEPENDENCY_OF",
+      "spdxElementId": "SPDXRef-Package-go-go.yaml.in-yaml-v3-v3.0.6"
     },
     {
       "relatedSpdxElement": "SPDXRef-Package-cargo-adler2-2.0.1",
