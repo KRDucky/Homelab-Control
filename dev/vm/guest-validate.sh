@@ -40,7 +40,8 @@ step "environment metadata"
 
 step "1. systemd smoke + M1 checks (install, hardening, socket-activated broker, auth, routes, remove+purge)"
 HC_SMOKE_EXTRA_UNITS=homelab-control-broker.socket HC_SMOKE_EXTRA_CHECKS=$H/tests/systemd/m1-checks.sh \
-  HC_SMOKE_SCOPES=system.read,services.read,hardware.read \
+  HC_SMOKE_SCOPES=system.read,services.read,services.logs,hardware.read \
+  HC_SMOKE_RATE_LIMIT_BURST=100000 \
   bash $H/tests/systemd/systemd-smoke.sh $H/pkg.deb > "$OUT/01-systemd-smoke.log" 2>&1
 rc=$?; record "systemd smoke + M1 checks" "exit=$rc $(grep -E '[0-9]+ passed, [0-9]+ failed' "$OUT/01-systemd-smoke.log" | tail -1)"
 
@@ -86,7 +87,8 @@ step "3. browser e2e + axe (Playwright, Chromium) against the packaged stack"
   fi
   apt-get install -y "$H/pkg.deb"
   pw="e2e-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  printf '%s\n' "$pw" | hlctl user add --file /etc/homelab-control/users.json --username admin >/dev/null
+  printf '%s\n' "$pw" | hlctl user add --file /etc/homelab-control/users.json --username admin \
+    --scopes system.read,services.read,services.logs,hardware.read,audit.read >/dev/null   # same as tests/e2e/run-m1-e2e.sh
   chown homelab-control:homelab-control /etc/homelab-control/users.json
   # Loopback-only dev HTTP for the in-guest browser (no TLS proxy in the VM); never exposed off-host.
   sed -i "s|^HC_API_ARGS=.*|HC_API_ARGS=-listen 127.0.0.1:9180 -dev-insecure-http|" /etc/homelab-control/hc-api.env

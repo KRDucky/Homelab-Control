@@ -94,7 +94,7 @@ contain the third-party components below. Homelab Control's own code is licensed
 | scopeguard (Rust crate) | 1.2.0 | MIT OR Apache-2.0 | compiled into `hc-audit-retention` | https://crates.io/crates/scopeguard |
 | serde (Rust crate) | 1.0.229 | MIT OR Apache-2.0 | compiled into `hc-audit-retention` | https://crates.io/crates/serde |
 | serde_core (Rust crate) | 1.0.229 | MIT OR Apache-2.0 | compiled into `hc-audit-retention` | https://crates.io/crates/serde_core |
-| serde_json (Rust crate) | 1.0.154 | MIT OR Apache-2.0 | compiled into `hc-audit-retention` | https://crates.io/crates/serde_json |
+| serde_json (Rust crate) | 1.0.157 | MIT OR Apache-2.0 | compiled into `hc-audit-retention` | https://crates.io/crates/serde_json |
 | serde_urlencoded (Rust crate) | 0.7.1 | MIT/Apache-2.0 | compiled into `hc-audit-retention` | https://crates.io/crates/serde_urlencoded |
 | sha2 (Rust crate) | 0.10.9 | MIT OR Apache-2.0 | compiled into `hc-audit-retention` | https://crates.io/crates/sha2 |
 | simd-adler32 (Rust crate) | 0.3.10 | MIT | compiled into `hc-audit-retention` | https://crates.io/crates/simd-adler32 |
@@ -3165,7 +3165,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ````
 
-## Rust: adler2 2.0.1 (LICENSE-MIT), allocator-api2 0.2.21 (LICENSE-MIT), event-listener 5.4.2 (LICENSE-MIT), flume 0.11.1 (LICENSE-MIT), itoa 1.0.19 (LICENSE-MIT), once_cell 1.21.4 (LICENSE-MIT), parking 2.2.1 (LICENSE-MIT), pin-project-lite 0.2.17 (LICENSE-MIT), proc-macro2 1.0.107 (LICENSE-MIT), quote 1.0.47 (LICENSE-MIT), serde 1.0.229 (LICENSE-MIT), serde_core 1.0.229 (LICENSE-MIT), serde_json 1.0.154 (LICENSE-MIT), syn 2.0.119 (LICENSE-MIT), syn 3.0.10 (LICENSE-MIT), thiserror 2.0.21 (LICENSE-MIT), unicode-ident 1.0.27 (LICENSE-MIT), zmij 1.0.23 (LICENSE-MIT)
+## Rust: adler2 2.0.1 (LICENSE-MIT), allocator-api2 0.2.21 (LICENSE-MIT), event-listener 5.4.2 (LICENSE-MIT), flume 0.11.1 (LICENSE-MIT), itoa 1.0.19 (LICENSE-MIT), once_cell 1.21.4 (LICENSE-MIT), parking 2.2.1 (LICENSE-MIT), pin-project-lite 0.2.17 (LICENSE-MIT), proc-macro2 1.0.107 (LICENSE-MIT), quote 1.0.47 (LICENSE-MIT), serde 1.0.229 (LICENSE-MIT), serde_core 1.0.229 (LICENSE-MIT), serde_json 1.0.157 (LICENSE-MIT), syn 2.0.119 (LICENSE-MIT), syn 3.0.10 (LICENSE-MIT), thiserror 2.0.21 (LICENSE-MIT), unicode-ident 1.0.27 (LICENSE-MIT), zmij 1.0.23 (LICENSE-MIT)
 
 ````text
 Permission is hereby granted, free of charge, to any
@@ -3193,7 +3193,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ````
 
-## Rust: allocator-api2 0.2.21 (LICENSE-APACHE), itoa 1.0.19 (LICENSE-APACHE), libc 0.2.191 (LICENSE-APACHE), proc-macro2 1.0.107 (LICENSE-APACHE), quote 1.0.47 (LICENSE-APACHE), ryu 1.0.23 (LICENSE-APACHE), serde 1.0.229 (LICENSE-APACHE), serde_core 1.0.229 (LICENSE-APACHE), serde_json 1.0.154 (LICENSE-APACHE), serde_urlencoded 0.7.1 (LICENSE-APACHE), syn 2.0.119 (LICENSE-APACHE), syn 3.0.10 (LICENSE-APACHE), thiserror 2.0.21 (LICENSE-APACHE), unicode-ident 1.0.27 (LICENSE-APACHE)
+## Rust: allocator-api2 0.2.21 (LICENSE-APACHE), itoa 1.0.19 (LICENSE-APACHE), libc 0.2.191 (LICENSE-APACHE), proc-macro2 1.0.107 (LICENSE-APACHE), quote 1.0.47 (LICENSE-APACHE), ryu 1.0.23 (LICENSE-APACHE), serde 1.0.229 (LICENSE-APACHE), serde_core 1.0.229 (LICENSE-APACHE), serde_json 1.0.157 (LICENSE-APACHE), serde_urlencoded 0.7.1 (LICENSE-APACHE), syn 2.0.119 (LICENSE-APACHE), syn 3.0.10 (LICENSE-APACHE), thiserror 2.0.21 (LICENSE-APACHE), unicode-ident 1.0.27 (LICENSE-APACHE)
 
 ````text
 Apache License

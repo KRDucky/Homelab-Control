@@ -73,7 +73,7 @@ func readOverrideState(path string) (map[string]map[string]string, error) {
 	}
 	line, _, _ := strings.Cut(strings.TrimPrefix(text, overrideHeader+overrideState), "\n")
 	state := map[string]map[string]string{}
-	if json.Unmarshal([]byte(line), &state) != nil {
+	if json.Unmarshal([]byte(line), &state) != nil || len(state) == 0 {
 		return nil, ErrComposeOverrideUnmanaged
 	}
 	// The YAML is generated from this state, so it must pass the same checks
@@ -106,7 +106,12 @@ func WriteLabelsOverride(composePath, service string, labels map[string]string) 
 		return "", 0, err
 	}
 	state := map[string]map[string]string{}
+	var previous fs.FileInfo
 	if exists {
+		previous, err = os.Lstat(path)
+		if err != nil || !previous.Mode().IsRegular() {
+			return "", 0, ErrComposeOverrideUnmanaged
+		}
 		if state, err = readOverrideState(path); err != nil {
 			return "", 0, err
 		}
@@ -124,7 +129,11 @@ func WriteLabelsOverride(composePath, service string, labels map[string]string) 
 	if exists && changed == 0 {
 		return filepath.Base(path), 0, nil
 	}
-	if err := writeAtomic(path, renderOverride(state)); err != nil {
+	body := renderOverride(state)
+	if len(body) > maxComposeBytes {
+		return "", 0, ErrComposeApply
+	}
+	if err := writeAtomic(path, body, previous); err != nil {
 		return "", 0, err
 	}
 	return filepath.Base(path), changed, nil

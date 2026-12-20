@@ -1,0 +1,26 @@
+[
+  {
+    "page": "services",
+    "violations": []
+  },
+  {
+    "page": "services+logs",
+    "violations": []
+  },
+  {
+    "page": "audit",
+    "violations": []
+  },
+  {
+    "page": "sessions",
+    "violations": []
+  },
+  {
+    "page": "hardware",
+    "violations": []
+  },
+  {
+    "page": "overview+degraded-nav",
+    "violations": []
+  }
+]

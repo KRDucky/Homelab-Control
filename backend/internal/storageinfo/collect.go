@@ -23,6 +23,10 @@ var blockName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.!:-]{0,254}$`)
 // Production uses "/"; request data must never select this root. os.Root keeps
 // sysfs traversal beneath the selected tree. No /dev node is opened, no
 // mountpoint is inspected, and no programs are executed.
+// KindBlock is the node kind of a whole block device (a disk, or a loop
+// device): not a partition, device-mapper, LVM, crypt or md node.
+const KindBlock = "block"
+
 func Collect(ctx context.Context, osRoot string) (Graph, error) {
 	root, err := os.OpenRoot(osRoot)
 	if err != nil {
@@ -98,7 +102,7 @@ func Collect(ctx context.Context, osRoot string) (Graph, error) {
 			notes = append(notes, "A device disappeared or its metadata is unreadable.")
 			continue
 		}
-		b := Block{Name: name, DeviceNumber: dev, Kind: "block", Source: "/sys/class/block"}
+		b := Block{Name: name, DeviceNumber: dev, Kind: KindBlock, Source: "/sys/class/block"}
 		if read(base+"partition") != "" {
 			// Partitions never take whole-device identifiers (review A5).
 			b.Kind = "partition"

@@ -725,6 +725,105 @@ export function dryRunPartitionPlan(
   return postJSON<PartitionPlanReport>('/api/v1/storage/plan/dry-run', csrf, body);
 }
 
+// M9: guided drive replacement plan. Read-only; nothing is run.
+export interface ReplaceCheck {
+  id: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+
+export interface ReplaceStep {
+  kind: 'physical' | 'command' | 'verify';
+  text: string;
+  /** The distribution tool's argv, shown to the person who runs it. */
+  command?: string[];
+  destructive: boolean;
+  executable: false;
+}
+
+export interface ReplaceDisk {
+  node: string;
+  by_id?: string;
+  serial?: string;
+  persistent_id?: string;
+  size_bytes?: number;
+}
+
+export interface ReplacePlanReport {
+  ok: boolean;
+  checks: ReplaceCheck[];
+  steps: ReplaceStep[];
+  old?: ReplaceDisk;
+  new?: ReplaceDisk;
+  /** Always false: the server runs nothing from this call. */
+  executes: false;
+  notes: string[];
+}
+
+export interface ReplacePlanRequest {
+  technology: 'zfs' | 'md' | 'btrfs';
+  target: string;
+  member: string;
+  /** The replacement disk's /dev/disk/by-id name, or its persistent identity (serial:... or wwn:...). */
+  new: string;
+}
+
+/** Where a disk serves as a member, named as the plan takes it. */
+export interface ReplaceMembership {
+  technology: ReplacePlanRequest['technology'];
+  target: string;
+  member: string;
+  state?: string;
+}
+
+/** M9 guided swap: the pools, arrays and Btrfs filesystems a disk serves. Runs nothing. */
+export function locateReplacement(
+  csrf: string,
+  disk: string,
+): Promise<{ memberships: ReplaceMembership[]; notes: string[] }> {
+  return postJSON('/api/v1/storage/replace/locate', csrf, { disk });
+}
+
+export interface ReplaceReview {
+  report: ReplacePlanReport;
+  commands: string[][];
+  /** Why the helper will not run this plan; there is no token then. */
+  refused?: string;
+  risk: 'destructive';
+  step_up_required: boolean;
+  token?: string;
+  expires_at?: string;
+  /** The apply needs the new disk's label serial typed in. */
+  confirm_serial: boolean;
+  consequences: string[];
+}
+
+export interface ReplaceOutcome {
+  operation_id: string;
+  outcome: 'succeeded' | 'failed' | 'uncertain';
+  message: string;
+  steps: { argv: string[]; exit_code: number; output?: string }[];
+  recovery?: string[];
+}
+
+/** M9-2: review running a replacement. storage.replace. The helper re-plans; nothing runs. */
+export function reviewReplacement(csrf: string, body: ReplacePlanRequest): Promise<ReplaceReview> {
+  return postJSON<ReplaceReview>('/api/v1/storage/replace/review', csrf, body);
+}
+
+/** M9-2: run a reviewed replacement. storage.replace, step-up and the typed serial. */
+export function applyReplacement(
+  csrf: string,
+  body: ReplacePlanRequest & { token: string; confirm_serial: string },
+): Promise<ReplaceOutcome> {
+  return postJSON<ReplaceOutcome>('/api/v1/storage/replace/apply', csrf, body);
+}
+
+/** Plan a drive replacement. storage.read plus zfs.read, mdadm.read or btrfs.read. Runs nothing. */
+export function planReplacement(csrf: string, body: ReplacePlanRequest): Promise<ReplacePlanReport> {
+  return postJSON<ReplacePlanReport>('/api/v1/storage/replace/plan', csrf, body);
+}
+
 // M2-6 skeleton: read-only host settings and a non-executing preview.
 export interface HostSetting {
   value?: string;
@@ -1819,6 +1918,12 @@ export interface BtrfsFilesystem {
     error_summary?: string;
     never_run?: boolean;
   };
+  /** btrfs replace status -1; absent when it could not be read. */
+  replace?: {
+    state: 'never' | 'running' | 'finished' | 'canceled' | 'suspended';
+    percent?: number;
+    text: string;
+  };
   subvolumes: { id: number; top_level: number; path: string }[];
   subvolumes_truncated?: boolean;
   errors?: string[];
@@ -2653,7 +2758,33 @@ export interface FirewallSnapshot {
   ufw?: UfwView;
   nftables?: NftablesView;
   iptables?: IptablesView;
+  /** Live kernel nftables ruleset from the opt-in hc-net-probe helper (`nft list ruleset`). */
+  live?: LiveRuleset;
   notes: string[];
+}
+
+export interface LiveChain {
+  name: string;
+  /** Base chains only; a regular chain (jump target) has no type, hook, priority or policy. */
+  type?: string;
+  hook?: string;
+  priority?: number;
+  policy?: string;
+  rules: number;
+}
+
+export interface LiveRuleset {
+  available: boolean;
+  /** Why available is false. */
+  reason?: string;
+  source: string;
+  nftVersion?: string;
+  tables: { family: string; name: string; chains: LiveChain[] }[];
+  rules: number;
+  /** nft's own rendering of the ruleset, as printed. */
+  text: string;
+  truncated: boolean;
+  errors: string[];
 }
 
 export function getFirewall(csrf: string): Promise<FirewallSnapshot> {

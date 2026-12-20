@@ -1,0 +1,16 @@
+date_utc=2026-12-18T19:54:21Z
+PRETTY_NAME="Ubuntu 26.10"
+VERSION_ID="26.10"
+VERSION_CODENAME=stonking
+kernel=7.3.0-11-generic
+virt=kvm
+systemd=systemd 261 (261.3-0ubuntu3)
+cpus=2 mem_kib=4003084
+cgroup_fs=cgroup2fs
+package=Package: homelab-control Version: 0.1.0+dev.1+210+gd782fe8
+package_sha256=2bbb0c32f1a396457554804dad098cb6ebb8d1b72df6548545509f21356e4797
+block_devices:
+  sr0  366K rom  QEMU DVD-ROM
+  vda   20G disk 
+playwright 1.63.0
+axe_core=axe v4.14.0

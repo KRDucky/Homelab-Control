@@ -114,3 +114,33 @@ func TestWriteLabelsOverrideKeepsTheComposeFileConflictCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOverridePrivateAndNoClobber(t *testing.T) {
+	dir, path := composeDir(t, "compose.yaml", sampleCompose)
+	name, _, err := WriteLabelsOverride(path, "notes", notesLabels())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, name)
+	if fi, e := os.Stat(target); e != nil || fi.Mode().Perm() != 0600 {
+		t.Fatal(fi, e)
+	}
+	if err := writeAtomic(target, "replacement", nil); err == nil {
+		t.Fatal("overwrote existing file")
+	}
+	if err := os.Chmod(target, 0640); err != nil {
+		t.Fatal(err)
+	}
+	if _, n, err := WriteLabelsOverride(path, "notes", map[string]string{"traefik.http.services.notes.loadbalancer.server.port": "9000"}); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if fi, e := os.Stat(target); e != nil || fi.Mode().Perm() != 0640 {
+		t.Fatal(fi, e)
+	}
+	if err := os.WriteFile(target, []byte(overrideHeader+overrideState+"null\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := WriteLabelsOverride(path, "notes", notesLabels()); err != ErrComposeOverrideUnmanaged {
+		t.Fatal(err)
+	}
+}

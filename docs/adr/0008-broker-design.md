@@ -382,6 +382,11 @@ Amendment 9 is the M11 read-only networking checkpoint and is unchanged.
   A slice must start at or after 1 MiB and end at least 1 MiB before the disk.
 - **G3 is not met.** The main broker unit stays `PrivateDevices=yes`. A broker that cannot see
   the disk fails closed before exec. A live partition belongs on a disposable VM disk.
+- **Read-back template (2026-11-27, owner-authorized).** `sfdisk.json` = `sfdisk --json -- <by-id>`,
+  read-only, the same one whole by-id disk, no stdin. `storage.partition.apply` runs it after
+  `sfdisk.gpt` exits 0 and compares label, start, size and type GUID of every entry with the plan.
+  The outcome is `succeeded` only when they match; a mismatch, a non-zero exit or a failed run is
+  `uncertain`, and nothing further is run.
 
 ## Amendment 11 (2026-11-24, M4, owner-authorized writes): APT settings file and archive mirror
 
@@ -603,3 +608,208 @@ real arrays:
 - **Not changed:** the broker's operation journal keeps the "started" outcome. It is not rewritten when the
   run ends, and the run record is the record of the end. The journal, the SnapRAID status page and the operation journal's "started" message are
   the record.
+
+## Amendment 20 (2026-11-27, M11, owner-authorized): live firewall ruleset through hc-net-probe
+
+The owner authorized reading the live firewall ruleset with the distribution's tool on 2026-11-27 (M6–M11
+review follow-up). The broker cannot do it: it runs with `PrivateNetwork=yes`, `RestrictAddressFamilies=AF_UNIX`
+and no network capability, and reading the nftables ruleset needs netlink and `CAP_NET_ADMIN` in the host
+network namespace.
+
+- **Helper:** `hc-net-probe`, socket-activated (`homelab-control-net-probe.socket`, root-only `0600`,
+  `Accept=yes`, `MaxConnections=1`), opt-in through `/etc/homelab-control/net-probe.enabled`, not enabled
+  by the package, no `[Install]` on the service. One closed request (`{"version":1}`, unknown fields
+  refused); it runs exactly `nft -j list ruleset` and `nft list ruleset`, each with a 10 s timeout, a
+  fixed `PATH`/`LC_ALL=C` environment and a 1 MiB stdout cap (reported as truncated). `nft` is found only
+  at fixed paths and must pass the storage helper's root-owned-binary check.
+- **Unit:** `CapabilityBoundingSet=CAP_NET_ADMIN`, host network namespace with `IPAddressDeny=any` and
+  `RestrictAddressFamilies=AF_NETLINK AF_UNIX`, `PrivateDevices=yes`, `ProtectSystem=strict` with no
+  writable path, the system-call filter and kernel protections of the other helpers. No AppArmor profile
+  (owner stance: add one only if a Debian or Ubuntu run shows the unit is not enough).
+- **Broker:** `network.firewall.config` dials the socket (timeout 30 s, client deadline 40 s) and adds
+  `live` to the snapshot. A missing helper is `live.available=false` with the reason; the saved-configuration
+  views are unchanged. The broker parses the JSON with the standard library (tables, chains with type,
+  hook, priority and policy, rule counts) and passes `nft`'s own text through, capped at 256 KiB.
+- **Scope:** on Debian and Ubuntu, ufw, firewalld and iptables-nft keep their rules in nftables, so the live
+  view covers the active backend. Rules made with iptables-legacy are not read. Nothing writes a rule.
+- **Guards:** `internal/netprobe/` is added to the exec allowlist; `TestNetProbeHelperConfined` pins the unit
+  and forbids network client imports; the helper may not link broker packages.
+
+## Amendment 21 (2026-12-01, M9-2, owner-authorized): guided drive replacement through hc-storage-replace
+
+The owner authorized M9 on 2026-11-27 ("For M9 create the code and build it"). Amendment 20 is the M11
+live-ruleset helper (PR #205).
+
+- **Helper:** `hc-storage-replace`, socket-activated (`homelab-control-storage-replace.socket`, root-only
+  `0600`, `Accept=yes`, `MaxConnections=1`), opt-in through `/etc/homelab-control/storage-replace.enabled`,
+  not enabled by the package, no `[Install]` on the service. One closed `replaceexec.Request`.
+- **Fresh evidence on every call:** the helper runs the storage tools through `storageprobe` (`lsblk` for
+  on-disk signatures, and `zpool status`, `mdadm --detail` or the Btrfs reports), collects the storage graph
+  and re-runs the M9-1 planner. It never trusts a plan it is handed.
+- **Review → plan token:** a review returns the plan, the commands and a digest of the request, both disks'
+  identities and the commands. The broker (`storage.replace.plan`, scope `storage.replace`, not a default)
+  mints a single-use plan token bound to that digest. A refused plan gets no token.
+- **Apply:** `storage.replace.apply` needs the token, a recent password re-entry and the new disk's label
+  serial typed by the person who checked it. The broker takes the per-target lock
+  `storage-replace:<technology>:<target>` and journals intent and outcome. The helper re-plans and runs only
+  when the plan still passes, its digest equals the reviewed one and the serial matches.
+- **Closed grammar:** `zpool replace <pool> <vdev> /dev/disk/by-id/<new>`; `mdadm /dev/md<X> --add
+  /dev/disk/by-id/<new>`, `--remove /dev/<member>`, `--replace /dev/<member> --with /dev/disk/by-id/<new>`;
+  `btrfs replace start -r /dev/<member> /dev/disk/by-id/<new> /<mountpoint>`. No force flag, no shell. Tools
+  pass the root-owned-binary check. Each command has a 2-minute timeout; the first non-zero exit stops the
+  run. All exit 0 is `succeeded` (the rebuild then runs in the background); a failure after an earlier
+  command ran is `uncertain` with recovery guidance; a refusal is `failed` with nothing run. Not retried.
+- **Not run:** copying a partition table for an md member that is a partition (a pipe of two `sfdisk`
+  commands); the plan says to do it by hand first.
+- **Unit:** read-write on `block-sd`, `block-blkext`, `block-virtblk`, `block-md` and `/dev/zfs`,
+  `block-device-mapper` read-only, no character devices, no mknod; `CAP_SYS_ADMIN CAP_SYS_RAWIO`;
+  `ProtectSystem=full` with `/etc/zfs` writable (`zpool.cache`); data mounts writable (btrfs replace acts
+  through the mountpoint); no network. No AppArmor profile (owner stance).
+- **Guards:** `cmd/hc-storage-replace/` is in the exec allowlist; `TestStorageReplaceHelperConfined` pins the
+  unit; the helper and `replaceexec` may not link broker packages; the op registry and admission tables
+  list both ops.
+
+## Amendment 22 (2026-12-18, M12-1, Proposed): read-only Docker views through hc-docker-probe
+
+The owner decided on 2026-12-18 that HomeControl manages Docker Compose itself (ADR 0017) and asked for the
+work to start ("go ahead and do the work"). M12-1 is read-only. Writes (M12-2 onward) each need their own
+ADR 0011 review.
+
+- **Why a helper:** the broker is not root, holds no Docker group and should not: a rootful Docker socket is
+  root-equivalent. Reading a rootless daemon's socket needs access to `/run/user/<uid>`. Both go through one
+  small opt-in helper instead of widening the broker's sandbox or groups.
+- **Helper:** `hc-docker-probe`, socket-activated (`homelab-control-docker-probe.socket`, root-only `0600`,
+  `Accept=yes`, `MaxConnections=1`), opt-in through `/etc/homelab-control/docker-probe.enabled` (shipped),
+  socket not enabled by the package, no `[Install]` on the service. One closed request
+  (`{"version":1,"op":"endpoints"|"inventory"|"detect","endpoint":id}`, unknown fields refused); an endpoint is
+  named by its configured id, never by a path.
+- **Configuration:** `/etc/homelab-control/docker.json` (root-owned, not group or world writable, no symlink,
+  64 KiB cap, strict decode). Missing means one rootful endpoint `system` at `/var/run/docker.sock`. Rootless
+  endpoints name their uid; the socket must be owned by that uid (root for rootful) and not world-writable.
+  Invalid configuration fails closed with an operator message.
+- **Engine API:** stdlib `net/http` over the Unix socket, unversioned paths, GET only, fixed allowlist
+  (`/version`, `/info`, `/containers/json?all=1&size=false`, `/images/json`, `/volumes`, `/networks`, and for
+  detect `/containers/<64-hex>/json`). No proxy, one connection, 16 KiB headers, 8 s per request, 16 MiB body
+  cap, 30 s per call. Docker's error bodies are never returned.
+- **Redaction:** labels are read only for the Compose allowlist (project, service, working directory, config
+  files) and the anonymous-volume marker. Container environment is read only by detect and only for `PUID`,
+  `PGID`, `TZ` and `UMASK`, from at most 200 containers. Commands, other environment, volume mountpoints,
+  container IP addresses and socket paths are never returned. Lists are capped (500 containers, 1000 images and
+  volumes, 256 networks); `truncated` says when a cap was reached.
+- **Ownership:** classification is evidence-based (ADR 0017 item 3): `homecontrol` (`homecontrol.json` regular
+  file in a working directory under `stacksRoot`), a configured manager root (`arcane`, `dockhand`, `komodo`),
+  `git` (`.git` present), else `unknown`. Checks use `lstat` and never follow the marker.
+- **Unit:** `CapabilityBoundingSet=CAP_DAC_OVERRIDE` (rootless sockets under `/run/user/<uid>`, markers in home
+  folders), `PrivateNetwork=yes`, `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX`, `ProtectSystem=strict`
+  with no writable path, `ProtectHome=read-only`, `PrivateDevices=yes`, the system-call filter and kernel
+  protections of the other helpers. No AppArmor profile (owner stance).
+- **Broker:** `docker.endpoints.list`, `docker.inventory` (`{"endpoint": id}`, audit `endpoint=<id>`),
+  `docker.onboarding.detect`; scope `docker.read` (known, not default); no broker privilege; timeout 40 s,
+  client deadline 50 s. The broker re-validates the helper's answer (ids, states, owners, bounds) and reports
+  the helper as `available`, `disabled`, `unavailable` (with the helper's operator reason) or `error`.
+- **Guards:** `TestDockerProbeHelperConfined` pins the unit, forbids `os/exec` and write methods in the helper,
+  keeps `internal/dockerinfo` a pure model package, and fails if `hc-api`, `hlctl` or `hc-broker` link
+  `internal/dockerprobe`. The helper may not link broker packages; the op registry and admission tables list
+  the three ops.
+
+## Amendment 23 (2026-12-18, M12-2, Proposed): Compose lifecycle, adoption and editor through hc-docker-compose
+
+The owner authorized M12-2 part 2 (Compose lifecycle for HomeControl-owned and adopted projects, adoption, the
+YAML/`.env` editor API) for implementation and isolated testing on 2026-12-18. Acceptance, merge and production
+activation are separate owner decisions. ADR 0017 item 1 said writes get their own reviewed helper; this is it.
+Design and threat notes: [`docs/m12/M12-2-COMPOSE-LIFECYCLE.md`](../m12/M12-2-COMPOSE-LIFECYCLE.md).
+
+- **Why a second helper:** `hc-docker-probe` is GET-only and must stay so. Running `docker compose` against a
+  rootful socket is root-equivalent, so writes get their own opt-in unit and grammar instead of widening the
+  probe. `hc-api` never joins the `docker` group; the broker opens no Docker socket and writes no project file.
+- **Helper:** `hc-docker-compose`, socket-activated (`homelab-control-docker-compose.socket`, root `0600`,
+  `Accept=yes`, `MaxConnections=4`), opt-in through `/etc/homelab-control/docker-compose.enabled` (shipped),
+  socket not enabled by the package, no `[Install]` on the service. One JSON request per connection
+  (`composeinfo.Request`, unknown fields refused, 192 KiB cap).
+- **Fresh resolution:** every call reads `docker.json`, the project's containers and labelled volumes through
+  the probe's GET-only client, the working directory and compose files from Compose's labels (or the adoption
+  record, or `stacksRoot/<project>` with `homecontrol.json` for HomeControl's own stopped project), the owner
+  (ADR 0017 item 3) and the SHA-256 of every compose file and `.env` through an `os.Root` (no symlinks, no path
+  outside the directory, 1 MiB per file). A review returns a digest over the request, the project (directory,
+  owner, adoption, files, services) and the review (argv, volumes, new content hash); the broker binds it into
+  the plan token (ADR 0011); the apply recomputes it and runs only if it is equal.
+- **Write gate:** lifecycle, destroy and edit run only on projects whose owner is `homecontrol` or that are
+  adopted with unchanged hashes. Adoption records the directory, owner at adoption and file hashes in
+  `/var/lib/homelab-control-docker/adoptions.json` (root `0600`, flock, atomic replace). Any outside change to a
+  recorded file blocks writes until the project is adopted again; HomeControl's own saves update the record.
+- **Closed grammar (`composeexec.ValidArgv`, checked again by the runner):** `docker compose --ansi never
+  --project-name P --project-directory DIR -f DIR/F… [--env-file DIR/F] VERB` with VERB one of `up --detach
+  --no-build`, `down`, `restart`, `stop`, `start`, `pull`, `up --detach --no-build --no-deps --force-recreate
+  SERVICE`, `down --volumes`, `config --quiet`, `config --services`, `config --no-interpolate --format json`.
+  Plain `config` (which prints interpolated secrets), `exec`, `run`, `build`, `cp` and every other flag are
+  outside it. Fixed environment (`PATH`, `LC_ALL=C`, private `HOME`/`DOCKER_CONFIG`, `DOCKER_HOST=unix://<the
+  endpoint's socket>`); a rootless endpoint's commands run as its uid and primary gid; own process group killed
+  on timeout (30 s config, 3 min stop/down/restart, 10 min up/pull/recreate).
+- **Secrets:** `.env` values never appear in argv, URLs, audit, the journal or source/review answers. Compose's
+  output (capped 8 KiB) has every `.env` value of four or more characters replaced by `••••`. `reveal` returns
+  one value to a session with a step-up in the last 5 minutes; the audit names the key.
+- **Editor:** a compose file is replaced whole (≤64 KiB, base hash required, unified diff); `.env` is changed
+  key by key (`set`/`unset`; multi-line and duplicate keys refused). The candidate is written as a hidden sibling
+  (`O_EXCL|O_NOFOLLOW`, original owner, `0600`), checked with `docker compose config --quiet`, removed. The apply
+  copies the old file to a root-only backup (20 kept per project), writes a sibling, fsyncs, keeps owner and mode
+  (`.env` `0600`) and renames it into place. Not transactional across files; there is only one file per edit.
+- **Risk and scopes:** `docker.operate` (lifecycle; up/start/pull reversible, down/stop/restart/recreate
+  disruptive with step-up), `docker.destroy` (`down --volumes`, destructive, step-up and the typed project name,
+  review lists every named volume and the anonymous-volume count), `docker.configure` (source, reveal, adopt,
+  edit). None is a default scope. Per-project lock `docker-project:<endpoint>/<project>`.
+- **Unit:** root with `CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+  CAP_SETUID CAP_SETGID CAP_KILL`, `NoNewPrivileges=yes`, `PrivateNetwork=yes`, `IPAddressDeny=any`,
+  `RestrictAddressFamilies=AF_UNIX`, `ProtectSystem=full` (project directories stay writable),
+  `StateDirectory=homelab-control-docker` (`0711`), `PrivateDevices=yes`, the system-call filter of the other
+  helpers, no AppArmor profile (owner stance).
+- **Broker:** ten ops `docker.project.{source,reveal}` and `docker.project.{lifecycle,destroy,adopt,edit}.{plan,
+  apply}`, no broker privilege. `proto.MaxRequest` grows from 16 KiB to 256 KiB so a 64 KiB file fits in one
+  frame. hc-api extends its write deadline to 14 minutes for slow applies.
+- **Guards:** `TestDockerComposeHelperConfined` pins the unit, one `exec.Command` behind `ValidArgv`, no network
+  packages in the helper, `composeinfo` free of I/O, and `hc-api`, `hlctl` and `hc-broker` never linking
+  `internal/composeexec`. `internal/composeexec/` is the only new entry in the exec allowlist.
+
+## Amendment 24 (2026-12-18, M12-2 part 1, Proposed): ownership and permission changes through hc-files-perms
+
+The owner authorized M12-2 implementation and isolated testing on 2026-12-18 and asked that HomeControl "run
+Chown and Chmod" for container folders (ADR 0017 item 8). Acceptance and production activation stay separate
+owner decisions. Parallel M12-2 work (Docker install, Compose lifecycle) may add its own amendment; numbers are
+reconciled at merge.
+
+- **Why a helper:** the broker runs as its own user with CAP_SETUID/CAP_SETGID only and `ProtectSystem=strict`;
+  it cannot change owners. Changing an owner needs CAP_CHOWN (and CAP_FOWNER for modes of entries root does not
+  own), which the broker should not hold. One small opt-in helper does it instead of widening the broker.
+- **Helper:** `hc-files-perms`, socket-activated (`homelab-control-files-perms.socket`, root-only `0600`,
+  `Accept=yes`), opt-in through `/etc/homelab-control/files-perms.enabled` (shipped), socket not enabled by the
+  package, `RefuseManualStart=yes`, no `[Install]` on the service. One closed JSON request (64 KiB cap, unknown
+  fields refused), actions `scan`, `apply`, `dirscan`, `mkdir`. Paths are `{root, path}` against the
+  root-owned file manager roots (`/etc/homelab-control/files.json`, ADR 0012); the helper re-resolves them and
+  never accepts a host path.
+- **Walk:** every component is opened with `openat(O_NOFOLLOW)` from the root's descriptor; symlinks are never
+  followed (skipped inside a tree, refused as a target); each entry is changed through its own descriptor after
+  its device and inode match the `lstat` taken during the walk. Mount points are not entered unless asked;
+  entries owned by another non-root user are skipped with their subtree unless asked; `.env` and
+  `homecontrol.json` can be kept private. At most 32 targets, 250 000 entries, depth 128.
+- **Refused:** the shared parents themselves (`/`, `/var`, `/var/lib`, `/srv`, `/mnt`, `/media`, `/opt`, `/tmp`,
+  `/var/tmp`; folders inside them are allowed, as is a TRaSH-style `/data`) and everything inside the system
+  trees `/bin /boot /dev /etc /lib* /proc /root /run /sbin /snap /sys /usr /home /lost+found
+  /var/lib/{docker,containerd,containers,homelab-control,dpkg,apt,rpm,pacman,systemd,snapd} /var/log /var/cache
+  /var/spool`; a recursive target that contains one; modes with set-user-ID or write for others; file modes
+  with set-group-ID or sticky. UID or GID 0 needs an explicit acknowledgement in the request
+  (`acknowledge_root_owner: "root"`).
+- **Unit:** `CapabilityBoundingSet`/`AmbientCapabilities` = `CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE
+  CAP_DAC_READ_SEARCH`, `NoNewPrivileges`, `PrivateNetwork`, `IPAddressDeny=any`, `RestrictAddressFamilies=AF_UNIX`,
+  `ProtectSystem=full` (roots may be anywhere outside `/usr`, `/boot`, `/etc`), `ProtectHome=yes`,
+  `PrivateDevices`, the system-call filter and kernel protections of the other helpers, state and log
+  directories inaccessible. No `RestrictSUIDSGID`: shared media folders need set-group-ID (2775). No AppArmor
+  profile (owner stance).
+- **Broker:** `files.permissions.check` (scope `files.read`, read-only), `files.permissions.plan`/`apply`
+  (`files.write`, ADR 0011 risk `disruptive`: password re-entry, digest-bound token, lock `files-permissions`,
+  journal intent and outcome, a scanned-state check per target so a change after the review is refused);
+  `docker.onboarding.plan`/`apply` (new scope `docker.configure`, risk `reversible`, lock `docker-onboarding`;
+  creates only missing directories with the identity preset as owner, never changes an existing one, rescans
+  before creating). Audit records counts and root ids, never paths. No rollback is claimed: the outcome reports
+  changed, skipped and failed counts and up to 20 failed relative paths.
+- **Guards:** `TestFilesPermsHelperConfined` pins the unit, forbids `os/exec` and network packages in the helper
+  and its packages, and fails if `hc-api`, `hlctl` or `hc-broker` link the walk engine
+  (`internal/filesperms/walk`). They link only the request model (`internal/filesperms`).

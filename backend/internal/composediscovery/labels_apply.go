@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 const maxComposeBytes = 1 << 20
@@ -356,7 +357,7 @@ func confinedFile(root, path string) (string, error) {
 	return resolved, nil
 }
 
-func writeAtomic(path, body string) error {
+func writeAtomic(path, body string, info fs.FileInfo) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
 	if err != nil {
@@ -373,10 +374,45 @@ func writeAtomic(path, body string) error {
 	if _, err = tmp.WriteString(body); err != nil {
 		return ErrComposeApply
 	}
-	if err = tmp.Chmod(0644); err != nil {
+	// Publish a new private override only if the name is still free.
+	if info == nil {
+		if tmp.Close() != nil || os.Link(tmpName, path) != nil {
+			return ErrComposeApply
+		}
+		// The deferred unlink removes just the temporary name.
+		return nil
+	}
+	// Preserve ownership before mode, since chown can clear special mode bits.
+	owner, valid := info.Sys().(*syscall.Stat_t)
+	if !valid || owner.Nlink != 1 {
+		return ErrComposeApply
+	}
+	current, err := tmp.Stat()
+	if err != nil {
+		return ErrComposeApply
+	}
+	tmpOwner, valid := current.Sys().(*syscall.Stat_t)
+	if !valid {
+		return ErrComposeApply
+	}
+	if tmpOwner.Uid != owner.Uid || tmpOwner.Gid != owner.Gid {
+		if err = tmp.Chown(int(owner.Uid), int(owner.Gid)); err != nil {
+			return ErrComposeApply
+		}
+	}
+	// Never widen access to a Compose file that was private before this update.
+	if err = tmp.Chmod(info.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky)); err != nil {
 		return ErrComposeApply
 	}
 	if err = tmp.Close(); err != nil {
+		return ErrComposeApply
+	}
+	latest, err := os.Lstat(path)
+	if err != nil || !os.SameFile(info, latest) || latest.Mode() != info.Mode() || latest.Size() != info.Size() || !latest.ModTime().Equal(info.ModTime()) {
+		return ErrComposeApply
+	}
+	stat, valid := latest.Sys().(*syscall.Stat_t)
+	if !valid || stat.Uid != owner.Uid || stat.Gid != owner.Gid || stat.Nlink != 1 {
 		return ErrComposeApply
 	}
 	if err = os.Rename(tmpName, path); err != nil {

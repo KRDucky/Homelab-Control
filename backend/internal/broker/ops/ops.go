@@ -20,7 +20,12 @@ import (
 	"errors"
 	"fmt"
 	. "homelab-control/backend/internal/broker/types"
+	"homelab-control/backend/internal/composeinfo"
+	"homelab-control/backend/internal/dockerinfo"
+	"homelab-control/backend/internal/filesperms"
 	"homelab-control/backend/internal/mergerfsapply"
+	"homelab-control/backend/internal/netinfo"
+	"homelab-control/backend/internal/replaceexec"
 	"homelab-control/backend/internal/storagetools"
 	"io"
 	"os"
@@ -79,12 +84,31 @@ type Env struct {
 	// network.ports.list (list-sockets, then show Id,Listen) in tests; it
 	// receives the argv. Production leaves it nil and runs the runner.
 	PortsSystemctl func(ctx context.Context, args []string) (stdout []byte, exitCode int, err error)
+	// NetProbe overrides the hc-net-probe socket helper in tests. Production
+	// dials net-probe.sock. The broker never runs nft itself.
+	NetProbe func(ctx context.Context) (netinfo.NetProbeResult, error)
+	// DockerProbe overrides the hc-docker-probe socket helper in tests.
+	// Production dials docker-probe.sock. The broker never opens a Docker
+	// socket itself.
+	DockerProbe func(ctx context.Context, req dockerinfo.ProbeRequest) (dockerinfo.ProbeResult, error)
+	// FilesPerms overrides the hc-files-perms socket helper in tests.
+	// Production dials files-perms.sock. The broker never changes file
+	// ownership itself (it holds no CAP_CHOWN).
+	FilesPerms func(ctx context.Context, req filesperms.Request) (filesperms.Result, error)
 	// FirewallShow overrides the firewall unit-state query in tests.
 	// Production leaves it nil and runs the fixed firewallShowArgs argv.
 	FirewallShow func(ctx context.Context) (stdout []byte, exitCode int, err error)
 	// MergerFSApply overrides the socket helper in tests. Production dials
 	// mergerfs-apply.sock. The broker never executes mergerfs or snapraid sync.
 	MergerFSApply func(ctx context.Context, req mergerfsapply.Request) (mergerfsapply.Result, error)
+	// ReplaceHelper overrides the hc-storage-replace socket helper in tests.
+	// Production dials storage-replace.sock. The broker never runs zpool,
+	// mdadm or btrfs itself.
+	ReplaceHelper func(ctx context.Context, req replaceexec.Request) (replaceexec.Result, error)
+	// ComposeHelper overrides the hc-docker-compose socket helper in tests.
+	// Production dials docker-compose.sock. The broker never runs docker or
+	// docker compose and never writes a project file itself.
+	ComposeHelper func(ctx context.Context, req composeinfo.Request) (composeinfo.Result, error)
 	// AptApply overrides the hc-apt-apply socket helper in tests. Production
 	// dials apt-apply.sock. The broker never writes APT files itself.
 	AptApply func(ctx context.Context, req aptapply.Request) (aptapply.Result, error)
@@ -113,6 +137,9 @@ type Env struct {
 	PartSfdisk func(ctx context.Context, argv []string, stdin []byte) (runner.Result, error)
 	// PartTooling overrides the sfdisk presence probe (tests).
 	PartTooling *partToolFact
+	// PartReadback overrides the sfdisk --json read-back child (tests). Nil
+	// runs RootSfdiskJSON.
+	PartReadback func(ctx context.Context, argv []string) (runner.Result, error)
 }
 
 // WriteSpec documents a write op for review and the registry snapshot test
@@ -281,6 +308,17 @@ func Registry() map[string]Op {
 		// MergerFS writes go to the opt-in helper socket. The broker does not
 		// mount and does not run snapraid sync/scrub/fix. mergerfs.read does
 		// not grant these. configure and maintain do not grant each other.
+		// M9-2 guided drive replacement (owner 2026-11-27; ADR 0008 Amendment
+		// 21). storage.replace is not a default and is not implied by any read
+		// scope. hc-storage-replace re-plans and runs the reviewed commands.
+		{Name: "storage.replace.plan", Scope: "storage.replace", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlPlan,
+			Description: "Review a drive replacement (zpool replace, mdadm, btrfs replace) through hc-storage-replace. Nothing is run",
+			Handle:      replacePlan, AuditArgs: replaceAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-replace:<technology>:<target>"}},
+		{Name: "storage.replace.apply", Scope: "storage.replace", Privilege: PrivNone, Timeout: 8 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Run a reviewed drive replacement through hc-storage-replace after the checks pass again and the new disk's serial is typed",
+			Handle:      replaceApply, AuditArgs: replaceAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-replace:<technology>:<target>"}},
 		{Name: "mergerfs.pool.plan", Scope: "mergerfs.configure", Privilege: PrivNone, Timeout: 10 * time.Second, Admission: AdmissionControlPlan,
 			Description: "Review mounting existing directories or saving an fstab line and snapraid.conf. Nothing is changed",
 			Handle:      mergerfsPlan(mergerfsPoolPlan), AuditArgs: mergerfsAuditArgs,
@@ -333,8 +371,86 @@ func Registry() map[string]Op {
 		// one fixed unprivileged systemctl show. No live ruleset, no writes.
 		{Name: "network.ports.list", Scope: "networking.ports.read", Privilege: PrivRootRead, Timeout: 10 * time.Second, Admission: AdmissionSystemRead,
 			Description: "Host-wide listening TCP and bound UDP sockets of the host network namespace with owning account, process, unit and container", Handle: networkPortsList},
-		{Name: "network.firewall.config", Scope: "networking.firewall.read", Privilege: PrivRootRead, Timeout: 10 * time.Second, Admission: AdmissionSystemRead,
-			Description: "Active firewall backend (firewalld, ufw, nftables or iptables) and its saved configuration; the live kernel ruleset is not read", Handle: networkFirewallConfig},
+		// The live ruleset comes from the opt-in hc-net-probe helper (nft);
+		// the broker only dials its socket (owner 2026-11-27).
+		{Name: "network.firewall.config", Scope: "networking.firewall.read", Privilege: PrivRootRead, Timeout: 30 * time.Second, Admission: AdmissionSystemRead,
+			Description: "Active firewall backend (firewalld, ufw, nftables or iptables), its saved configuration, and the live kernel ruleset from nft through hc-net-probe when that helper is enabled", Handle: networkFirewallConfig},
+		// M12-1 (ADR 0008 Amendment 22, Proposed): read-only Docker views.
+		// No broker privilege: the ops only dial the opt-in hc-docker-probe
+		// helper, which alone opens Docker sockets and sends GET requests.
+		{Name: "docker.endpoints.list", Scope: "docker.read", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionSystemRead,
+			Description: "Configured Docker endpoints (rootful system daemon by default, optional rootless daemons) and whether each answers, through hc-docker-probe when that helper is enabled", Handle: dockerEndpointsList},
+		{Name: "docker.inventory", Scope: "docker.read", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
+			Description: "Read-only inventory of one configured Docker endpoint: Compose projects with owner classification, containers, images, volumes and networks. Environment, commands and labels outside the Compose allowlist are never returned",
+			Handle:      dockerInventory, AuditArgs: dockerInventoryAuditArgs},
+		{Name: "docker.onboarding.detect", Scope: "docker.read", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
+			Description: "Docker onboarding detect step: installed components, reachable daemons, existing Compose projects and suggested presets (appdata and stacks roots, PUID/PGID/TZ/UMASK, proxy networks). Changes nothing", Handle: dockerOnboardingDetect},
+		// M12-2 (ADR 0008 Amendment 23, Proposed): Compose lifecycle, adoption
+		// and the YAML/ENV editor. No broker privilege: the ops dial the opt-in
+		// hc-docker-compose helper, which resolves the project afresh and runs
+		// only closed docker compose templates. docker.operate, docker.configure
+		// and docker.destroy are known scopes, never defaults.
+		{Name: "docker.project.source", Scope: "docker.configure", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
+			Description: "A Compose project's files for the editor: compose files and .env with every value masked, file hashes, owner and adoption state, through hc-docker-compose. Changes nothing",
+			Handle:      dockerProjectSource, AuditArgs: composeAuditArgs},
+		{Name: "docker.project.reveal", Scope: "docker.configure", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionServicesRead,
+			Description: "One .env value of a Compose project, after a password re-entry; the value is never journaled or audited",
+			Handle:      dockerProjectReveal, AuditArgs: composeAuditArgs},
+		{Name: "docker.project.lifecycle.plan", Scope: "docker.operate", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlPlan,
+			Description: "Review up, down (never with volumes), restart, stop, start, pull or recreate of one service of a HomeControl-owned or adopted Compose project. Nothing is run",
+			Handle:      composePlan(composeinfo.KindLifecycle), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskReversible, RiskDisruptive}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.lifecycle.apply", Scope: "docker.operate", Privilege: PrivNone, Timeout: 12 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Run a reviewed Compose lifecycle action through hc-docker-compose after the project is resolved again and its digest matches",
+			Handle:      composeApply(composeinfo.KindLifecycle), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskReversible, RiskDisruptive}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.destroy.plan", Scope: "docker.destroy", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlPlan,
+			Description: "Review docker compose down --volumes of a HomeControl-owned or adopted project: lists every named volume that would be deleted. Nothing is run",
+			Handle:      composePlan(composeinfo.KindDestroy), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.destroy.apply", Scope: "docker.destroy", Privilege: PrivNone, Timeout: 5 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Run a reviewed docker compose down --volumes after step-up and the typed project name",
+			Handle:      composeApply(composeinfo.KindDestroy), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.adopt.plan", Scope: "docker.configure", Privilege: PrivNone, Timeout: 90 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review adoption of another manager's Compose project: the directory and the SHA-256 of its compose files and .env. Nothing is recorded",
+			Handle:      composePlan(composeinfo.KindAdopt), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskReversible}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.adopt.apply", Scope: "docker.configure", Privilege: PrivNone, Timeout: 90 * time.Second, Admission: AdmissionControlApply,
+			Description: "Record a reviewed adoption in hc-docker-compose's adoption record; the project's files are not touched",
+			Handle:      composeApply(composeinfo.KindAdopt), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskReversible}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.edit.plan", Scope: "docker.configure", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlPlan,
+			Description: "Review a change to one compose file or to .env keys: diff (keys only for .env), base hash check and docker compose config --quiet on the candidate. Nothing is written",
+			Handle:      composePlan(composeinfo.KindEdit), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskReversible}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		{Name: "docker.project.edit.apply", Scope: "docker.configure", Privilege: PrivNone, Timeout: 2 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Write a reviewed compose or .env change with a root-only backup, after the base hash and validation pass again",
+			Handle:      composeApply(composeinfo.KindEdit), AuditArgs: composeAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskReversible}, LockDomain: "docker-project:<endpoint>/<project>"}},
+		// M12-2 (owner 2026-12-18; ADR 0008 Amendment 24, Proposed): onboarding
+		// directories and ownership/permission fixes. No broker privilege: the
+		// ops dial the opt-in hc-files-perms helper, which alone holds
+		// CAP_CHOWN/CAP_FOWNER and re-resolves every {root, path} selection.
+		{Name: "docker.onboarding.plan", Scope: "docker.configure", Privilege: PrivNone, Timeout: filesPermsHelperBudget + 20*time.Second, Admission: AdmissionControlPlan,
+			Description: "Review the Docker onboarding directories (stacks, appdata, data tree, extra roots) with their planned owner and mode; nothing is created",
+			Handle:      dockerOnboardingPlan, AuditArgs: dockerOnboardingAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskReversible}, LockDomain: dockerOnboardingLock}},
+		{Name: "docker.onboarding.apply", Scope: "docker.configure", Privilege: PrivNone, Timeout: 2*filesPermsHelperBudget + 20*time.Second, Admission: AdmissionControlApply,
+			Description: "Create the reviewed missing onboarding directories with the preset owner and mode through hc-files-perms and verify them; existing directories are not changed",
+			Handle:      dockerOnboardingApply, AuditArgs: dockerOnboardingAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskReversible}, LockDomain: dockerOnboardingLock}},
+		{Name: "files.permissions.check", Scope: "files.read", Privilege: PrivNone, Timeout: filesPermsHelperBudget + 20*time.Second, Admission: AdmissionServicesRead,
+			Description: "Read-only ownership and permission report for selections under the file manager's roots: entries that match, would change or are skipped (symlinks, mount points, other owners). Changes nothing",
+			Handle:      filesPermsCheck, AuditArgs: filesPermsAuditArgs},
+		{Name: "files.permissions.plan", Scope: "files.write", Privilege: PrivNone, Timeout: filesPermsHelperBudget + 20*time.Second, Admission: AdmissionControlPlan,
+			Description: "Review changing owner, group and mode under the file manager's roots (optionally recursive); protected system paths and symlinks are refused. Nothing is changed",
+			Handle:      filesPermsPlan, AuditArgs: filesPermsAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDisruptive}, LockDomain: filesPermsLock}},
+		{Name: "files.permissions.apply", Scope: "files.write", Privilege: PrivNone, Timeout: filesPermsHelperBudget + 20*time.Second, Admission: AdmissionControlApply,
+			Description: "Change owner, group and mode of the reviewed selections through hc-files-perms after password re-entry; reports changed, skipped and failed counts (no rollback)",
+			Handle:      filesPermsApply, AuditArgs: filesPermsAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDisruptive}, LockDomain: filesPermsLock}},
 		// ext4 format (owner 2026-11-23): the closed mkfs.ext4 template is
 		// this pair's apply, and only this pair's apply. Quiet, one by-id
 		// target, no -F. ext4.read does not grant it. The main broker unit

@@ -13,6 +13,7 @@ command run by the harness to stop the broker; test-harness only),
 HC_E2E_REQUIRE_AXE=1 (a missing axe-core is a failure, not a skip).
 """
 import os
+import re
 import subprocess
 import sys
 
@@ -80,7 +81,10 @@ with sync_playwright() as p:
     check("services: homelab-control.service listed", table.get_by_text("homelab-control.service").count() >= 1)
     check("services: broker listed", table.get_by_text("homelab-control-broker.service").count() >= 1)
     page.get_by_label("Search units").fill("homelab")
-    check("services: search filters", page.get_by_text("Showing 2 of").count() == 1 or page.get_by_text("Showing 3 of").count() == 1)
+    # The package ships more homelab-control units over time; check that the search narrows the list to them.
+    shown = page.get_by_text(re.compile(r"^Showing \d+ of \d+")).first.text_content() or ""
+    m = re.match(r"Showing (\d+) of (\d+)", shown.strip())
+    check("services: search filters", bool(m) and 2 <= int(m.group(1)) < int(m.group(2)))
     page.get_by_label("Search units").fill("")
     page.screenshot(path=f"{ART}/m1-01-services.png", full_page=False)
     axe(page, "services")
