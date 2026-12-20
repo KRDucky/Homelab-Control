@@ -99,7 +99,7 @@ func (f *fakeHost) run(_ context.Context, c Cmd) (int, string, error) {
 	case strings.HasSuffix(joined, "--format json"):
 		return 0, `{"services":{"web":{"image":"lscr.io/linuxserver/nginx:latest","init":true}}}`, nil
 	}
-	return 0, "Container web Started; password " + secretValue, nil
+	return 0, "Container web Started; PIN=12; transformed=value; password " + secretValue, nil
 }
 
 func (f *fakeHost) do(req composeinfo.Request) composeinfo.Result {
@@ -146,7 +146,7 @@ func TestLifecycleOwnProject(t *testing.T) {
 	if ap.Refused != "" || ap.Run == nil || ap.Run.Steps[0].ExitCode != 0 || ap.Run.Observed == nil || ap.Run.Observed.Running != 1 {
 		t.Fatalf("apply %+v", ap)
 	}
-	if !strings.Contains(ap.Run.Steps[0].Output, composeinfo.Mask) {
+	if ap.Run.Steps[0].Output != composeinfo.Mask {
 		t.Fatalf("output not masked: %q", ap.Run.Steps[0].Output)
 	}
 	noSecret(t, "apply result", ap)
@@ -187,6 +187,13 @@ func TestDestroyNeedsTypedName(t *testing.T) {
 	if f.ranVerb("down --volumes") {
 		t.Fatal("down --volumes ran without the typed name")
 	}
+	// Even a same-count replacement changes the destructive authorization.
+	f.facts["web"].Containers[0].AnonVolumes[0] = "replacement"
+	changed := f.do(composeinfo.Request{Kind: composeinfo.KindDestroy, Mode: composeinfo.ModeApply, Project: "web", Action: composeinfo.ActionDownVolumes, Digest: rv.Digest, Confirm: "web"})
+	if !changed.Conflict || changed.Run != nil || f.ranVerb("down --volumes") {
+		t.Fatalf("changed anonymous volume: %+v", changed)
+	}
+	f.facts["web"].Containers[0].AnonVolumes[0] = "x"
 	// A new volume after the review changes the digest.
 	f.facts["web"] = dockerprobe.ProjectFacts{Containers: f.facts["web"].Containers, Volumes: []string{"web_data", "web_new"}}
 	if r := f.do(composeinfo.Request{Kind: composeinfo.KindDestroy, Mode: composeinfo.ModeApply, Project: "web", Action: composeinfo.ActionDownVolumes, Digest: rv.Digest, Confirm: "web"}); !r.Conflict {

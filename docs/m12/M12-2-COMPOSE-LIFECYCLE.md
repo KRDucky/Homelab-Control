@@ -40,16 +40,16 @@ UI → hc-api (session, CSRF, scope, body shape, audit "requested")
   recorded file changes outside HomeControl, writes are refused again ("changed since it was adopted") and the
   inventory shows `adoptionChanged`. HomeControl's own saves update the record.
 - **Concurrency.** The editor sends `base`, the hash it read; a different current hash is a `conflict`. Plan
-  digests cover files, owner, adoption, services and (for destroy) the named-volume list, so a change between
+  digests cover files, owner, adoption and (for destroy) named and anonymous volume identities, so a change between
   review and apply is refused with nothing run.
 - **Validation.** A candidate file is written next to the original (hidden sibling, `0600`, owner kept) and
-  checked with `docker compose config --quiet` (which never prints the interpolated model); the error is returned
-  with `.env` values masked. LinuxServer.io images with `init` or `entrypoint` produce a warning.
+  checked with `docker compose config --quiet` (which never prints the interpolated model); the exit status is returned
+  with diagnostic text withheld. LinuxServer.io images with `init` or `entrypoint` produce a warning.
 - **`down -v`.** `down` never takes `--volumes`. Volume removal is the separate `destroy` op under
   `docker.destroy`; its review lists every named volume (label `com.docker.compose.project`) and the number of
   anonymous volumes; the apply needs a step-up and the project name typed exactly.
 - **Secrets.** `.env` values are never in argv (`--env-file` names a file), URLs, audit, the operation journal,
-  source or review answers. Compose output is capped at 8 KiB with every `.env` value replaced by `••••`.
+  source or review answers. Compose diagnostics are withheld because they can contain interpolated values.
 
 ## Limits (honest)
 
@@ -58,5 +58,5 @@ UI → hc-api (session, CSRF, scope, body shape, audit "requested")
   shown but not changed.
 - Edits are one file at a time; a crash between rename and journal outcome leaves the new file in place and the
   journal entry `uncertain` (ADR 0011 recovery).
-- Output masking is by value: a secret shorter than four characters, or one Compose transforms, is not masked.
+- The API reports command exit status and a mask when output was present. Inspect errors locally.
 - Compose's own `include:` and `extends:` files are validated but not hashed; edits to them do not block writes.

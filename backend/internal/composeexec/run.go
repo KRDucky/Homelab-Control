@@ -77,7 +77,12 @@ func execRun(ctx context.Context, c Cmd) (int, string, error) {
 	cmd.Dir = c.Dir
 	cmd.Stdin = nil
 	out := &tail{}
-	cmd.Stdout, cmd.Stderr = out, out
+	// Service names and model JSON are parsed internally. Never mix stderr
+	// diagnostics into those data streams or a service list returned to the API.
+	cmd.Stdout = out
+	if c.Argv[len(c.Argv)-1] != "--services" && c.Argv[len(c.Argv)-1] != "json" {
+		cmd.Stderr = out
+	}
 	attr := &syscall.SysProcAttr{Setpgid: true}
 	if c.UID >= 0 {
 		attr.Credential = &syscall.Credential{Uid: uint32(c.UID), Gid: uint32(c.GID), Groups: []uint32{}}
