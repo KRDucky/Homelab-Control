@@ -19,6 +19,7 @@ const maxComposeFiles = 64
 const maxComposeDepth = 4
 
 var (
+	ErrComposeValidation    = errors.New("unsupported Compose document for label update")
 	ErrComposeApply         = errors.New("invalid Traefik compose label apply")
 	ErrComposeNotFound      = errors.New("compose file for the selected project was not found")
 	ErrComposeAmbiguous     = errors.New("multiple compose files match the selected project")
@@ -98,10 +99,37 @@ func FindComposeFile(root, project, service string) (string, error) {
 	return matches[0], nil
 }
 
-// PatchLabelsText patches compose YAML text in memory (no file I/O). The Arcane
-// API apply writes its output; the local file apply only uses it as the
-// conflict check against the Compose file and writes an override file instead
-// (WriteLabelsOverride). Both apply identical SafeLabels rules.
+// PatchServiceLabels inserts or updates SafeLabels on services.<service>.labels
+// in the file at path. Other keys are left untouched. List or flow-style labels
+// are rejected. It is a thin wrapper over PatchLabelsText that adds file I/O.
+func PatchServiceLabels(path, service string, labels map[string]string) (int, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, ErrComposeApply
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil || len(raw) == 0 || len(raw) > maxComposeBytes || strings.ContainsRune(string(raw), 0) {
+		return 0, ErrComposeApply
+	}
+	patched, added, err := PatchLabelsText(string(raw), service, labels)
+	if err != nil {
+		return 0, err
+	}
+	if added == 0 {
+		return 0, nil
+	}
+	if err = CheckLabelDocument(patched); err != nil {
+		return 0, err
+	}
+	if err = writeAtomic(path, patched, info); err != nil {
+		return 0, err
+	}
+	return added, nil
+}
+
+// PatchLabelsText patches compose YAML text in memory (no file I/O). It is the
+// shared core used by both the local file apply and the Arcane API apply, so
+// the two paths apply identical SafeLabels rules.
 func PatchLabelsText(text, service string, labels map[string]string) (string, int, error) {
 	if !dockerName.MatchString(service) {
 		return "", 0, ErrComposeApply
@@ -374,14 +402,6 @@ func writeAtomic(path, body string, info fs.FileInfo) error {
 	if _, err = tmp.WriteString(body); err != nil {
 		return ErrComposeApply
 	}
-	// Publish a new private override only if the name is still free.
-	if info == nil {
-		if tmp.Close() != nil || os.Link(tmpName, path) != nil {
-			return ErrComposeApply
-		}
-		// The deferred unlink removes just the temporary name.
-		return nil
-	}
 	// Preserve ownership before mode, since chown can clear special mode bits.
 	owner, valid := info.Sys().(*syscall.Stat_t)
 	if !valid || owner.Nlink != 1 {
@@ -419,5 +439,38 @@ func writeAtomic(path, body string, info fs.FileInfo) error {
 		return ErrComposeApply
 	}
 	ok = true
+	return nil
+}
+
+// CheckLabelDocument bounds the line-oriented editor's input. It does not
+// attempt general YAML validation. A flow collection spanning multiple
+// lines could disguise a service boundary, so require it to close on the
+// same line. Inline comments after a closing delimiter are allowed.
+func CheckLabelDocument(body string) error {
+	if len(body) == 0 || len(body) > maxComposeBytes || !utf8.ValidString(body) || strings.ContainsAny(body, "\x00\t") {
+		return ErrComposeValidation
+	}
+	for line := range strings.SplitSeq(body, "\n") {
+		_, value, ok := mappingKey(strings.TrimSpace(line))
+		if !ok || value == "" {
+			continue
+		}
+		var close byte
+		switch value[0] {
+		case '[':
+			close = ']'
+		case '{':
+			close = '}'
+		default:
+			continue
+		}
+		end := strings.LastIndexByte(value, close)
+		if end < 0 {
+			return ErrComposeValidation
+		}
+		if tail := strings.TrimSpace(value[end+1:]); tail != "" && !strings.HasPrefix(tail, "#") {
+			return ErrComposeValidation
+		}
+	}
 	return nil
 }
