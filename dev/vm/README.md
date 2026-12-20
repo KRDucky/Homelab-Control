@@ -50,6 +50,8 @@ Or download the `build` artifact of a green CI run with `gh run download <run-id
 ## 3. Run the whole M1 validation (one command)
 ```bash
 dev/vm/run-m1-validation.sh hc-test-u2604 26.04 build/homelab-control_*.deb
+# Ubuntu 26.10 (interim release, owner 2026-12-18): same commands with 26.10, e.g. hc-test-u2610 26.10.
+# HC_VM_POOL=<existing pool> uses another libvirt pool instead of hc-test (the script never creates one).
 ```
 This runs `hc-vm.sh preflight`, creates `hc-test-u2604` if absent (4 GiB RAM, 2 vCPU, 20 GiB qcow2
 overlay on the verified cloud image, cloud-init user `hc` with a harness-only SSH key), stages the

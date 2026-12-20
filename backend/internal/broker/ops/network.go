@@ -7,7 +7,10 @@ package ops
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"net"
 	"strings"
+	"time"
 
 	"homelab-control/backend/internal/broker/proto"
 	"homelab-control/backend/internal/netinfo"
@@ -160,9 +163,49 @@ func firewallShowArgs() []string {
 	return append(args, netinfo.FirewallUnits...)
 }
 
+// netProbeSock is the hc-net-probe helper socket; tests point it elsewhere.
+var netProbeSock = "/run/homelab-control/net-probe.sock"
+
+// netProbeTimeout covers the helper's two nft runs (netprobe.Timeout each).
+const netProbeTimeout = 25 * time.Second
+
+func (env *Env) callNetProbe(ctx context.Context) (netinfo.NetProbeResult, error) {
+	if env.NetProbe != nil {
+		return env.NetProbe(ctx)
+	}
+	var zero netinfo.NetProbeResult
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", netProbeSock)
+	if err != nil {
+		return zero, err
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	body, _ := json.Marshal(netinfo.NetProbeRequest{Version: netinfo.NetProbeVersion})
+	if _, err := conn.Write(append(body, '\n')); err != nil {
+		return zero, err
+	}
+	if uc, ok := conn.(*net.UnixConn); ok {
+		_ = uc.CloseWrite()
+	}
+	// Two outputs of at most 1 MiB each, JSON-escaped, under proto.MaxResponse.
+	b, err := io.ReadAll(io.LimitReader(conn, 3<<20))
+	if err != nil {
+		return zero, err
+	}
+	var res netinfo.NetProbeResult
+	if err := json.Unmarshal(b, &res); err != nil {
+		return zero, err
+	}
+	return res, nil
+}
+
 // networkFirewallConfig detects the active firewall backend and returns its
-// saved configuration. It does not read the live kernel ruleset: the broker
-// has no CAP_NET_ADMIN and runs in a private network namespace.
+// saved configuration. The broker itself cannot read the live ruleset (no
+// CAP_NET_ADMIN, private network namespace); it asks the opt-in hc-net-probe
+// helper, which runs nft, and reports the helper as unavailable otherwise.
 func networkFirewallConfig(ctx context.Context, env *Env, raw json.RawMessage) (any, error) {
 	if err := requireNoArgs(raw); err != nil {
 		return nil, err
@@ -189,5 +232,10 @@ func networkFirewallConfig(ctx context.Context, env *Env, raw json.RawMessage) (
 	if root == "" {
 		root = "/"
 	}
-	return netinfo.CollectFirewall(root, units), nil
+	snap := netinfo.CollectFirewall(root, units)
+	pctx, cancel := context.WithTimeout(ctx, netProbeTimeout)
+	res, perr := env.callNetProbe(pctx)
+	cancel()
+	snap.Live = netinfo.LiveFromProbe(res, perr)
+	return snap, nil
 }

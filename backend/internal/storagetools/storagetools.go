@@ -66,10 +66,13 @@ const (
 
 // Result is the closed helper output.
 type Result struct {
-	Version int              `json:"version"`
-	Code    string           `json:"code,omitempty"`
-	Blocks  []BlockDevice    `json:"blocks"`
-	SMART   map[string]SMART `json:"smart"`
+	Version int           `json:"version"`
+	Code    string        `json:"code,omitempty"`
+	Blocks  []BlockDevice `json:"blocks"`
+	// ByID maps a kernel name to its /dev/disk/by-id link names (full probe
+	// only). hc-api runs with PrivateDevices=yes and cannot read them itself.
+	ByID  map[string][]string `json:"by_id,omitempty"`
+	SMART map[string]SMART    `json:"smart"`
 	// PVS and LVS are the raw `pvs`/`lvs --reportformat json` reports, bounded
 	// and syntax-checked here, decoded by storageinfo.ParsePVS/ParseLVM.
 	PVS     json.RawMessage `json:"pvs,omitempty"`

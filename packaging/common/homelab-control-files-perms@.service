@@ -1,0 +1,66 @@
+[Unit]
+Description=Homelab Control ownership and permission helper (chown/chmod under the file manager roots, M12-2)
+Requires=homelab-control-files-perms.socket
+After=homelab-control-files-perms.socket
+ConditionPathExists=/etc/homelab-control/files-perms.enabled
+# Instances are started only by socket activation, never by hand.
+RefuseManualStart=yes
+
+[Service]
+Type=oneshot
+# Owner 2026-12-18: "Let HomeControl run Chown and Chmod" (ADR 0017 item 8,
+# ADR 0008 Amendment 24, Proposed). The helper reads one closed request,
+# re-resolves every {root, path} selection against the root-owned
+# /etc/homelab-control/files.json, refuses protected system paths and
+# symlinks, and changes owner, group and mode through file descriptors. It
+# runs no program and opens no network or Docker socket.
+ExecStart=/usr/lib/homelab-control/hc-files-perms
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+User=root
+Group=root
+# CAP_CHOWN/CAP_FOWNER change owner and mode of entries root does not own;
+# CAP_FSETID keeps the set-group-ID bit of shared folders (2775) whose group
+# is not root's; CAP_DAC_OVERRIDE/CAP_DAC_READ_SEARCH walk and create inside
+# folders owned by container identities (0750).
+CapabilityBoundingSet=CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_CHOWN CAP_FOWNER CAP_FSETID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+NoNewPrivileges=yes
+PrivateNetwork=yes
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX
+# File roots may be anywhere outside /etc, /usr, /home and /root (the file
+# manager refuses those as roots), so the rest of the tree stays writable.
+# /usr, /boot and /etc are read-only to this helper; home folders are hidden.
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+# No RestrictSUIDSGID: it would also refuse the set-group-ID bit that shared
+# media folders need (2775). The helper itself refuses set-user-ID modes.
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@resources @mount @swap @reboot @raw-io @module @obsolete @debug @cpu-emulation @clock
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/var/lib/homelab-control -/var/log/homelab-control -/var/log/homelab-control-broker -/var/lib/docker -/var/lib/containerd
+UMask=0077
+# A walk is bounded to 250 000 entries; the broker waits 4 minutes.
+TimeoutStartSec=5min
+MemoryMax=256M
+TasksMax=16
+LimitCORE=0
+
+# No [Install] section: the helper cannot be enabled at boot.

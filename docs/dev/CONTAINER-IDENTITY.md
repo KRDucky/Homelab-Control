@@ -62,7 +62,10 @@ runtime.
   - Docker and Podman report nothing yet, so the result is `not-reported`.
 - **Volume checks:**
   - Host ownership comes only from a trusted host inspector. Without one, results are `unverified`.
-  - Proposals are text for an administrator. HomeControl never runs chmod or chown.
+  - Proposals are text for an administrator. **Changed 2026-12-18 (owner):** HomeControl now runs
+    `chown`/`chmod` as a planned, confirmed file manager write, and the identity checks offer it as **Fix
+    permissions**; see "Ownership and permission fixes" in
+    [`../m12/APP-STORE-AND-COMPOSE-MANAGER.md`](../m12/APP-STORE-AND-COMPOSE-MANAGER.md).
 
 ## Profiles
 

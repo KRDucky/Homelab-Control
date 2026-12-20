@@ -30,10 +30,10 @@ function mount(onUnauthorized = () => undefined) {
 }
 
 function successfulReport() {
-  return new Response(
-    JSON.stringify({ ok: true, errors: [], steps: [], executes: false }),
-    { status: 200, headers: { 'Content-Type': 'application/json' } },
-  );
+  return new Response(JSON.stringify({ ok: true, errors: [], steps: [], executes: false }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json' },
+  });
 }
 
 afterEach(() => {
@@ -43,7 +43,10 @@ afterEach(() => {
 });
 
 it('clears a successful dry run as soon as the proposed layout is edited', async () => {
-  vi.stubGlobal('fetch', vi.fn(async () => successfulReport()));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => successfulReport()),
+  );
   mount();
   fireEvent.click(screen.getByRole('button', { name: 'Check dry run' }));
   expect(await screen.findByText('Layout passed the dry run.')).toBeTruthy();
@@ -69,9 +72,7 @@ it('does not display a late validation response for inputs changed while it was 
     await requested;
   });
   expect(screen.queryByText('Layout passed the dry run.')).toBeNull();
-  expect((screen.getByRole('button', { name: 'Check dry run' }) as HTMLButtonElement).disabled).toBe(
-    false,
-  );
+  expect((screen.getByRole('button', { name: 'Check dry run' }) as HTMLButtonElement).disabled).toBe(false);
 });
 
 it('handles an unauthorized response even after proposal edits supersede the request', async () => {
@@ -82,7 +83,10 @@ it('handles an unauthorized response even after proposal edits supersede the req
     finish = resolve;
   });
   const onUnauthorized = vi.fn(() => undefined);
-  vi.stubGlobal('fetch', vi.fn(() => requested));
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => requested),
+  );
   mount(onUnauthorized);
   fireEvent.click(screen.getByRole('button', { name: 'Check dry run' }));
   fireEvent.change(screen.getByLabelText('Slice 1 filesystem'), { target: { value: 'xfs' } });

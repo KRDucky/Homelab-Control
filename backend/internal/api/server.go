@@ -34,6 +34,7 @@ import (
 	"homelab-control/backend/internal/auth"
 	"homelab-control/backend/internal/btrfsinfo"
 	"homelab-control/backend/internal/composediscovery"
+	"homelab-control/backend/internal/composeinfo"
 	"homelab-control/backend/internal/containeridentity"
 	"homelab-control/backend/internal/ext4info"
 	"homelab-control/backend/internal/f2fsinfo"
@@ -77,6 +78,8 @@ type Config struct {
 
 // Server wires handlers, sessions and collectors.
 type Server struct {
+	// lastProbe is the last successful full storage probe (see probeForPlan).
+	lastProbe         probeCache
 	traefik           traefikclient.Helper
 	traefikDynamicDir string
 	composeApplyDir   string
@@ -151,6 +154,9 @@ type Server struct {
 	files filesinfo.Set
 	// filePlans holds single-use delete-plan tokens (no broker file op).
 	filePlans *filePlanStore
+	// presets is the state database's settings store (M12-2 Docker presets);
+	// nil answers 503 on the onboarding and preset routes.
+	presets PresetStore
 	// oidc is the optional single sign-on provider (nil = disabled).
 	oidc *oidclogin.Flow
 }
@@ -300,6 +306,12 @@ func (s *Server) routes() {
 	s.handle("POST /api/v1/storage/probe", auth.ScopeStorageProbe, s.handleStorageProbe)
 	// M6 first checkpoint: validate a layout. No broker op and no host write.
 	s.handle("POST /api/v1/storage/plan/dry-run", auth.ScopeStorageRead, s.handlePartitionDryRun)
+	// M9: guided drive replacement plan (read-only; runs nothing).
+	s.handle("POST /api/v1/storage/replace/plan", auth.ScopeStorageRead, s.handleReplacePlan)
+	s.handle("POST /api/v1/storage/replace/locate", auth.ScopeStorageRead, s.handleReplaceLocate)
+	// M9-2: review and run a replacement (storage.replace; apply needs step-up).
+	s.handle("POST /api/v1/storage/replace/review", auth.ScopeStorageReplace, s.handleReplaceReview)
+	s.handle("POST /api/v1/storage/replace/apply", auth.ScopeStorageReplace, s.handleReplaceApply)
 	s.handle("POST /api/v1/storage/partition/plan", auth.ScopeStoragePartition, s.handlePartitionApplyPlan)
 	s.handle("POST /api/v1/storage/partition/apply", auth.ScopeStoragePartition, s.handlePartitionApplyApply)
 	s.handle("GET /api/v1/files/roots", auth.ScopeFilesRead, s.handleFilesRoots)
@@ -367,6 +379,33 @@ func (s *Server) routes() {
 	s.handle("GET /api/v1/ports", auth.ScopeNetworkingPortsRead, s.handlePorts)
 	s.handle("GET /api/v1/bonds", auth.ScopeNetworkingBondsRead, s.handleBonds)
 	s.handle("GET /api/v1/firewall", auth.ScopeNetworkingFirewallRead, s.handleFirewall)
+	// M12-1 read-only Docker views (ADR 0017; ADR 0008 Amendment 22, Proposed).
+	s.handle("GET /api/v1/docker/endpoints", auth.ScopeDockerRead, s.handleDockerEndpoints)
+	s.handle("GET /api/v1/docker/endpoints/{id}/inventory", auth.ScopeDockerRead, s.handleDockerInventory)
+	s.handle("GET /api/v1/docker/onboarding/detect", auth.ScopeDockerRead, s.handleDockerDetect)
+	// M12-2: Compose lifecycle, adoption and YAML/ENV editor through the opt-in
+	// hc-docker-compose helper (ADR 0008 Amendment 23, Proposed).
+	s.handle("GET /api/v1/docker/endpoints/{id}/projects/{project}/source", auth.ScopeDockerConfigure, s.handleDockerProjectSource)
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/env/reveal", auth.ScopeDockerConfigure, s.handleDockerProjectReveal)
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/lifecycle/plan", auth.ScopeDockerOperate, s.composePlanHandler(composeinfo.KindLifecycle))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/lifecycle/apply", auth.ScopeDockerOperate, s.composeApplyHandler(composeinfo.KindLifecycle))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/destroy/plan", auth.ScopeDockerDestroy, s.composePlanHandler(composeinfo.KindDestroy))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/destroy/apply", auth.ScopeDockerDestroy, s.composeApplyHandler(composeinfo.KindDestroy))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/adopt/plan", auth.ScopeDockerConfigure, s.composePlanHandler(composeinfo.KindAdopt))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/adopt/apply", auth.ScopeDockerConfigure, s.composeApplyHandler(composeinfo.KindAdopt))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/edit/plan", auth.ScopeDockerConfigure, s.composePlanHandler(composeinfo.KindEdit))
+	s.handle("POST /api/v1/docker/endpoints/{id}/projects/{project}/edit/apply", auth.ScopeDockerConfigure, s.composeApplyHandler(composeinfo.KindEdit))
+	// M12-2: onboarding apply (presets and directories), the directory
+	// picker, and ownership/permission fixes through hc-files-perms.
+	s.handle("GET /api/v1/docker/presets", auth.ScopeDockerRead, s.handleDockerPresets)
+	s.handle("POST /api/v1/docker/onboarding/plan", auth.ScopeDockerConfigure, s.handleDockerOnboardingPlan)
+	s.handle("POST /api/v1/docker/onboarding/apply", auth.ScopeDockerConfigure, s.handleDockerOnboardingApply)
+	s.handle("GET /api/v1/docker/paths/roots", auth.ScopeDockerConfigure, s.handleDockerPathRoots)
+	s.handle("GET /api/v1/docker/paths/entries", auth.ScopeDockerConfigure, s.handleDockerPathEntries)
+	s.handle("POST /api/v1/files/permissions/plan", auth.ScopeFilesWrite, s.handleFilesPermissionsPlan)
+	s.handle("POST /api/v1/files/permissions/apply", auth.ScopeFilesWrite, s.handleFilesPermissionsApply)
+	s.handle("GET /api/v1/tools/permissions/profiles", auth.ScopeFilesRead, s.handlePermissionProfiles)
+	s.handle("POST /api/v1/tools/permissions/check", auth.ScopeFilesRead, s.handlePermissionCheck)
 	s.mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "unknown API route")
 	})
@@ -543,6 +582,9 @@ func requestBodyCap(r *http.Request) int64 {
 	// File-manager write slice: content write is bounded by MaxContentBytes (+1
 	// so the handler can detect the oversize read itself); a multipart upload is
 	// bounded by MaxUploadBytes plus a small allowance for the envelope.
+	if r.Method == http.MethodPost && composeEditPath(r.URL.Path) {
+		return composeEditMaxBody
+	}
 	if r.Method == http.MethodPut && r.URL.Path == "/api/v1/files/content" {
 		return filesinfo.MaxContentBytes + 1
 	}

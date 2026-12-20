@@ -4,7 +4,7 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Release payload compliance for built .deb files (GitHub Actions ci.yml and the Jenkinsfile).
+# Release payload compliance for built .deb files (GitHub Actions ci.yml).
 # Writes <pkg>.inventory.txt and <pkg>.lintian.txt next to each package. Fails on any lintian
 # copyright or licence tag; other lintian findings are recorded, not gated (dev package).
 # Usage: scripts/deb-compliance.sh build/*.deb

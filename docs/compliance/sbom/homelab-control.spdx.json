@@ -1,15 +1,15 @@
 {
   "SPDXID": "SPDXRef-DOCUMENT",
   "creationInfo": {
-    "comment": "Inputs sha256 bd1f31b8b2109869f1728441cf2d54a83896ab3161445583db75ca631fd6bd41 over frontend/app/package-lock.json, backend/go.mod, backend/go.sum, backend/go-deps-allowlist.json, backend/audit-retention/Cargo.lock, backend/audit-retention/rust-deps-allowlist.json, scripts/gen-sbom.py. Build toolchain (CI): Go 1.27.4, Node.js 26.13.0, npm lockfileVersion 3, Vite 8.3.4, TypeScript 6.0.3. Package-payload inventories are produced per build by scripts/package-inventory.sh.",
-    "created": "2026-11-27T04:01:39Z",
+    "comment": "Inputs sha256 14b6c9f49699b3ba186c34cf43e61ea534814e276d36602868b2f1719f7e002e over frontend/app/package-lock.json, backend/go.mod, backend/go.sum, backend/go-deps-allowlist.json, backend/audit-retention/Cargo.lock, backend/audit-retention/rust-deps-allowlist.json, scripts/gen-sbom.py. Build toolchain (CI): Go 1.27.5, Node.js 26.13.0, npm lockfileVersion 3, Vite 8.3.4, TypeScript 6.0.3. Package-payload inventories are produced per build by scripts/package-inventory.sh.",
+    "created": "2026-12-18T11:33:20Z",
     "creators": [
       "Person: Ian comings",
       "Tool: homelab-control-gen-sbom-1.0"
     ]
   },
   "dataLicense": "CC0-1.0",
-  "documentNamespace": "https://github.com/KRDucky/Homelab-Control/spdx/bd1f31b8b2109869f1728441cf2d54a83896ab3161445583db75ca631fd6bd41",
+  "documentNamespace": "https://github.com/KRDucky/Homelab-Control/spdx/14b6c9f49699b3ba186c34cf43e61ea534814e276d36602868b2f1719f7e002e",
   "name": "homelab-control-source-sbom",
   "packages": [
     {
@@ -26,13 +26,13 @@
     },
     {
       "SPDXID": "SPDXRef-Package-go-stdlib",
-      "comment": "Statically linked into all three binaries. go.mod minimum: go 1.26.0; CI release toolchain: 1.27.4. Third-party Go modules are listed separately (ADR 0006 amendment 1).",
+      "comment": "Statically linked into all three binaries. go.mod minimum: go 1.26.0; CI release toolchain: 1.27.5. Third-party Go modules are listed separately (ADR 0006 amendment 1).",
       "copyrightText": "Copyright 2009 The Go Authors.",
       "downloadLocation": "https://go.dev/dl/",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
-          "referenceLocator": "pkg:golang/stdlib@1.27.4",
+          "referenceLocator": "pkg:golang/stdlib@1.27.5",
           "referenceType": "purl"
         }
       ],
@@ -40,7 +40,7 @@
       "licenseConcluded": "BSD-3-Clause",
       "licenseDeclared": "BSD-3-Clause",
       "name": "go-stdlib",
-      "versionInfo": "1.27.4"
+      "versionInfo": "1.27.5"
     },
     {
       "SPDXID": "SPDXRef-Package-go-modernc.org-sqlite-v1.60.1",
@@ -2173,20 +2173,20 @@
       "versionInfo": "1.0.229"
     },
     {
-      "SPDXID": "SPDXRef-Package-cargo-serde-json-1.0.154",
+      "SPDXID": "SPDXRef-Package-cargo-serde-json-1.0.157",
       "checksums": [
         {
           "algorithm": "SHA256",
-          "checksumValue": "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+          "checksumValue": "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
         }
       ],
       "comment": "Compiled into hc-audit-retention; source in the release source archive under vendor-sources/cargo.",
       "copyrightText": "NOASSERTION",
-      "downloadLocation": "https://static.crates.io/crates/serde_json/serde_json-1.0.154.crate",
+      "downloadLocation": "https://static.crates.io/crates/serde_json/serde_json-1.0.157.crate",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
-          "referenceLocator": "pkg:cargo/serde_json@1.0.154",
+          "referenceLocator": "pkg:cargo/serde_json@1.0.157",
           "referenceType": "purl"
         }
       ],
@@ -2194,7 +2194,7 @@
       "licenseConcluded": "MIT OR Apache-2.0",
       "licenseDeclared": "MIT OR Apache-2.0",
       "name": "serde_json",
-      "versionInfo": "1.0.154"
+      "versionInfo": "1.0.157"
     },
     {
       "SPDXID": "SPDXRef-Package-cargo-serde-urlencoded-0.7.1",
@@ -5989,20 +5989,20 @@
       "versionInfo": "2.0.0"
     },
     {
-      "SPDXID": "SPDXRef-Package-npm-cross-spawn-7.0.6",
+      "SPDXID": "SPDXRef-Package-npm-cross-spawn-7.1.2",
       "checksums": [
         {
           "algorithm": "SHA512",
-          "checksumValue": "b95d903963f69d6ceccb668ca7c69189b862f5d9731791e0879487681f4e893184c834e2249cb1d2ecb9d505ddc966ed00736e6b85c9cd429c6b73b3294777bc"
+          "checksumValue": "f013cadabfac2960bcb038a74702f0ac532ada55d3041c33618101f4b882ce77ccbab3a2e053af41f96add738b186f873dd3125697be93fb3debe02d0c43a03e"
         }
       ],
       "comment": "Development/test only; not redistributed.",
       "copyrightText": "NOASSERTION",
-      "downloadLocation": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
+      "downloadLocation": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
       "externalRefs": [
         {
           "referenceCategory": "PACKAGE-MANAGER",
-          "referenceLocator": "pkg:npm/cross-spawn@7.0.6",
+          "referenceLocator": "pkg:npm/cross-spawn@7.1.2",
           "referenceType": "purl"
         }
       ],
@@ -6010,7 +6010,7 @@
       "licenseConcluded": "NOASSERTION",
       "licenseDeclared": "MIT",
       "name": "cross-spawn",
-      "versionInfo": "7.0.6"
+      "versionInfo": "7.1.2"
     },
     {
       "SPDXID": "SPDXRef-Package-npm-css-tree-3.2.1",
@@ -9725,7 +9725,7 @@
       "spdxElementId": "SPDXRef-Package-cargo-serde-derive-1.0.229"
     },
     {
-      "relatedSpdxElement": "SPDXRef-Package-cargo-serde-json-1.0.154",
+      "relatedSpdxElement": "SPDXRef-Package-cargo-serde-json-1.0.157",
       "relationshipType": "CONTAINS",
       "spdxElementId": "SPDXRef-Package-homelab-control"
     },
@@ -10522,7 +10522,7 @@
     {
       "relatedSpdxElement": "SPDXRef-Package-homelab-control",
       "relationshipType": "DEV_DEPENDENCY_OF",
-      "spdxElementId": "SPDXRef-Package-npm-cross-spawn-7.0.6"
+      "spdxElementId": "SPDXRef-Package-npm-cross-spawn-7.1.2"
     },
     {
       "relatedSpdxElement": "SPDXRef-Package-homelab-control",

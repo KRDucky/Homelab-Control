@@ -271,6 +271,11 @@ func (s Set) root(id string) (Root, bool) {
 	return Root{}, false
 }
 
+// Resolve returns the allow-listed root with this id, including its host
+// path. Only privileged helpers that must re-resolve a {root, path}
+// selection use it (hc-files-perms); the API never returns Root.Path.
+func (s Set) Resolve(id string) (Root, bool) { return s.root(id) }
+
 // RelPath validates a caller-supplied relative path inside a jail. Empty is
 // the jail root. Extra slashes, "..", absolute paths and NUL are refused
 // before anything is opened.

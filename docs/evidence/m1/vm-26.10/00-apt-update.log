@@ -1,0 +1,5 @@
+Hit:1 http://archive.ubuntu.com/ubuntu stonking InRelease
+Hit:2 http://archive.ubuntu.com/ubuntu stonking-updates InRelease
+Hit:3 http://archive.ubuntu.com/ubuntu stonking-backports InRelease
+Hit:4 http://security.ubuntu.com/ubuntu stonking-security InRelease
+Reading package lists...

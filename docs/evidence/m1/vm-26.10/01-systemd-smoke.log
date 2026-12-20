@@ -1,0 +1,164 @@
+== environment
+Ubuntu 26.10; systemd 261 (261.3-0ubuntu3); kernel 7.3.0-11-generic
+== install (deb)
+Selecting previously unselected package homelab-control.
+(Reading database ... 93448 files and directories currently installed.)
+Preparing to unpack /opt/hc/pkg.deb ...
+Unpacking homelab-control (0.1.0+dev.1+210+gd782fe8) ...
+Setting up homelab-control (0.1.0+dev.1+210+gd782fe8) ...
+homelab-control installed but NOT enabled. Create an account with:
+  sudo hlctl user add --file /etc/homelab-control/users.json --username admin
+  sudo chown homelab-control:homelab-control /etc/homelab-control/users.json
+then configure /etc/homelab-control/hc-api.env and run:
+  systemctl enable --now homelab-control-broker.socket homelab-control.service
+The mergerfs apply marker is installed. Its socket is not enabled and does not start at boot.
+APT settings and mirror changes need: systemctl enable --now homelab-control-apt-apply.socket
+PASS  service not enabled on install (disabled)
+PASS  audit retention timer enabled on install (enabled)
+HC_API_ARGS=-listen 127.0.0.1:9180 -behind-tls-proxy -rate-limit-burst 100000
+PASS  service active (active)
+PASS  runs as homelab-control (homelab-control)
+PASS  no capabilities in effective set (0000000000000000)
+PASS  health (200)
+PASS  login issues __Host- cookie (1)
+PASS  overview under hardening returns hostname (1)
+PASS  overview: filesystems readable (ProtectHome/PrivateDevices) (1)
+PASS  overview: network section ok (1)
+PASS  audit retention service result (success)
+PASS  audit retention wrote a journal checkpoint (1)
+PASS  audit retention verify (0)
+== M1: broker
+PASS  broker socket active (active)
+PASS  socket mode/owner (660 root:homelab-control)
+PASS  hlctl broker info (root peer) (1)
+broker v0.1.0-dev.1-210-gd782fe8 (protocol 1), exec available: systemctl,journalctl,hostnamectl,timedatectl,dpkg-query,apt-cache,apt
+  broker.info              -              none               Broker version and the list of registered operations
+  btrfs.status             btrfs.read     root-read          Btrfs filesystems (allocation by profile and device, device error counters, scrub status, subvolumes): btrfs-progs through hc-storage-probe
+  ext4.format.apply        ext4.format    root-exec          Format one reviewed by-id disk with mkfs.ext4 -q. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec. No -F
+  ext4.format.plan         ext4.format    root-read          Review a quiet ext4 format of one by-id disk: persist identity, block device, unmounted, no holders, destructive risk and a single-use plan token. Nothing is formatted
+  ext4.status              ext4.read      root-read          Mounted ext4 superblocks (state, error record, mount counts, features, block and inode counts): tune2fs -l through hc-storage-probe
+  hardware.dmi.identity    hardware.read  root-read          Root-only SMBIOS identifiers (system/board/chassis serials, product UUID)
+  host.settings.apply      host.settings.apply root-exec          Execute a reviewed hostname/timezone change with its plan token; journaled, verified by reading hostnamectl/timedatectl back (args: requested fields and token)
+  host.settings.plan       host.settings.apply unprivileged-exec  Review setting the static host name, pretty host name and/or time zone: observed hostnamectl/timedatectl values, reversible risk, TLS/mDNS//etc/hosts warning and a single-use plan token
+  lvm.status               lvm.read       root-read          LVM volume groups, logical volumes and physical volumes: pvs, lvs and vgs --readonly --nolocking through hc-storage-probe
+  mdadm.status             mdadm.read     root-read          Software RAID arrays (state, active/failed/spare counts, rebuild progress, member roles): mdadm --detail through hc-storage-probe
+  mergerfs.maintain.apply  mergerfs.maintain root-read          Run a reviewed snapraid sync, scrub, or filtered recovery through the helper socket. Sync and scrub stop when a disk is missing or files were removed
+  mergerfs.maintain.plan   mergerfs.maintain none               Review snapraid sync, scrub, or fix -m -f. Nothing is changed
+  mergerfs.pool.apply      mergerfs.configure root-read          Mount a reviewed pool or save its definition through the helper socket. Disks are not formatted
+  mergerfs.pool.plan       mergerfs.configure none               Review mounting existing directories or saving an fstab line and snapraid.conf. Nothing is changed
+  mergerfs.snapraid.status mergerfs.read  root-read          Read snapraid status through the helper socket (argv exactly status; default configuration). Per-disk table and summary; the scrub graph and paths are omitted
+  network.firewall.config  networking.firewall.read root-read          Active firewall backend (firewalld, ufw, nftables or iptables), its saved configuration, and the live kernel ruleset from nft through hc-net-probe when that helper is enabled
+  network.ports.list       networking.ports.read root-read          Host-wide listening TCP and bound UDP sockets of the host network namespace with owning account, process, unit and container
+  operations.journal.list  audit.read     root-read          The 100 most recent privileged operations from the broker journal, including interrupted ones
+  packages.aptconfig.apply packages.configure unprivileged-exec  Write or remove the reviewed managed APT settings file through hc-apt-apply, then read the effective values back (args: tunables or reset, token)
+  packages.aptconfig.plan  packages.configure none               Review writing or removing the managed APT settings file; nothing is changed (args: tunables or reset)
+  packages.aptconfig.read  packages.read  unprivileged-exec  Effective APT tunables (apt-config dump) and the Homelab Control managed settings file
+  packages.installed       packages.read  unprivileged-exec  Installed packages of one distribution family, from the local package database (args: family)
+  packages.mirror.apply    packages.configure none               Change the reviewed archive URI through hc-apt-apply; signing keys, suites and security entries are not touched (args: file, from, to, token)
+  packages.mirror.plan     packages.configure none               Review changing the archive mirror of one vendor source file; nothing is changed (args: file, from, to)
+  packages.mirrors.inventory packages.read  none               Vendor APT source entries with their role (archive, security, ports, other) and whether their mirror can be changed
+  packages.search          packages.read  unprivileged-exec  Search the local package cache of one family (args: family, q)
+  packages.simulation      packages.read  unprivileged-exec  Simulate one Debian/Ubuntu APT action without root, downloads or package writes
+  packages.sources         packages.read  unprivileged-exec  Configured repositories and package sources with third-party and unsigned flags (args: family)
+  packages.updates         packages.read  unprivileged-exec  Pending upgrades with old and new versions from the local cache, labelled with the metadata refresh time (args: family)
+  services.enablement.apply services.configure root-exec          Execute a reviewed boot-time enable/disable with its plan token (no --now, no reload); journaled, verified by is-enabled and the links (args: unit, action, token)
+  services.enablement.plan services.configure root-read          Review enabling or disabling one .service unit at boot: policy, [Install] links, risk and a single-use plan token (args: unit, action)
+  services.sockets.list    services.read  unprivileged-exec  systemd socket units: listen addresses and activated units
+  services.systemctl.apply services.systemctl root-exec          Execute a reviewed systemctl verb with its plan token. File-level verbs do not reload PID 1. Host power and daemon-reload are their own verbs (args: action, token, and the same fields as the plan)
+  services.systemctl.plan  services.systemctl none               Review one closed systemctl verb (unit, drop-in or host). Nothing is changed (args: action and, when the verb needs them, unit, wants, name, content)
+  services.systemd.list    services.read  unprivileged-exec  systemd units with load/active/sub state and unit-file enablement
+  services.timers.list     services.read  unprivileged-exec  systemd timer units: schedule, last and next run, activated unit
+  services.unit.apply      services.operate root-exec          Execute a reviewed start/stop/restart with its plan token; journaled, verified by reading the state back (args: unit, action, token)
+  services.unit.contents   services.files unprivileged-exec  Read-only, redacted and size-capped unit file and drop-ins of one unit, as the service account can read them (args: unit)
+  services.unit.detail     services.read  unprivileged-exec  One unit from the inventory: identity, unit-file origin, dependencies, last exit and restart counter (args: unit)
+  services.unit.logs       services.logs  unprivileged-exec  Recent journal entries of one listed unit (args: unit, lines 1-500)
+  services.unit.plan       services.operate unprivileged-exec  Review start/stop/restart of one .service unit: policy check, observed state, risk class and a single-use plan token (args: unit, action)
+  storage.partition.apply  storage.partition root-exec          Write one reviewed GPT layout with sfdisk. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec. No format
+  storage.partition.plan   storage.partition root-read          Review a GPT partition of one whole by-id disk. Nothing is partitioned or formatted
+  storage.probe            storage.probe  root-read          On-demand read-only storage tools through hc-storage-probe: lsblk, smartctl (never wakes a disk in standby), pvs/lvs --readonly
+  storage.replace.apply    storage.replace none               Run a reviewed drive replacement through hc-storage-replace after the checks pass again and the new disk's serial is typed
+  storage.replace.plan     storage.replace none               Review a drive replacement (zpool replace, mdadm, btrfs replace) through hc-storage-replace. Nothing is run
+  xfs.status               xfs.read       root-read          Mounted XFS geometry and features: xfs_info (xfs_spaceman -c info) through hc-storage-probe
+  zfs.status               zfs.read       root-read          OpenZFS pools (health, capacity, scrub, vdev tree with error counters) and datasets: zpool list/status and zfs list through hc-storage-probe
+PASS  broker started by socket activation (active)
+PASS  broker runs as root (0)
+PASS  broker CapEff = CAP_SETUID|CAP_SETGID only (00000000000000c0)
+PASS  broker NoNewPrivs (1)
+PASS  other local users cannot reach the broker (1)
+== M1: API
+PASS  capability services available (available)
+PASS  capability hardware available (available)
+PASS  services: homelab-control.service listed active (active)
+PASS  services: unit-file state merged (enabled-or-disabled)
+   systemd 261 (261.3-0ubuntu3); units=506; failed=0
+PASS  systemctl helper never runs as root (0)
+   helper users observed: homelab-control 
+PASS  hardware: inventory returned (1)
+   disks=[('vda', 'none')] identity=ok dmi_available=True
+PASS  removed Legacy Webmin route answers 404 (404)
+PASS  broker audit log written (root 0600) (600 root)
+   last broker audit: {"seq":134,"time":"2026-12-18T19:54:58.724763382Z","event":"broker.op","user":"admin","remote":"uid=977 pid=10177","outcome":"ok","detail":"hardware.dmi.identity 0s","prev":"579063a5b8ba06dfbbdcf4bb517c11733672dd9c96c044688c6ea71699d1d53d","hash":"58514b3801918e86d7c0357a73579b709020d3fa649b56496f2b57720bf2afd3"}
+== systemd-analyze security (broker)
+→ Overall exposure level for homelab-control-broker.service: 1.5 OK 🙂
+== M2 PR-1b: service logs (read-only, services.logs scope)
+PASS  capability service_logs available (available)
+PASS  logs: entries returned for homelab-control.service (1)
+   last entry: 2026/12/18 19:54:45 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+PASS  logs: lines above 500 rejected (400)
+PASS  logs: option-like unit rejected (400)
+PASS  logs: encoded path traversal rejected (400)
+PASS  logs: unknown unit is 404 (404)
+PASS  journalctl helper never runs as root (0)
+   journalctl users observed: homelab-control 
+PASS  broker audited the logs read (unit and lines only) (1)
+PASS  log content is not copied into the broker audit log (0)
+PASS  API audited the logs read (state database) (1)
+== M2 PR-1b: hash-chained audit logs verify, with journal checkpoints
+Stopping 'homelab-control-broker.service', but its triggering units are still active:
+homelab-control-broker.socket
+   journal checkpoint: 176:40d5d044d57820c265b94d46f07e285f616cadb68bf8e52c354696eb21a81288
+PASS  broker audit chain + journal checkpoint verify (0)
+   records 176 (legacy 0), segments 1, head seq=176 hash=40d5d044d57820c265b94d46f07e285f616cadb68bf8e52c354696eb21a81288
+   OK: chain verified
+== M2 PR-1a: state database, persistent sessions, API audit trail
+PASS  state database 0600 homelab-control (600 homelab-control)
+PASS  state directory 0700 homelab-control (700 homelab-control)
+PASS  session listed as persistent (True)
+PASS  session survives systemctl restart homelab-control (200)
+PASS  only hashed session ids stored (0)
+PASS  API audit chain + journal checkpoint verify (0)
+   records 112 (legacy 0), segments 1, head seq=112 hash=5be6c0ec9317adac7d7cab7633890af54ad8981184e29c7ad898ab2cb3733d73
+   OK: chain verified
+PASS  audit endpoint without audit.read is 403 (403)
+PASS  shutdown checkpoint is the log head (176)
+PASS  truncation after the checkpoint is detected (1)
+PASS  truncation without a checkpoint is not detectable (documented limit) (0)
+PASS  reordered records are detected (1)
+PASS  modified record is detected (1)
+== M1: overview filesystems describe the host, not hc-api's sandbox
+PASS  filesystems taken from the host mount table (host)
+PASS  / read-only flag matches the host (False)
+PASS  no mount points that the host does not have (0)
+== M1: broker stopped → graceful degradation
+PASS  services unavailable without broker (unavailable)
+PASS  hardware degraded without broker (degraded)
+PASS  services endpoint 503 (503)
+PASS  service logs unavailable without broker (unavailable)
+PASS  logs endpoint 503 without broker (503)
+PASS  overview still works (200)
+== journal (last lines)
+Stopped homelab-control.service - Homelab Control API and web UI (unprivileged).
+Started homelab-control.service - Homelab Control API and web UI (unprivileged).
+2026/12/18 19:55:20 audit checkpoint log=/var/lib/homelab-control/state.db seq=112 hash=5be6c0ec9317adac7d7cab7633890af54ad8981184e29c7ad898ab2cb3733d73
+2026/12/18 19:55:20 The file-roots setting /etc/homelab-control/files.json could not be used (/etc/homelab-control/files.json: missing), so browsing is disabled.
+2026/12/18 19:55:20 hc-api v0.1.0-dev.1-210-gd782fe8 listening on 127.0.0.1:9180 (tls=false)
+== systemd-analyze security
+→ Overall exposure level for homelab-control.service: 1.6 OK 🙂
+== remove + purge
+(Reading database ... 93494 files and directories currently installed.)
+Removing homelab-control (0.1.0+dev.1+210+gd782fe8) ...
+Purging configuration files for homelab-control (0.1.0+dev.1+210+gd782fe8) ...
+State, audit data and audit archives kept in /var/lib/homelab-control, /var/log/homelab-control and /var/log/homelab-control-broker (remove manually if no longer needed).
+PASS  binaries removed (0)
+PASS  unit removed (0)
+systemd-smoke: 63 passed, 0 failed

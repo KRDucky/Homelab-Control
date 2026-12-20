@@ -161,6 +161,11 @@ const (
 	// DefaultScopes and implied by nothing, including storage.read and
 	// ext4.format.
 	ScopeStoragePartition = "storage.partition"
+	// ScopeStorageReplace allows storage.replace plan/apply (M9-2): running a
+	// reviewed zpool replace, mdadm or btrfs replace through
+	// hc-storage-replace. It overwrites the new disk. Not in DefaultScopes and
+	// implied by nothing, including storage.read and the read scopes.
+	ScopeStorageReplace = "storage.replace"
 	// ScopeMdadmRead allows the read-only Linux software RAID inventory:
 	// /proc/mdstat array lines and mdadm binary presence, with no writes, no
 	// broker ops, and no mdadm execution. Not in DefaultScopes and implied by
@@ -187,6 +192,23 @@ const (
 	// ScopeNetworkingFirewallRead allows the active firewall backend and its
 	// saved configuration. It grants no firewall change.
 	ScopeNetworkingFirewallRead = "networking.firewall.read"
+	// ScopeDockerRead allows the M12-1 read-only Docker views (endpoints,
+	// inventory, onboarding detect) through hc-docker-probe. It grants no
+	// Docker change and is not a default scope.
+	ScopeDockerRead = "docker.read"
+	// M12-2 Compose writes (ADR 0017 item 4). None is a default scope or
+	// implied by another; each is checked in hc-api and again in the broker.
+	//
+	// ScopeDockerOperate allows the lifecycle of HomeControl-owned and
+	// adopted projects: up, down (never with volumes), restart, stop, start,
+	// pull and recreate of one service.
+	ScopeDockerOperate = "docker.operate"
+	// ScopeDockerConfigure allows onboarding and presets, adoption, the YAML/ENV editor (read, save,
+	// reveal of one .env value after step-up).
+	ScopeDockerConfigure = "docker.configure"
+	// ScopeDockerDestroy allows down --volumes (named volumes are deleted)
+	// after step-up and a typed confirmation.
+	ScopeDockerDestroy = "docker.destroy"
 )
 
 // KnownScopes lists every scope the server understands. Unknown scopes in the
@@ -202,6 +224,7 @@ var KnownScopes = map[string]bool{
 	ScopeStorageRead:            true,
 	ScopeStorageProbe:           true,
 	ScopeStoragePartition:       true,
+	ScopeStorageReplace:         true,
 	ScopeSystemRead:             true,
 	ScopeServicesRead:           true,
 	ScopeHardwareRead:           true,
@@ -233,6 +256,10 @@ var KnownScopes = map[string]bool{
 	ScopeNetworkingPortsRead:    true,
 	ScopeNetworkingBondsRead:    true,
 	ScopeNetworkingFirewallRead: true,
+	ScopeDockerRead:             true,
+	ScopeDockerOperate:          true,
+	ScopeDockerConfigure:        true,
+	ScopeDockerDestroy:          true,
 }
 
 // DefaultScopes are granted by `hlctl user add` when --scopes is not given.
