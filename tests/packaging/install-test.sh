@@ -68,6 +68,7 @@ case "$pkg" in
     check "docker probe marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/docker-probe.enabled)"
     check "docker probe socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-docker-probe.socket 2>/dev/null || true)"
     check "docker compose helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-docker-compose ] && echo 1 || echo 0) $([ -e /etc/homelab-control/docker-compose.enabled ] && echo 1 || echo 0)"
+    check "docker compose marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/docker-compose.enabled)"
     check "docker compose socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-docker-compose.socket 2>/dev/null || true)"
     check "files perms helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-files-perms ] && echo 1 || echo 0) $([ -e /etc/homelab-control/files-perms.enabled ] && echo 1 || echo 0)"
     check "files perms marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/files-perms.enabled)"

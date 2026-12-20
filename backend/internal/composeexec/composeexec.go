@@ -15,8 +15,7 @@
 // unchanged files. A review returns a digest of everything it depended on;
 // an apply recomputes it and runs only when it is equal. Commands are closed
 // docker compose argv templates (argv.go). .env values never leave the
-// helper except through reveal, and Compose's output is returned with every
-// .env value masked.
+// helper except through reveal. Command diagnostics are withheld.
 package composeexec
 
 import (
@@ -425,21 +424,16 @@ func (h *Helper) cmdFor(pr *project, argv []string, timeout time.Duration) (Cmd,
 	return c, cleanup, nil
 }
 
-// runCompose runs one command and masks every .env value in its output.
-func (h *Helper) runCompose(ctx context.Context, pr *project, argv []string, timeout time.Duration, extraSecrets []string) composeinfo.Step {
+// Never forward command diagnostics. Compose can interpolate, transform or
+// truncate secrets, so replacing literal .env values is insufficient.
+func (h *Helper) runCompose(ctx context.Context, pr *project, argv []string, timeout time.Duration) composeinfo.Step {
 	step, out := h.runRaw(ctx, pr, argv, timeout)
-	secrets := append(pr.env.Secrets(), extraSecrets...)
-	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i]) > len(secrets[j]) })
-	out = composeinfo.Redact(out, secrets)
-	if len(out) > composeinfo.MaxOutput {
-		out = "…" + out[len(out)-composeinfo.MaxOutput:]
+	if out != "" {
+		step.Output = composeinfo.Mask
 	}
-	step.Output = strings.ToValidUTF8(out, "")
 	return step
 }
 
-// runRaw runs one command and returns its whole (runner-capped) output. Only
-// lsioWarnings uses the output unmasked, and it never leaves the helper.
 func (h *Helper) runRaw(ctx context.Context, pr *project, argv []string, timeout time.Duration) (composeinfo.Step, string) {
 	step := composeinfo.Step{Argv: argv}
 	if !ValidArgv(argv) {
@@ -473,25 +467,22 @@ func runErrText(err error) string {
 
 // validate runs docker compose config --quiet, which never prints the
 // interpolated model, on the project or on a candidate file set.
-func (h *Helper) validate(ctx context.Context, pr *project, files []string, envFile string, extra []string) composeinfo.Validation {
-	st := h.runCompose(ctx, pr, composeArgv(pr.info.Name, pr.dir, files, envFile, verbValidate, ""), configTimeout, extra)
+func (h *Helper) validate(ctx context.Context, pr *project, files []string, envFile string) composeinfo.Validation {
+	st := h.runCompose(ctx, pr, composeArgv(pr.info.Name, pr.dir, files, envFile, verbValidate, ""), configTimeout)
 	v := composeinfo.Validation{OK: st.ExitCode == 0, Warnings: []string{}}
 	if !v.OK {
-		v.Message = strings.TrimSpace(st.Output)
-		if v.Message == "" {
-			v.Message = "docker compose config exited with status " + strconv.Itoa(st.ExitCode)
-		}
+		v.Message = "docker compose config exited with status " + strconv.Itoa(st.ExitCode) + " " + st.Output
 	}
 	return v
 }
 
 func (h *Helper) services(ctx context.Context, pr *project) ([]string, error) {
-	st := h.runCompose(ctx, pr, composeArgv(pr.info.Name, pr.dir, pr.compose, "", verbServices, ""), configTimeout, nil)
+	st, raw := h.runRaw(ctx, pr, composeArgv(pr.info.Name, pr.dir, pr.compose, "", verbServices, ""), configTimeout)
 	if st.ExitCode != 0 {
-		return nil, refuse("Compose cannot read the project: %s", strings.TrimSpace(st.Output))
+		return nil, refuse("Compose cannot read the project (exit %d)", st.ExitCode)
 	}
 	out := []string{}
-	for _, l := range strings.Split(st.Output, "\n") {
+	for _, l := range strings.Split(raw, "\n") {
 		if l = strings.TrimSpace(l); composeinfo.ValidService(l) {
 			out = append(out, l)
 		}
@@ -522,10 +513,12 @@ func (h *Helper) lifecycle(ctx context.Context, pr *project, req composeinfo.Req
 	rv.Commands = append(rv.Commands, argv)
 	if req.Kind == composeinfo.KindDestroy {
 		rv.Volumes = append([]string{}, pr.facts.Volumes...)
-		anon := 0
+
 		for _, c := range pr.facts.Containers {
-			anon += len(c.AnonVolumes)
+			rv.AnonymousVolumes = append(rv.AnonymousVolumes, c.AnonVolumes...)
 		}
+		sort.Strings(rv.AnonymousVolumes)
+		anon := len(rv.AnonymousVolumes)
 		rv.ConfirmText = pr.info.Name
 		rv.Consequences = append(rv.Consequences, "Stops and removes the project's containers and networks.")
 		if len(rv.Volumes) > 0 {
@@ -541,7 +534,7 @@ func (h *Helper) lifecycle(ctx context.Context, pr *project, req composeinfo.Req
 		rv.Consequences = append(rv.Consequences, consequences[verb]...)
 	}
 	if req.Mode == composeinfo.ModeReview {
-		v := h.validate(ctx, pr, pr.compose, "", nil)
+		v := h.validate(ctx, pr, pr.compose, "")
 		rv.Validation = &v
 		if !v.OK {
 			res.Review = &rv
@@ -575,7 +568,7 @@ func (h *Helper) lifecycle(ctx context.Context, pr *project, req composeinfo.Req
 	case composeinfo.ActionUp, composeinfo.ActionPull, composeinfo.ActionRecreate:
 		timeout = longTimeout
 	}
-	step := h.runCompose(ctx, pr, argv, timeout, nil)
+	step := h.runCompose(ctx, pr, argv, timeout)
 	run := &composeinfo.Run{Steps: []composeinfo.Step{step}}
 	run.Observed = h.observe(ctx, pr)
 	res.Run = run
@@ -682,7 +675,7 @@ func (h *Helper) edit(ctx context.Context, pr *project, req composeinfo.Request,
 	}
 	rv := composeinfo.Review{Kind: req.Kind, Action: req.Action, Risk: composeinfo.RiskReversible, Commands: [][]string{}, File: e.File}
 	var newText string
-	var extra []string
+
 	if e.File == composeinfo.EnvFile {
 		if pr.envErr != "" {
 			return refuse("%s", pr.envErr)
@@ -695,7 +688,7 @@ func (h *Helper) edit(ctx context.Context, pr *project, req composeinfo.Request,
 			return refuse(".env would be larger than 64 KiB")
 		}
 		newText, rv.EnvChanges = text, changes
-		extra = composeinfo.ParseEnv(text).Secrets()
+
 		rv.Consequences = []string{"Writes .env with mode 0600 (an existing file keeps its owner). The previous file is kept as a backup readable only by root.",
 			"Running containers keep their old values until the project is brought up again."}
 	} else {
@@ -713,7 +706,7 @@ func (h *Helper) edit(ctx context.Context, pr *project, req composeinfo.Request,
 			"Running containers change only when the project is brought up again."}
 	}
 	rv.NewSHA256 = composeinfo.Hash([]byte(newText))
-	v, err := h.validateCandidate(ctx, pr, e.File, newText, extra)
+	v, err := h.validateCandidate(ctx, pr, e.File, newText)
 	if err != nil {
 		return err
 	}
@@ -763,7 +756,7 @@ func (h *Helper) edit(ctx context.Context, pr *project, req composeinfo.Request,
 // validateCandidate writes the new content next to the file it replaces
 // (same directory, so relative paths and includes resolve the same way), runs
 // docker compose config --quiet on the candidate set and removes it.
-func (h *Helper) validateCandidate(ctx context.Context, pr *project, rel, text string, extra []string) (composeinfo.Validation, error) {
+func (h *Helper) validateCandidate(ctx context.Context, pr *project, rel, text string) (composeinfo.Validation, error) {
 	name, err := h.candidate(pr, rel, text)
 	if err != nil {
 		return composeinfo.Validation{}, refuse("the change could not be checked: %s", err.Error())
@@ -780,7 +773,7 @@ func (h *Helper) validateCandidate(ctx context.Context, pr *project, rel, text s
 			}
 		}
 	}
-	v := h.validate(ctx, pr, files, envFile, extra)
+	v := h.validate(ctx, pr, files, envFile)
 	v.Message = strings.ReplaceAll(v.Message, pr.dir+"/"+name, pr.dir+"/"+rel)
 	if v.OK && rel != composeinfo.EnvFile {
 		v.Warnings = h.lsioWarnings(ctx, pr, files)

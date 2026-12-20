@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"path"
 	"regexp"
 	"sort"
@@ -315,7 +316,7 @@ func UnmarshalRequest(b []byte) (Request, error) {
 	if err := dec.Decode(&r); err != nil {
 		return Request{}, err
 	}
-	if dec.More() {
+	if dec.Decode(new(json.RawMessage)) != io.EOF {
 		return Request{}, errors.New("trailing data")
 	}
 	return r, r.Validate()
@@ -408,22 +409,23 @@ type EnvChange struct {
 // argv without the socket, the diff is of compose files only, and .env
 // changes list keys only.
 type Review struct {
-	Kind          string      `json:"kind"`
-	Action        string      `json:"action"`
-	Service       string      `json:"service,omitempty"`
-	Risk          string      `json:"risk"`
-	Commands      [][]string  `json:"commands"`
-	Consequences  []string    `json:"consequences"`
-	Volumes       []string    `json:"volumes,omitempty"`
-	ConfirmText   string      `json:"confirmText,omitempty"`
-	File          string      `json:"file,omitempty"`
-	Diff          string      `json:"diff,omitempty"`
-	DiffTruncated bool        `json:"diffTruncated,omitempty"`
-	EnvChanges    []EnvChange `json:"envChanges,omitempty"`
-	Validation    *Validation `json:"validation,omitempty"`
-	AdoptFiles    []FileInfo  `json:"adoptFiles,omitempty"`
-	NewSHA256     string      `json:"newSha256,omitempty"`
-	ReAdoption    bool        `json:"reAdoption,omitempty"`
+	Kind             string      `json:"kind"`
+	Action           string      `json:"action"`
+	Service          string      `json:"service,omitempty"`
+	Risk             string      `json:"risk"`
+	Commands         [][]string  `json:"commands"`
+	Consequences     []string    `json:"consequences"`
+	Volumes          []string    `json:"volumes,omitempty"`
+	AnonymousVolumes []string    `json:"-"` // helper-only destroy digest input
+	ConfirmText      string      `json:"confirmText,omitempty"`
+	File             string      `json:"file,omitempty"`
+	Diff             string      `json:"diff,omitempty"`
+	DiffTruncated    bool        `json:"diffTruncated,omitempty"`
+	EnvChanges       []EnvChange `json:"envChanges,omitempty"`
+	Validation       *Validation `json:"validation,omitempty"`
+	AdoptFiles       []FileInfo  `json:"adoptFiles,omitempty"`
+	NewSHA256        string      `json:"newSha256,omitempty"`
+	ReAdoption       bool        `json:"reAdoption,omitempty"`
 }
 
 // Step is one command the helper ran. Output is the tail of Compose's
@@ -474,11 +476,11 @@ func Digest(r Request, p Project, rv Review) string {
 		Kind, Action, Service, Endpoint, Project, Dir, Owner string
 		Writable                                             bool
 		Files                                                []fileD
-		Volumes                                              []string
+		Volumes, AnonymousVolumes                            []string
 		NewHash, EditFile                                    string
 		EnvChanges                                           []EnvChange
 	}{Kind: r.Kind, Action: r.Action, Service: r.Service, Endpoint: r.Endpoint, Project: r.Project, Dir: p.WorkingDir, Owner: p.Owner,
-		Writable: p.Writable, Volumes: rv.Volumes, NewHash: rv.NewSHA256, EditFile: rv.File, EnvChanges: rv.EnvChanges}
+		Writable: p.Writable, Volumes: rv.Volumes, AnonymousVolumes: rv.AnonymousVolumes, NewHash: rv.NewSHA256, EditFile: rv.File, EnvChanges: rv.EnvChanges}
 	for _, f := range p.Files {
 		d.Files = append(d.Files, fileD{f.Path, f.SHA256})
 	}
