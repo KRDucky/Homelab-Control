@@ -58,7 +58,7 @@ For C Btrfs copies, excluding the largest k drives leaves at least C − k copie
 
 These are ideal fresh-layout upper bounds. They omit metadata, alignment, minimum chunk and extent sizes, reserved space, filesystems, compression, fragmentation, health, workspace and existing utilization. Real placement may be less efficient. Btrfs metadata can have different protection. MergerFS files must fit one branch. SnapRAID protects a synchronized snapshot and relies on intact content files. Parity budgeting ignores filesystem and parity-file overhead.
 
-`Replacement` and `Expansion` on each group describe conditions and alternatives, not automatic growth. Model each swap only after successful rebuild, verification and explicit resizing where applicable. For a wider array, added vdev or changed topology, supply a separate proposed layout to Calculate. No reshape, evacuation, migration feasibility or transient degraded capacity is simulated. RAIDZ widening depends on feature support and can retain older parity ratios. Spare, cache, log and special vdevs, dRAID, other RAID10 geometries, mixed backend stacks, split parity files and LVM thin provisioning are outside this contract.
+`Replacement` and `Expansion` on each group describe conditions and alternatives, not automatic growth. Model each swap only after successful rebuild, verification and explicit resizing where applicable. For a wider array, added vdev or changed topology, supply a separate proposed layout to Calculate. No reshape, evacuation, migration feasibility or transient degraded capacity is simulated. RAIDZ widening depends on feature support and can retain older parity ratios. Spare vdevs, dRAID, other RAID10 geometries, mixed backend stacks, split parity files and LVM thin provisioning are outside this contract. Use CalculateSetup for SSD roles and tiered placement.
 
 Calculation is linear in drives plus groups with bounded identity storage. Simulation takes at most O(drives × stages) time and O(drives + groups + stages) space. It copies each changed group's drive slice at most once. Sums are checked before addition. Fixed-width products and copy costs are bounded by the validated raw sum.
 
@@ -67,3 +67,55 @@ Calculation is linear in drives plus groups with bounded identity storage. Simul
 From the backend module run `go test -race ./internal/capacity`, `go vet ./internal/capacity` and `go test -run '^$' -bench . -benchmem ./internal/capacity`. Tests use synthetic byte counts only.
 
 Profile references include the [Linux md manual](https://man7.org/linux/man-pages/man4/md.4.html), [Btrfs profiles](https://btrfs.readthedocs.io/en/latest/mkfs.btrfs.html), [OpenZFS expansion notes](https://openzfs.github.io/openzfs-docs/man/master/8/zpool-attach.8.html) and [SnapRAID FAQ](https://www.snapraid.it/faq).
+
+## SSD cache and tiered placement
+
+Use `CalculateSetup(Setup{Data: layout, Cache: cache, Tiers: tiers})` to design a configuration. `Data` is the ordinary storage layout. `Cache` may be nil or one explicit cache layer. `Tiers` may contain multiple dedicated groups. Each slot must be unique across the entire setup. The same 256-drive limit includes cache SSDs. Data and tier groups together may number at most 32. The engine trusts the supplied roles and cannot verify physical media, support, health or failure-domain independence.
+
+| Backend | Dedicated fast data | Cache or journal |
+|---|---|---|
+| LVM2 Linear | Fast LV on separate, explicitly chosen PVs | DMCache in WriteThrough or WriteBack mode, or DMWritecache in WriteBack mode |
+| mdadm | Separate SSD array with its own supported md profile | MDJournal on RAID5/6, or a separate Bcache layer above any modeled md array. Both support WriteThrough and WriteBack in the planner |
+| ZFS | Separate fast pool for selected datasets | L2ARC in ReadOnly mode across the backing pool. SLOG and SpecialMetadata are distinct tier roles |
+
+For example, combine slow storage, a dedicated fast LV and a cache for the slow LV.
+
+```go
+setup := capacity.Setup{
+    Data: capacity.Layout{{Profile: capacity.LVMLinear, Drives: []capacity.Drive{
+        {ID: "capacity", Bytes: 8_000_000_000_000},
+    }}},
+    Cache: &capacity.SSDCache{
+        Kind: capacity.DMCache, Mode: capacity.WriteThrough,
+        Devices: []capacity.SSD{{ID: "cache", Bytes: 500_000_000_000, ReservedBytes: 8_000_000_000}},
+    },
+    Tiers: []capacity.Tier{{Role: capacity.FastData, Group: capacity.Group{
+        Profile: capacity.LVMLinear,
+        Drives: []capacity.Drive{{ID: "fast", Bytes: 2_000_000_000_000}},
+    }}},
+}
+plan, err := capacity.SimulateSetup(setup, []capacity.Replacement{
+    {ID: "cache", Bytes: 1_000_000_000_000},
+    {ID: "fast", Bytes: 4_000_000_000_000},
+})
+if err != nil {
+    return err
+}
+fmt.Println(plan.Stages[0].DataGainBytes, plan.Stages[1].DataGainBytes)
+// 0 2000000000000
+```
+
+Read the placement and replacement requirements on each tier. Fast data is independently addressable. The planner assumes manual placement and migration. It does not move files, set up volumes, change kernel settings or predict automatic promotion based on workload.
+
+### Accounting and safety
+
+The physical total equals DataBytes + CacheBytes + ReservedBytes + LogBytes + SpecialBytes + RedundancyBytes + UnavailableBytes. DataBytes aggregates ordinary usable space and dedicated fast data across separate storage domains. A single file or volume cannot necessarily span them. Redundancy includes replicas of dedicated logs and special devices. SSD reservations are supplied by the caller per cache device. Zero reserves give a theoretical upper bound. Check metadata, alignment, write endurance, power-loss safety and RAM requirements independently.
+
+- L2ARC accepts multiple independent SSDs. Loss discards cached reads. Rewarming can take time.
+- SLOG holds synchronous intent records. A standalone or mirrored log is supported. It adds no ordinary capacity. Consider crash recovery, latency and power-loss protection.
+- SpecialMetadata holds persistent allocations. Losing a special vdev can lose the whole pool. A single or under-replicated special device triggers a warning and reduces DataFailures. SmallBlockBytes models one dataset policy across all special vdevs. Zero disables optional small-data placement. Nonzero thresholds must be powers of two from 512 bytes through 16 MiB and still require feature and dataset checks. Metadata demand, spillover and actual small-block occupancy depend on the workload. See ExampleCalculateSetup in tiers_test.go for all three ZFS roles together.
+- Write-back caches can contain the only durable version of acknowledged writes. DirtyDataAtRisk and Warning flag this independently of DataFailures. The latter describes ordinary and persistent tier data only. The write cache and md journal models use one dedicated SSD. Mirrored write caches, multiple cache layers and split-device layouts are unsupported.
+
+SimulateSetup validates the full configuration after each ordered, nonshrinking replacement and returns per-stage Totals and DataGainBytes. Reservations remain fixed and must be reviewed after resizing. For topology changes compare two complete proposals. The simulator does not check migration feasibility or provide execution instructions. It retains aggregate snapshots only and revalidates at most 256 drives per step.
+
+Further reading includes [OpenZFS device roles](https://openzfs.github.io/openzfs-docs/man/master/7/zpoolconcepts.7.html), [LVM cache types](https://man7.org/linux/man-pages/man7/lvmcache.7.html), [md parity journal](https://docs.kernel.org/driver-api/md/raid5-cache.html) and [bcache](https://docs.kernel.org/admin-guide/bcache.html).
