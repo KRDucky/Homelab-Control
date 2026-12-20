@@ -144,3 +144,27 @@ func TestOverridePrivateAndNoClobber(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestNewOverrideRefusesSymlinkAndCleansTemporaryNames(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "existing")
+	if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "compose.override.yaml")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAtomic(link, "replacement", nil); err != ErrComposeApply {
+		t.Fatalf("unexpected create result %v", err)
+	}
+	if got, err := os.ReadFile(link); err != nil || string(got) != "original" {
+		t.Fatal("existing link or referent was changed")
+	}
+	if err := writeAtomic(filepath.Join(dir, "new.yaml"), "new", nil); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 3 {
+		t.Fatalf("unexpected directory after creation %v %v", entries, err)
+	}
+}
