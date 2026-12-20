@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 )
 
 const maxComposeBytes = 1 << 20
@@ -401,6 +402,15 @@ func writeAtomic(path, body string, info fs.FileInfo) error {
 	}()
 	if _, err = tmp.WriteString(body); err != nil {
 		return ErrComposeApply
+	}
+	// A new override has no previous inode. Publish the completed 0600
+	// temporary file without replacing a concurrent creator or symlink.
+	if info == nil {
+		if tmp.Close() != nil || os.Link(tmpName, path) != nil {
+			return ErrComposeApply
+		}
+		// The deferred cleanup removes only the temporary name.
+		return nil
 	}
 	// Preserve ownership before mode, since chown can clear special mode bits.
 	owner, valid := info.Sys().(*syscall.Stat_t)
