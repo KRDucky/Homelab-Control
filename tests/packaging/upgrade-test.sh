@@ -87,7 +87,6 @@ check "previous API audit log still verifies (legacy records)" 0 "$(hlctl audit 
 check "old in-memory session ended (expected: sessions were not persistent before)" 401 "$(code -b "$j1" $b/api/v1/auth/session)"
 j2=$(mktemp)
 check "new: login with the system account" 200 "$(login "$j2" "$pw")"
-csrf2=$(curl -fsS -b "$j2" "$b/api/v1/auth/session" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')
 caps=$(curl -s -b "$j2" $b/api/v1/capabilities)
 # ADR 0018: an administrator holds every scope, so nothing is forbidden.
 check "administrator: no capability forbidden" 0 "$(python3 -c 'import json,sys; print(sum(c["status"]=="forbidden" for c in json.load(sys.stdin)["capabilities"]))' <<<"$caps")"
