@@ -43,8 +43,8 @@ implements exactly `(N-P) * smallest`.
 Source: `md(4)`. RAID4/5/6 stripe across all drives, so "extra space on
 devices that are larger than the smallest is wasted" (RAID4 wording, applies
 to the parity levels); RAID6 "requires N+2 drives to store N drives worth of
-data"; RAID10 near is "two groups of mirrored devices ... forming a striped
-RAID0".
+data"; RAID10 near pairs adjacent devices into mirrored pairs that are then
+striped, so this six-device fixture is three striped pairs.
 
 | Vector | Disks | Raw | Usable | Redundancy | Unavailable | Failures |
 |---|---|---|---|---|---|---|
@@ -84,9 +84,10 @@ largest data drive; usable space is the sum of the data drives.
 is lower because of three effects the model does not subtract:
 
 1. **Slop space.** OpenZFS reserves 1/32 (~3.125%) of pool space
-   (`spa_slop_shift = 5` in `module/zfs/spa_misc.c`) so the pool never reaches
-   a state where it cannot allocate internal accounting blocks. This is a real
-   reduction below the ideal figure.
+   (`spa_slop_shift = 5` in `module/zfs/spa_misc.c`), capped at 128 GiB by
+   `spa_get_slop_space`, so the pool never reaches a state where it cannot
+   allocate internal accounting blocks. This is a real reduction below the
+   ideal figure.
 2. **RAIDZ allocation padding.** Writes are rounded up to full stripes of
    `(P+1)` sectors (data plus parity); small or misaligned records waste space.
 3. **ashift.** Disk blocks are `2^ashift` bytes; ashift 12 means 4096-byte
@@ -94,8 +95,9 @@ is lower because of three effects the model does not subtract:
    overhead.
 
 Worked example (raidz1, 5 × 4 TiB): ideal usable is `(5-1)*4 = 16 TiB`.
-Applying slop alone, usable becomes ~`16 * (31/32) ≈ 15.5 TiB`, and padding
-reduces it further. The difference is not a code defect against the cited
+Applying slop alone (1/32 = 512 GiB, capped at 128 GiB), usable becomes
+`16 TiB - 128 GiB = 15.875 TiB`, and padding reduces it further. The
+difference is not a code defect against the cited
 `(N-P)*X` formula, but the model is an upper bound rather than an exact
 allocation result. This should be recorded when the estimate is surfaced to
 users.
@@ -120,7 +122,7 @@ and 255 are `_rimage_#`; `usable = (4-1) * (256-1) = 765` extents.
 ## Sources cited
 
 - `zpoolconcepts(7)` — RAIDZ "(N-P)*X" parity accounting.
-- OpenZFS source (`module/zfs/spa_misc.c`) — slop space `spa_slop_shift = 5` (1/32).
+- OpenZFS source (`module/zfs/spa_misc.c`) — slop space `spa_slop_shift = 5` (1/32), capped at 128 GiB by `spa_get_slop_space`.
 - `md(4)` — RAID4/5/6 smallest-device limit, RAID6 N+2, RAID10 near layout.
 - Btrfs RAID profile documentation (btrfs.readthedocs.io / kernel wiki) — raid1 and raid1c3 copy placement.
 - `snapraid(8)` — parity drive at least the largest data drive.

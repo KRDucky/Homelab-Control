@@ -85,7 +85,7 @@ func TestCouncilVectors(t *testing.T) {
 		{
 			name:   "md raid10 near mixed sizes",
 			group:  vecGroup(MDRAID10, tib(4), tib(4), tib(8), tib(8), tib(8), tib(8)),
-			source: "md(4): RAID10 near, two mirrored groups striped",
+			source: "md(4): RAID10 near, six devices = three striped mirrored pairs",
 			want:   Capacity{tib(40), tib(12), tib(12), tib(16)}, failures: 1,
 		},
 		// --- Btrfs (raid1 = 2 copies, raid1c3 = 3 copies; data must fit) ---
