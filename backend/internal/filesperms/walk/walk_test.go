@@ -327,6 +327,42 @@ func TestHardLinkAfterReview(t *testing.T) {
 // HC-013 F-1: the walker uses package syscall only (the helper runs as root,
 // ADR 0006). Its local O_PATH stat must not follow a final symlink, and the
 // dev_t split must match the kernel's (/dev/null is 1:3).
+func TestStdlibSyscallShims(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("/nonexistent-target", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	dfd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(dfd)
+	var st syscall.Stat_t
+	if err := lstatAt(dfd, "link", &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFLNK {
+		t.Fatalf("lstatAt followed or failed on a symlink: mode %o, %v", st.Mode, err)
+	}
+	fd, err := statEntry(dfd, "link", &st)
+	if err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFLNK {
+		t.Fatalf("statEntry followed or failed on a symlink: mode %o, %v", st.Mode, err)
+	}
+	syscall.Close(fd)
+	if err := lstatAt(dfd, "missing", &st); err != syscall.ENOENT {
+		t.Fatalf("lstatAt missing: %v", err)
+	}
+	if fd, err := statEntry(dfd, "missing", &st); err != syscall.ENOENT || fd != -1 {
+		t.Fatalf("statEntry missing: %d %v", fd, err)
+	}
+	if err := syscall.Stat("/dev/null", &st); err != nil {
+		t.Skip("no /dev/null:", err)
+	}
+	if got := devString(uint64(st.Rdev)); got != "1:3" {
+		t.Fatalf("devString(/dev/null) = %s, want 1:3", got)
+	}
+	// glibc's makedev layout: major 0xabcde, minor 0x12345678.
+	if d := uint64(0xab123456cde78); major(d) != 0xabcde || minor(d) != 0x12345678 {
+		t.Fatalf("major/minor(%#x) = %#x/%#x", d, major(d), minor(d))
+	}
+}
 
 // BenchmarkScanTree scans 2,000 files in 40 directories (the per-entry
 // no-follow stat is the hot path).
