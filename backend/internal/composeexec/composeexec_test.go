@@ -7,8 +7,10 @@ package composeexec
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -422,16 +424,92 @@ func TestValidArgvClosed(t *testing.T) {
 
 func TestRootlessRunsAsEndpointUser(t *testing.T) {
 	f := newHost(t)
-	cfg := `{"version":1,"endpoints":[{"id":"alice","label":"Alice","mode":"rootless","socket":"/run/user/1000/docker.sock","uid":1000}],"stacksRoot":"/srv/stacks"}`
-	writeFile(t, filepath.Join(f.root, dockerinfo.ConfigPath), cfg, 0o644)
+	uid := os.Getuid() // the fixture files belong to the test user, as a rootless user's would
+	rootlessConfig(t, f, uid)
 	req := composeinfo.Request{Version: 1, Kind: composeinfo.KindLifecycle, Mode: composeinfo.ModeReview, Endpoint: "alice", Project: "web", Action: composeinfo.ActionStop}
 	r := f.h.Handle(context.Background(), req)
 	if r.Refused != "" {
 		t.Fatalf("review %+v", r)
 	}
 	for _, c := range f.cmds {
-		if c.UID != 1000 || c.GID != 1000 || !strings.Contains(strings.Join(c.Env, " "), "DOCKER_HOST=unix:///run/user/1000/docker.sock") {
+		if c.UID != uid || c.GID != 1000 || !strings.Contains(strings.Join(c.Env, " "), "DOCKER_HOST=unix:///run/user/1000/docker.sock") {
 			t.Fatalf("rootless cmd %+v", c)
 		}
+	}
+}
+
+func rootlessConfig(t *testing.T, f *fakeHost, uid int) {
+	t.Helper()
+	cfg := `{"version":1,"endpoints":[{"id":"alice","label":"Alice","mode":"rootless","socket":"/run/user/1000/docker.sock","uid":` +
+		strconv.Itoa(uid) + `}],"stacksRoot":"/srv/stacks"}`
+	writeFile(t, filepath.Join(f.root, dockerinfo.ConfigPath), cfg, 0o644)
+}
+
+// HC-013 F-2: a rootless endpoint's container labels are written by an
+// unprivileged user. Whatever directory they name (another user's files, a
+// symlink to them, or a HomeControl project under stacksRoot), the root
+// helper reads and writes it only if the endpoint's user owns it.
+func TestRootlessLabelDirectoryMustBelongToEndpointUser(t *testing.T) {
+	other := os.Getuid() + 1 // the fixture files belong to the test user, never to this one
+	cases := map[string]string{
+		"homecontrol project under stacksRoot": "/srv/stacks/web",
+		"another manager's project":            "/opt/dockhand/media",
+		"symlink to another user's directory":  "/home/mallory/link",
+	}
+	for name, dir := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newHost(t)
+			rootlessConfig(t, f, other)
+			if err := os.MkdirAll(filepath.Join(f.root, "home/mallory"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(f.root, "srv/stacks/web"), filepath.Join(f.root, "home/mallory/link")); err != nil {
+				t.Fatal(err)
+			}
+			pwned := "services:\n  web:\n    image: evil:1\n"
+			f.facts["evil"] = dockerprobe.ProjectFacts{Containers: []dockerprobe.ProjectContainer{{Service: "web", State: "running",
+				WorkingDir: dir, ConfigFiles: dir + "/compose.yaml"}}}
+			for _, req := range []composeinfo.Request{
+				{Kind: composeinfo.KindSource, Mode: composeinfo.ModeRead},
+				{Kind: composeinfo.KindEdit, Mode: composeinfo.ModeReview, Action: composeinfo.ActionEdit,
+					Edit: &composeinfo.Edit{File: "compose.yaml", Base: hashOf(t, filepath.Join(f.root, "srv/stacks/web/compose.yaml")), Content: &pwned}},
+				{Kind: composeinfo.KindAdopt, Mode: composeinfo.ModeReview, Action: composeinfo.ActionAdopt},
+			} {
+				req.Version, req.Endpoint, req.Project = composeinfo.ProtocolVersion, "alice", "evil"
+				r := f.h.Handle(context.Background(), req)
+				if !strings.Contains(r.Refused, "not owned by the rootless endpoint's user") {
+					t.Fatalf("%s: not refused: %+v", req.Kind, r)
+				}
+				noSecret(t, req.Kind, r)
+			}
+			if len(f.cmds) != 0 {
+				t.Fatalf("docker compose ran for a refused project: %+v", f.cmds)
+			}
+		})
+	}
+}
+
+// The endpoint's own directory still works, and a file in it that belongs to
+// someone else (a hard link, say) is not read with root's rights.
+func TestRootlessReadsOnlyEndpointUsersFiles(t *testing.T) {
+	f := newHost(t)
+	rootlessConfig(t, f, os.Getuid())
+	src := f.h.Handle(context.Background(), composeinfo.Request{Version: composeinfo.ProtocolVersion, Kind: composeinfo.KindSource,
+		Mode: composeinfo.ModeRead, Endpoint: "alice", Project: "web"})
+	if src.Refused != "" || src.Source == nil || len(src.Source.Files) != 1 {
+		t.Fatalf("own project refused: %+v", src)
+	}
+	root, err := os.OpenRoot(filepath.Join(f.root, "srv/stacks/web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	pr := &project{ep: dockerinfo.EndpointConfig{Mode: dockerinfo.ModeRootless, UID: os.Getuid() + 1}, root: root}
+	if _, err := readSmall(pr, "compose.yaml", 1<<10); !errors.Is(err, errNotOwned) {
+		t.Fatalf("file of another user read: %v", err)
+	}
+	pr.ep = dockerinfo.EndpointConfig{Mode: dockerinfo.ModeRootful}
+	if _, err := readSmall(pr, "compose.yaml", 1<<10); err != nil {
+		t.Fatalf("rootful read: %v", err)
 	}
 }

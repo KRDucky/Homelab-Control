@@ -161,7 +161,7 @@ func (h *Helper) backup(pr *project, rel string) (string, error) {
 		return "", err
 	}
 	dst := filepath.Join(dir, strings.ReplaceAll(rel, "/", "__"))
-	b, err := readSmall(pr.root, rel, 1<<20)
+	b, err := readSmall(pr, rel, 1<<20)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		b = nil

@@ -41,6 +41,11 @@ UI → hc-api (session, CSRF, scope, body shape, audit "requested")
   it") until adopted. Adoption records the directory and SHA-256 of each compose file and `.env`. When any
   recorded file changes outside HomeControl, writes are refused again ("changed since it was adopted") and the
   inventory shows `adoptionChanged`. HomeControl's own saves update the record.
+- **Rootless directories (HC-013).** A rootless endpoint's container labels are written by an unprivileged user,
+  so the root helper opens the directory they name only when the endpoint's user owns the opened directory (checked
+  after any symlink in its path). On such an endpoint every file it reads must also belong to that user. A label
+  that points at another user's files, at a HomeControl project under `stacksRoot`, or at a symlink to either is
+  refused before anything is read, written or run. Rootful endpoints are unchanged: their users are root-equivalent.
 - **Concurrency.** The editor sends `base`, the hash it read; a different current hash is a `conflict`. Plan
   digests cover files, owner, adoption and (for destroy) named and anonymous volume identities, so a change between
   review and apply is refused with nothing run.
