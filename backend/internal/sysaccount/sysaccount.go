@@ -31,6 +31,12 @@ var AdminGroups = []string{"sudo", "admin"}
 // MinUID is the first regular-user UID on Debian and Ubuntu (login.defs UID_MIN).
 const MinUID = 1000
 
+// Root is the superuser account. It may sign in only while the account is
+// enabled: a locked root (Ubuntu's default, "!" or "*" in shadow) fails the
+// unix_chkpwd password check. A root sign-in is flagged and warned against
+// (owner 2026-12-21, ADR 0018); the default administrator is a sudo account.
+const Root = "root"
+
 // maxFileBytes bounds the account files read.
 const maxFileBytes = 8 << 20
 
@@ -63,7 +69,9 @@ var (
 
 // Admin returns the account named name from etc/passwd and etc/group when it
 // may administer the host: UID >= MinUID, a login shell and an explicit
-// membership of an admin group. etc is "/etc" in production.
+// membership of an admin group; or the account named root with UID 0 and a
+// login shell (whether it is enabled is the password check's answer). Other
+// UID-0 aliases are refused. etc is "/etc" in production.
 func Admin(etc, name string) (Account, error) {
 	if !ValidName(name) {
 		return Account{}, ErrNotFound
@@ -73,6 +81,11 @@ func Admin(etc, name string) (Account, error) {
 		return Account{}, err
 	}
 	switch {
+	case a.Name == Root && a.UID == 0:
+		if !loginShell(a.Shell) {
+			return a, ErrNoShell
+		}
+		return a, nil
 	case a.UID < MinUID:
 		return a, ErrSystemUser
 	case !loginShell(a.Shell):

@@ -107,7 +107,7 @@ b=http://127.0.0.1:9180; jar=$(mktemp)
 check "health" 200 "$(code $b/api/v1/health)"
 check "login with a wrong password refused" 401 "$(code -H "Origin: $b" -H 'Content-Type: application/json' -d '{"username":"admin","password":"not-the-password"}' $b/api/v1/auth/login)"
 check "login of a non-sudo account refused" 401 "$(code -H "Origin: $b" -H 'Content-Type: application/json' -d "{\"username\":\"hcplain\",\"password\":\"$pw\"}" $b/api/v1/auth/login)"
-check "login of root refused" 401 "$(code -H "Origin: $b" -H 'Content-Type: application/json' -d "{\"username\":\"root\",\"password\":\"$pw\"}" $b/api/v1/auth/login)"
+check "login of root (locked, wrong password) refused" 401 "$(code -H "Origin: $b" -H 'Content-Type: application/json' -d "{\"username\":\"root\",\"password\":\"$pw\"}" $b/api/v1/auth/login)"
 check "login" 200 "$(code -c "$jar" -H "Origin: $b" -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$pw\"}" $b/api/v1/auth/login)"
 check "overview" 200 "$(code -b "$jar" $b/api/v1/host/overview)"
 caps=$(curl -s -b "$jar" $b/api/v1/capabilities || true)

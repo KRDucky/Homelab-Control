@@ -157,6 +157,26 @@ describe('App', () => {
     expect(await screen.findByLabelText('Username')).toBeTruthy();
   });
 
+  it('warns while signed in as root (ADR 0018) and not otherwise', async () => {
+    mockFetch({
+      'GET /api/v1/auth/session': {
+        status: 200,
+        body: {
+          username: 'root',
+          scopes: ['system.read'],
+          csrf_token: 't',
+          version: '0.1.0',
+          root_account: true,
+        },
+      },
+      'GET /api/v1/host/overview': { status: 200, body: fixture },
+      'GET /api/v1/capabilities': { status: 200, body: allCaps },
+    });
+    render(<App />);
+    expect(await screen.findByText('fixture-host')).toBeTruthy();
+    expect(screen.getByText(/You are signed in as root\. This is not recommended/)).toBeTruthy();
+  });
+
   it('logs in, renders the overview and labels unavailable sections', async () => {
     mockFetch({
       'GET /api/v1/auth/session': { status: 401, body: { error: 'unauthenticated', message: 'x' } },
@@ -176,6 +196,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'fixture-host' })).toBeTruthy();
     expect(screen.getByText('Unavailable')).toBeTruthy();
     expect(screen.getByText('network filesystem not probed')).toBeTruthy();
+    expect(screen.queryByText(/You are signed in as root/)).toBeNull();
   });
 
   it('explains bad credentials without saying which field was wrong', async () => {

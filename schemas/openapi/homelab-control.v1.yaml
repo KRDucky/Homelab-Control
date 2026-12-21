@@ -68,6 +68,7 @@ components:
         csrf_token: { type: string }
         version: { type: string }
         step_up_until: { type: string, format: date-time, description: 'When the password re-entry of this session (D-3) lapses; absent when there is none' }
+        root_account: { type: boolean, description: 'True when the session signed in as root (only possible while the root account is enabled); the UI warns against it. Absent otherwise (ADR 0018)' }
     Meta:
       type: object
       required: [status, sources]
@@ -3130,7 +3131,7 @@ paths:
     post:
       parameters:
         - { $ref: '#/components/parameters/Origin' }
-      summary: 'Create a session for a system account (ADR 0018): uid 1000 or above, not root, a login shell, and a member of the sudo or admin group. The password is checked by the broker (unix_chkpwd); an administrator holds every scope.'
+      summary: 'Create a session for a system account (ADR 0018): uid 1000 or above with a login shell and membership of the sudo or admin group; or root, only while the root account is enabled (it is locked on Ubuntu), flagged with root_account and warned against. The password is checked by the broker (unix_chkpwd); an administrator holds every scope.'
       security: []
       requestBody:
         required: true

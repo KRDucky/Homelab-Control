@@ -31,7 +31,7 @@ func authEnv(t *testing.T, expiry int, fail error) (*Env, *[]chkpwdCall) {
 	t.Helper()
 	etc := t.TempDir()
 	files := map[string]string{
-		"passwd": "root:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\nbob:x:1001:1001::/home/bob:/bin/bash\ndave:x:1002:1002::/home/dave:/usr/sbin/nologin\n",
+		"passwd": "root:x:0:0::/root:/bin/bash\ntoor:x:0:0::/root:/bin/bash\nalice:x:1000:1000::/home/alice:/bin/bash\nbob:x:1001:1001::/home/bob:/bin/bash\ndave:x:1002:1002::/home/dave:/usr/sbin/nologin\n",
 		"group":  "sudo:x:27:alice,dave,root\nalice:x:1000:\nbob:x:1001:\n",
 	}
 	for n, b := range files {
@@ -91,7 +91,9 @@ func TestAuthVerifyRefusals(t *testing.T) {
 		{"locked or expired", "alice", "correct horse", AuthRefusedExpired, 13, 2},
 		{"not an administrator", "bob", "correct horse", AuthRefusedAccount, 0, 0},
 		{"nologin shell", "dave", "correct horse", AuthRefusedAccount, 0, 0},
-		{"root", "root", "correct horse", AuthRefusedAccount, 0, 0},
+		// A locked root (Ubuntu): unix_chkpwd refuses the password.
+		{"locked root", "root", "anything", AuthRefusedPassword, 0, 1},
+		{"UID-0 alias", "toor", "correct horse", AuthRefusedAccount, 0, 0},
 		{"unknown", "nobody", "correct horse", AuthRefusedAccount, 0, 0},
 	} {
 		env, calls := authEnv(t, c.expiry, nil)
@@ -156,5 +158,15 @@ func TestAuthVerifyAuditArgsHoldNoSecret(t *testing.T) {
 	op := Registry()["auth.verify"]
 	if op.Scope != "" || op.Privilege != PrivRootExec || op.Admission != AdmissionAuth || op.Write != nil {
 		t.Fatalf("%+v", op)
+	}
+}
+
+// An enabled root account (Debian with a root password) signs in; hc-api
+// flags and warns about it (owner 2026-12-21).
+func TestAuthVerifyAcceptsEnabledRoot(t *testing.T) {
+	env, calls := authEnv(t, 0, nil)
+	r, err := verify(t, env, "root", "correct horse")
+	if err != nil || !r.Accepted || len(*calls) != 2 || (*calls)[0].user != "root" {
+		t.Fatalf("%+v %v %+v", r, err, *calls)
 	}
 }

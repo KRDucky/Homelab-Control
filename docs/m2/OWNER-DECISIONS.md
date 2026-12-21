@@ -636,7 +636,10 @@ Owner, verbatim:
 
 - "assume that sudo accounts are the default" and "ubuntu defaults to sudo not root": the administrator is an
   ordinary account in the `sudo` group (the Ubuntu installer default; on Debian, when no root password is set at
-  install). `root` never signs in, and the sudo password prompt asks for the signed-in user's own password.
+  install). The sudo password prompt asks for the signed-in user's own password.
+- "only if the root account is enabled (like on debian) can logging in as root work but is warned against if
+  someone does": root signs in only while its account is enabled (a locked root, Ubuntu's default, is refused by
+  the password check); the session is flagged, the UI warns and the audit log records it.
 
 Recorded as [ADR 0018](../adr/0018-system-account-login.md). The auth module comes in two pull requests:
 1. sign-in with sudo-capable system accounts, the sudo password prompt for disruptive changes, removal of the

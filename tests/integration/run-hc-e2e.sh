@@ -59,7 +59,7 @@ check "session dead after logout"        401 "$(code -b "$jar" "$base/api/v1/hos
 rm -f "$jar"
 # ADR 0018: only administrators (sudo group) sign in, even with the right password.
 check "non-administrator cannot sign in" 401 "$(code -H "Origin: $base" -H 'Content-Type: application/json' -d '{"username":"auditor","password":"noscope-password-123"}' "$base/api/v1/auth/login")"
-check "root cannot sign in"              401 "$(code -H "Origin: $base" -H 'Content-Type: application/json' -d '{"username":"root","password":"x"}' "$base/api/v1/auth/login")"
+check "root (not enabled) refused"           401 "$(code -H "Origin: $base" -H 'Content-Type: application/json' -d '{"username":"root","password":"x"}' "$base/api/v1/auth/login")"
 acsrf=$(curl -s -c "$jar" -H "Origin: $base" -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$pw\"}" "$base/api/v1/auth/login" | sed -n 's/.*"csrf_token":"\([^"]*\)".*/\1/p')
 # The sudo password prompt (step-up): CSRF and Origin first, then the broker check.
 check "step-up without CSRF token"       403 "$(code -b "$jar" -H "Origin: $base" -H 'Content-Type: application/json' -d "{\"password\":\"$pw\"}" "$base/api/v1/auth/step-up")"

@@ -23,6 +23,7 @@ carol:x:1002:27:Carol:/home/carol:/bin/bash
 dave:x:1003:1003:Dave:/home/dave:/usr/sbin/nologin
 erin:x:1004:1004:Erin:/home/erin:/bin/false
 svc:x:999:27::/nonexistent:/bin/bash
+toor:x:0:0::/root:/bin/bash
 `
 	group := `root:x:0:
 sudo:x:27:alice,dave,erin,svc
@@ -52,8 +53,9 @@ func TestAdminRule(t *testing.T) {
 		"bob":     ErrNotAdmin,   // no admin group
 		"dave":    ErrNoShell,    // nologin
 		"erin":    ErrNoShell,    // false
-		"root":    ErrSystemUser, // uid 0
 		"svc":     ErrSystemUser, // uid < 1000 even in sudo
+		"root":    nil,           // enabled or not is the password check's answer
+		"toor":    ErrSystemUser, // another UID-0 name: only root itself
 		"daemon":  ErrSystemUser,
 		"nobody":  ErrNotFound,
 		"Alice":   ErrNotFound, // invalid name, never looked up
@@ -73,6 +75,15 @@ func TestAdminRule(t *testing.T) {
 
 func TestUnreadableFilesFailClosed(t *testing.T) {
 	if _, err := Admin(t.TempDir(), "alice"); !errors.Is(err, ErrUnreadable) {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestRootWithoutShellRefused(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "passwd"), []byte("root:x:0:0::/root:/usr/sbin/nologin\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "group"), []byte("root:x:0:\n"), 0o644)
+	if _, err := Admin(d, "root"); !errors.Is(err, ErrNoShell) {
 		t.Fatalf("%v", err)
 	}
 }

@@ -49,6 +49,7 @@ import (
 	"homelab-control/backend/internal/platform"
 	"homelab-control/backend/internal/ratelimit"
 	"homelab-control/backend/internal/storageinfo"
+	"homelab-control/backend/internal/sysaccount"
 	"homelab-control/backend/internal/traefikclient"
 	"homelab-control/backend/internal/version"
 	"homelab-control/backend/internal/xfsinfo"
@@ -650,10 +651,14 @@ type sessionResponse struct {
 	Version   string   `json:"version"`
 	// StepUpUntil is when the session's password re-entry (D-3) lapses.
 	StepUpUntil *time.Time `json:"step_up_until,omitempty"`
+	// RootAccount is true when the session signed in as root; the UI warns
+	// against it (owner 2026-12-21, ADR 0018).
+	RootAccount bool `json:"root_account,omitempty"`
 }
 
 func (s *Server) sessionBody(sess *auth.Session) sessionResponse {
-	r := sessionResponse{Username: sess.Username, Scopes: sess.Scopes, CSRFToken: sess.CSRFToken, Version: Version}
+	r := sessionResponse{Username: sess.Username, Scopes: sess.Scopes, CSRFToken: sess.CSRFToken, Version: Version,
+		RootAccount: sess.Username == sysaccount.Root}
 	if at, ok := s.stepups.At(sess.Key, sess.Username); ok {
 		u := at.Add(auth.StepUpWindow).UTC()
 		r.StepUpUntil = &u
@@ -722,7 +727,11 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Ses
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: sid, Path: "/", HttpOnly: true, Secure: s.cfg.SecureCookies, SameSite: http.SameSiteStrictMode})
-	s.auditLog("auth.login", u.Username, r, "success", "")
+	detail := ""
+	if u.Username == sysaccount.Root {
+		detail = "root account (warned)"
+	}
+	s.auditLog("auth.login", u.Username, r, "success", detail)
 	writeJSON(w, http.StatusOK, s.sessionBody(sess))
 }
 

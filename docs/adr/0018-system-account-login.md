@@ -26,7 +26,14 @@ window and rules; only the password check changes.
      `admin` must not qualify through its own group `admin` (Debian's sudoers does not grant
      `%admin`; found by the e2e test during implementation),
    - has a correct, unlocked, unexpired password.
-   Such an account is an administrator and receives every scope. Scopes stay as the server-side
+   Such an account is an administrator and receives every scope.
+
+   **root:** the account named `root` (UID 0, login shell) may also sign in, but only while the root
+   account is enabled. A locked root (Ubuntu's default, `!` or `*` in shadow) fails the password
+   check. The default administrator is an ordinary sudo account; a root sign-in is flagged in the
+   session (`root_account`), the UI shows a standing warning, and the audit log records it. Other
+   UID-0 names (such as `toor`) are refused. Owner, 2026-12-21: "only if the root account is enabled
+   (like on debian) can logging in as root work but is warned against if someone does". Scopes stay as the server-side
    route contract and for tests; there is no per-user scope list any more.
 2. **How the password is checked:** a new broker operation `auth.verify` (root-exec) runs the
    distribution's own PAM helper `unix_chkpwd` (package `libpam-modules-bin`, priority required on
@@ -74,7 +81,8 @@ window and rules; only the password check changes.
 2. Fail closed: broker unavailable, `unix_chkpwd` missing or failing → login and step-up refused and
    audited; never "allow".
 3. Locked (`passwd -l`), expired and `nologin`/`false`-shell accounts are refused.
-4. `root` and UIDs below 1000 are refused.
+4. UIDs below 1000 are refused, except `root` while its account is enabled: that sign-in works, is
+   flagged `root_account`, warned against in the UI and audited. A locked root is refused.
 5. The password is not in argv, environment, logs, audit, journal or broker errors (tested by grep in
    unit tests and on the VM).
 6. The hc-api login throttle runs before the broker call; the broker rate-limits `auth.verify`.

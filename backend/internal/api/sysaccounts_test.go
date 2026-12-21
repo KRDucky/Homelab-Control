@@ -91,8 +91,10 @@ func TestSystemAccountsLookupFollowsGroup(t *testing.T) {
 	if u, ok := a.Lookup("alice"); !ok || len(u.Scopes) != len(auth.KnownScopes) {
 		t.Fatal("admin refused")
 	}
-	if _, ok := a.Lookup("root"); ok {
-		t.Fatal("root accepted")
+	// root passes the account rule (only an enabled root gets past the
+	// broker's password check at sign-in).
+	if u, ok := a.Lookup("root"); !ok || len(u.Scopes) != len(auth.KnownScopes) {
+		t.Fatal("root refused by the account re-check")
 	}
 	if err := os.WriteFile(filepath.Join(etc, "group"), []byte("sudo:x:27:\n"), 0o644); err != nil {
 		t.Fatal(err)

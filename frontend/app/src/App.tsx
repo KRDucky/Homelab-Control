@@ -292,6 +292,12 @@ export function App() {
       canOperate={canOperate}
       version={session.version}
     >
+      {session.root_account && (
+        <p className="banner" role="alert">
+          You are signed in as root. This is not recommended: sign in with your own account in the sudo group
+          instead, so changes are recorded under your name.
+        </p>
+      )}
       {caps?.broker.status === 'unavailable' && route?.id !== 'traefik' && path !== '/' && routeUsable && (
         <p className="banner" role="status">
           {caps.broker.reason}

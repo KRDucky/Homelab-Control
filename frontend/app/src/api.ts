@@ -14,6 +14,8 @@ export interface SessionInfo {
   version: string;
   /** When this session's password re-entry (D-3) lapses. */
   step_up_until?: string;
+  /** True when signed in as root (only while the root account is enabled; ADR 0018). */
+  root_account?: boolean;
 }
 
 export interface Meta {

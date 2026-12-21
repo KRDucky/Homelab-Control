@@ -296,3 +296,26 @@ func TestRequestBodyCapTargetsLayoutResources(t *testing.T) {
 		})
 	}
 }
+
+// A root sign-in (an enabled root account) is flagged so the UI warns, and the
+// audit log records it; other accounts carry no flag (owner 2026-12-21).
+func TestRootSignInIsFlagged(t *testing.T) {
+	h := newHarness(t)
+	h.users.Users = append(h.users.Users, authtest.User{Username: "root", Password: "root-password-123", Scopes: auth.AllScopes()})
+	h.srv.users = authtest.New(h.users)
+	rr := h.login("reader", "reader-password-123")
+	if rr.Code != 200 || strings.Contains(rr.Body.String(), "root_account") {
+		t.Fatalf("reader: %d %s", rr.Code, rr.Body)
+	}
+	rr = h.login("root", "root-password-123")
+	var s sessionResponse
+	if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &s) != nil || !s.RootAccount {
+		t.Fatalf("root login: %d %s", rr.Code, rr.Body)
+	}
+	if rr := h.do("GET", "/api/v1/auth/session", "", nil); !strings.Contains(rr.Body.String(), `"root_account":true`) {
+		t.Fatalf("session: %s", rr.Body)
+	}
+	if !strings.Contains(h.audit.String(), "root account (warned)") {
+		t.Fatalf("audit: %s", h.audit)
+	}
+}
