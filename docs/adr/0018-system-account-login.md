@@ -108,11 +108,12 @@ window and rules; only the password check changes.
   broker that cannot run `unix_chkpwd` at all (missing, unsafe or not executable) or cannot read
   `/etc/passwd` or `/etc/group` says so for every name alike (both files are read whatever the
   name). A broker that cannot write its audit log withholds every result as unavailable, after
-  the check ran: it reveals nothing, but the attempt is not counted by hc-api. Any other broker error, the broker's own rate limit, and a `unix_chkpwd` run that fails
-  after the account check are ordinary counted refusals with the wrong-password answer. Only administrator
-  names reach the broker's limits, so a distinct answer there would tell them apart (third review).
+  the check ran: it reveals nothing, but the attempt is not counted by hc-api. Any other broker
+  error, the broker's own rate limit, and a `unix_chkpwd` run that fails after the account check
+  are ordinary counted refusals with the wrong-password answer. Only administrator names reach the
+  broker's limits, so a distinct answer there would tell them apart (third review).
   During a guessing attack a real administrator may therefore see "invalid username or password",
-  and those attempts count: five of them lock that person's address out for 15 minutes. An
+  and those attempts count: five of them lock that name out from that address for 15 minutes. An
   attacker with many source addresses (about 60 keep one name's broker limit of 20 a minute full)
   can keep an administrator locked out for as long as the attack lasts. Recovery is to wait or
   block the source addresses; answering this case differently would reveal administrator names.
