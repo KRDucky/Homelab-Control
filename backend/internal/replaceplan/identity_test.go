@@ -38,6 +38,11 @@ func TestTheNewDiskCanBeNamedByEveryAssignableTier(t *testing.T) {
 		if strings.HasPrefix(c.name, "nvme-uuid:") && (r.New.Serial != "" || r.New.ControllerSerial != "S6NVME0001") {
 			t.Fatalf("a controller serial is shown but never confirms a replacement: %+v", r.New)
 		}
+		// A disk without its own serial cannot be confirmed by typing it, so
+		// the plan says so (hc-storage-replace refuses it at review).
+		if want := strings.HasPrefix(c.name, "nvme-uuid:"); (status(r, "new-serial") == "warn") != want {
+			t.Fatalf("%s: new-serial check %q", c.name, status(r, "new-serial"))
+		}
 		for _, chk := range r.Checks {
 			if chk.ID == "new-identity" && (!strings.Contains(chk.Detail, c.serial) || strings.Contains(chk.Detail, "wwn:") || strings.Contains(chk.Detail, "nvme-uuid:")) {
 				t.Fatalf("%s: the check must name the disk by its serial: %q", c.name, chk.Detail)

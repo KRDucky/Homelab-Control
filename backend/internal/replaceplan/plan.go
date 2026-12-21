@@ -223,7 +223,7 @@ func (p *planner) candidate(byID string) *storageinfo.Node {
 	} else {
 		p.check("new-identity", "pass", "%s is %s", byID, labelOf(p.rep.New))
 		if p.rep.New.Serial == "" {
-			p.check("new-serial", "warn", "%s reports no serial of its own, so HomeControl cannot run this replacement (it needs the label serial typed in); run the steps by hand after checking the label", byID)
+			p.check("new-serial", "warn", "%s reports no serial of its own, so Homelab Control cannot run this replacement (it needs the label serial typed in); run the steps by hand after checking the label", byID)
 		}
 	}
 	var used []string

@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Storage } from './pages/Storage';
-import { driveLabel, type StorageInventory, type StorageNode } from './storageModel';
+import { driveLabel, labelSerial, type StorageInventory, type StorageNode } from './storageModel';
 
 // Synthetic fixture only. Production Storage never supplies placeholder data.
 const observation: StorageInventory = {
@@ -396,6 +396,23 @@ describe('drive label policy', () => {
     value,
     source: 'example',
     ambiguous,
+  });
+  // HC-016 review: with no unambiguous serial, the by-id name that carries the
+  // serial is shown before a designator-only wwn- name, and the drive-swap
+  // label agrees with the Storage label.
+  it('prefers a by-id name carrying the serial and agrees with labelSerial', () => {
+    const node = {
+      ...base,
+      persistent_id: 'wwn:naa.5000000000000001',
+      identifiers: [
+        id('serial', 'CLONE', true),
+        id('by-id', 'wwn-0x5000000000000001'),
+        id('by-id', 'ata-EXAMPLE_DISK_CLONE'),
+        id('wwn', 'naa.5000000000000001'),
+      ],
+    };
+    expect(driveLabel(node).value).toBe('ata-EXAMPLE_DISK_CLONE');
+    expect(labelSerial(node)).toBe('ata-EXAMPLE_DISK_CLONE');
   });
   it('shows the serial while the persistent identity stays the WWN', () => {
     const node = {

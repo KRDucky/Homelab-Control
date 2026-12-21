@@ -233,37 +233,48 @@ const LABEL_ORDER = [
 ];
 
 /**
+ * The identifier a disk is named by, in LABEL_ORDER. A by-id name that
+ * carries the serial (ata-, scsi-, nvme-<model>_<serial>, virtio-) is
+ * preferred over the designator-only wwn-, nvme-eui. and nvme-uuid. names.
+ */
+function labelIdentifier(node: StorageNode): StorageIdentifier | undefined {
+  const usable = (node.identifiers ?? []).filter((i) => !i.ambiguous && i.value);
+  const designatorOnly = (v: string) => /^(wwn-|nvme-eui\.|nvme-uuid\.)/.test(v);
+  for (const kind of LABEL_ORDER) {
+    const matches = usable.filter((i) => i.kind === kind);
+    const id = kind === 'by-id' ? (matches.find((i) => !designatorOnly(i.value)) ?? matches[0]) : matches[0];
+    if (id) return id;
+  }
+  return undefined;
+}
+
+/**
  * The serial printed on the drive's label: how a disk is named to a person
- * (owner decision 2026-12-21). The device's own serial, else (NVMe) its
- * controller's serial, else the persistent identity, else the kernel name.
- * Display only; persistent associations stay keyed by persistent_id.
+ * (owner decision 2026-12-21). The same rule as driveLabel (device serial,
+ * NVMe controller serial, a by-id name carrying the serial, ...), falling
+ * back to the persistent identity, else the kernel name. Display only.
  */
 export function labelSerial(node: StorageNode): string {
-  const ids = node.identifiers ?? [];
-  const pick = (kind: string) => ids.find((i) => i.kind === kind && !i.ambiguous && i.value)?.value;
-  return pick('serial') ?? pick('controller-serial') ?? node.persistent_id ?? node.name;
+  return labelIdentifier(node)?.value ?? node.persistent_id ?? node.name;
 }
 
 /** Display choice only: persistent associations never depend on this label. */
 export function driveLabel(node: StorageNode) {
   if (!node.device_number) return { value: node.name, kind: node.kind, warning: '' };
   const primary = LABEL_PRIMARY;
-  const order = LABEL_ORDER;
   const identifiers = node.identifiers ?? [];
   const duplicate = identifiers.some((id) => primary.includes(id.kind) && id.ambiguous);
-  for (const kind of order) {
-    const id = identifiers.find((item) => item.kind === kind && !item.ambiguous && item.value);
-    if (id) {
-      return {
-        value: id.value,
-        kind,
-        warning: duplicate
-          ? 'Preferred identifier is duplicated; verify the alternative identifiers.'
-          : !primary.includes(kind)
-            ? 'Preferred identifier unavailable; showing an alternative.'
-            : '',
-      };
-    }
+  const id = labelIdentifier(node);
+  if (id) {
+    return {
+      value: id.value,
+      kind: id.kind,
+      warning: duplicate
+        ? 'Preferred identifier is duplicated; verify the alternative identifiers.'
+        : !primary.includes(id.kind)
+          ? 'Preferred identifier unavailable; showing an alternative.'
+          : '',
+    };
   }
   return {
     value: node.name,
