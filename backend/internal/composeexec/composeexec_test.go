@@ -513,3 +513,35 @@ func TestRootlessReadsOnlyEndpointUsersFiles(t *testing.T) {
 		t.Fatalf("rootful read: %v", err)
 	}
 }
+
+// A symlink to a directory the endpoint's user owns is still that user's
+// project, and a .env that belongs to someone else is reported, not read.
+func TestRootlessOwnSymlinkAndForeignEnv(t *testing.T) {
+	f := newHost(t)
+	rootlessConfig(t, f, os.Getuid())
+	if err := os.MkdirAll(filepath.Join(f.root, "home/alice"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(f.root, "srv/stacks/web"), filepath.Join(f.root, "home/alice/web")); err != nil {
+		t.Fatal(err)
+	}
+	f.facts["mine"] = dockerprobe.ProjectFacts{Containers: []dockerprobe.ProjectContainer{{Service: "web", State: "running",
+		WorkingDir: "/home/alice/web", ConfigFiles: "/home/alice/web/compose.yaml"}}}
+	r := f.h.Handle(context.Background(), composeinfo.Request{Version: composeinfo.ProtocolVersion, Kind: composeinfo.KindSource,
+		Mode: composeinfo.ModeRead, Endpoint: "alice", Project: "mine"})
+	if r.Refused != "" || r.Source == nil {
+		t.Fatalf("own symlinked project refused: %+v", r)
+	}
+
+	root, err := os.OpenRoot(filepath.Join(f.root, "srv/stacks/web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	pr := &project{ep: dockerinfo.EndpointConfig{Mode: dockerinfo.ModeRootless, UID: os.Getuid() + 1}, root: root,
+		info: composeinfo.Project{Files: []composeinfo.FileInfo{{Path: composeinfo.EnvFile, Kind: "env", Exists: true, Size: 10}}}}
+	f.h.loadEnv(pr)
+	if !strings.Contains(pr.envErr, "not owned") || pr.envText != "" {
+		t.Fatalf("foreign .env: err %q, text read %v", pr.envErr, pr.envText != "")
+	}
+}

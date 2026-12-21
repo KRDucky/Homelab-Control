@@ -411,7 +411,7 @@ func (p *Probe) inventory(ctx context.Context, cfg dockerinfo.Config, e dockerin
 		return nil, errors.New(reason(err))
 	}
 	inv := Build(st, cfg, p.facts(), rows, images, vols.Volumes, nets)
-	p.markAdoptions(e.ID, inv.Projects)
+	p.markAdoptions(e, inv.Projects)
 	return &inv, nil
 }
 
@@ -672,7 +672,7 @@ func (p *Probe) detect(ctx context.Context, cfg dockerinfo.Config) dockerinfo.De
 		_ = c.get(ctx, "/networks", &nets)
 		if err == nil {
 			inv := Build(st, cfg, p.facts(), rows, nil, nil, nets)
-			p.markAdoptions(e.ID, inv.Projects)
+			p.markAdoptions(e, inv.Projects)
 			for _, pr := range inv.Projects {
 				if len(d.Projects) < dockerinfo.MaxProjects {
 					pr.Endpoint = e.ID

@@ -31,7 +31,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"homelab-control/backend/internal/composeinfo"
@@ -271,7 +270,7 @@ func (h *Helper) resolve(ctx context.Context, req composeinfo.Request) (*project
 		}
 	}
 	if filesBlock == "" {
-		files, err := dockerprobe.HashProjectFiles(root, pr.compose)
+		files, err := dockerprobe.HashProjectFiles(root, pr.compose, dockerprobe.TrustedOwner(pr.ep))
 		if err != nil {
 			root.Close()
 			return nil, refuse("%s", err.Error())
@@ -345,28 +344,21 @@ func (h *Helper) loadEnv(pr *project) {
 }
 
 // ownedByEndpoint reports whether st may be read or replaced for this
-// project: always on a rootful endpoint (its users are root-equivalent), and
-// on a rootless one only when the endpoint's user owns it.
+// project (see dockerprobe.TrustedOwner).
 func (p *project) ownedByEndpoint(st os.FileInfo) bool {
-	if p.ep.Mode != dockerinfo.ModeRootless {
-		return true
-	}
-	s, ok := st.Sys().(*syscall.Stat_t)
-	return ok && int(s.Uid) == p.ep.UID
+	return dockerprobe.OwnedBy(st, dockerprobe.TrustedOwner(p.ep))
 }
 
-// readSmall reads a project file without following a final symlink. On a
-// rootless endpoint the open file must belong to the endpoint's user, so a
-// hard link to someone else's file is not read with root's rights.
+// readSmall reads a project file through dockerprobe.OpenProjectFile: no
+// final symlink, no FIFO or device, and on a rootless endpoint only a file
+// of the endpoint's user (a hard link to someone else's file is not read
+// with root's rights).
 func readSmall(pr *project, rel string, max int64) ([]byte, error) {
-	f, err := pr.root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	f, _, err := dockerprobe.OpenProjectFile(pr.root, rel, dockerprobe.TrustedOwner(pr.ep))
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || !pr.ownedByEndpoint(st) {
-		return nil, errNotOwned
-	}
 	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
@@ -379,7 +371,7 @@ func readSmall(pr *project, rel string, max int64) ([]byte, error) {
 
 var (
 	errTooLarge = errors.New("too large")
-	errNotOwned = errors.New("not owned by the rootless endpoint's user")
+	errNotOwned = dockerprobe.ErrNotOwned
 )
 
 // ---- reads -------------------------------------------------------------------
@@ -395,6 +387,9 @@ func (h *Helper) source(pr *project, res *composeinfo.Result) error {
 			continue
 		}
 		b, err := readSmall(pr, f.Path, composeinfo.MaxReadBytes)
+		if errors.Is(err, errNotOwned) {
+			return refuse("%s is %s", f.Path, errNotOwned.Error())
+		}
 		if err != nil && !errors.Is(err, errTooLarge) {
 			return refuse("%s cannot be read", f.Path)
 		}
@@ -763,7 +758,7 @@ func (h *Helper) edit(ctx context.Context, pr *project, req composeinfo.Request,
 	if err := h.writeFile(pr, e.File, cur.Exists, newText); err != nil {
 		return refuse("%s could not be written (%s); the previous file is unchanged or in the backup %s", e.File, err.Error(), backup)
 	}
-	files, err := dockerprobe.HashProjectFiles(pr.root, pr.compose)
+	files, err := dockerprobe.HashProjectFiles(pr.root, pr.compose, dockerprobe.TrustedOwner(pr.ep))
 	run := &composeinfo.Run{Steps: []composeinfo.Step{}, Backup: backup}
 	if err == nil {
 		run.Files = files

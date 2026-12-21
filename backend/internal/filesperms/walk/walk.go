@@ -24,14 +24,6 @@ import (
 	"homelab-control/backend/internal/filesperms"
 )
 
-// The helper runs as root, so it links the standard library only (ADR 0006).
-// These Linux values are not exported by package syscall; they are the uapi
-// values on amd64 and arm64.
-const (
-	oPath       = 0x200000 // O_PATH
-	atEmptyPath = 0x1000   // AT_EMPTY_PATH
-)
-
 // statEntry opens name in dirfd as an O_PATH descriptor without following a
 // final symlink (an O_PATH|O_NOFOLLOW open of a symlink yields the link) and
 // stats that descriptor. Package syscall exports no fstatat on every

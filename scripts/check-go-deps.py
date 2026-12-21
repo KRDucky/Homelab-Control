@@ -10,7 +10,7 @@ Fails unless:
   * every module required by backend/go.mod is in backend/go-deps-allowlist.json at
     exactly that version, and the allow-list has nothing go.mod does not require;
   * each module's go.sum h1 hash equals the reviewed one;
-  * the modules linked into hc-api, hlctl and hc-broker (go list -deps, linux/amd64,
+  * the modules linked into hc-api, hlctl and hc-broker (go list -deps, linux/amd64 and linux/arm64,
     CGO disabled) are exactly the allow-list entries marked linked=true;
   * no binary except the unprivileged hc-api and hlctl links a third-party module:
     hc-broker and every hc-* helper run as root and stay stdlib-only.
@@ -26,13 +26,22 @@ ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=Tr
 BACKEND = os.path.join(ROOT, "backend")
 
 
+# amd64 is the release build; arm64 is a packaged target (Arch PKGBUILD). Both
+# are checked so a third-party import in an architecture-specific file cannot
+# slip past.
+ARCHES = ("amd64", "arm64")
+
+
 def linked(pkgs):
-    env = dict(os.environ, GOOS="linux", GOARCH="amd64", CGO_ENABLED="0", GOFLAGS="-mod=readonly")
-    out = subprocess.run(["go", "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}", *pkgs],
-                         cwd=BACKEND, capture_output=True, text=True, env=env)
-    if out.returncode:
-        sys.exit("go list failed:\n" + out.stderr)
-    return {tuple(l.split()) for l in out.stdout.splitlines() if l.strip()}
+    found = set()
+    for arch in ARCHES:
+        env = dict(os.environ, GOOS="linux", GOARCH=arch, CGO_ENABLED="0", GOFLAGS="-mod=readonly")
+        out = subprocess.run(["go", "list", "-deps", "-f", "{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}{{end}}{{end}}", *pkgs],
+                             cwd=BACKEND, capture_output=True, text=True, env=env)
+        if out.returncode:
+            sys.exit(f"go list ({arch}) failed:\n" + out.stderr)
+        found |= {tuple(l.split()) for l in out.stdout.splitlines() if l.strip()}
+    return found
 
 
 def main():
