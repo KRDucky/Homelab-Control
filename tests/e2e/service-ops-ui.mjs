@@ -84,7 +84,7 @@ try {
   for (let i = 0; i < 6 && !(await active()).text.startsWith('Stop'); i++) await page.keyboard.press('Tab');
   check('confirm button reachable by keyboard', (await active()).text === 'Stop example-web.service');
   await page.keyboard.press('Enter');
-  await dialog().getByText('The password is not correct.').waitFor();
+  await dialog().getByText('The sudo password is not correct.').waitFor();
   check('wrong password: nothing executed', !requests.includes('apply stop'));
   check('wrong password: focus back in the password field', (await active()).tag === 'INPUT');
   await page.keyboard.type(PASSWORD);

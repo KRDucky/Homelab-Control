@@ -359,7 +359,10 @@ def main():
     print(f"== M2-3 enablement (SSH unit {SSH}, is-enabled {before['ssh_enabled']})")
 
     # 0. ADR 0018: the signed-in system administrator holds every scope
-    # (scope denials are covered by the Go API tests).
+    # (scope denials are covered by the Go API tests). A fresh session: the
+    # shared HC_SID may already have entered the sudo password in an earlier
+    # script, and the first checks below need a session without it.
+    SID = login()
     st, sess = call("GET", "/api/v1/auth/session")
     csrf = sess.get("csrf_token")
     check("session has services.configure", True, "services.configure" in (sess.get("scopes") or []))

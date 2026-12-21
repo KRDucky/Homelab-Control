@@ -351,6 +351,13 @@ a.nav-item[aria-current='page'] .icon {
 .shell[data-sidebar='rail'] .rail-note {
   display: none;
 }
+/* The rail does not scroll (its labels are tooltips outside it), so with many
+   pages the bottom of it can be off-screen: keep the toggle first, always
+   reachable, so the sidebar can always be expanded again. */
+.shell[data-sidebar='rail'] .sidebar-foot {
+  order: -1;
+  margin-top: 0;
+}
 .shell[data-sidebar='rail'] .sidebar-toggle {
   position: relative;
   justify-self: center;
