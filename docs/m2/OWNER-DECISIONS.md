@@ -622,3 +622,20 @@ Recorded here:
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
+
+## Storage module completion; storage writes use the sudo password (owner, 2026-12-21)
+
+- The owner issued the Storage Completion Directive (with Figma MCP and UXKIN amendments): finish the whole
+  Storage module (disks, HBA and bays, SMART, partitions, filesystems, ZFS, native LVM2 RAID6 with SSD
+  caching, mdadm, Btrfs, MergerFS, SnapRAID, mixed-capacity planning, replacement, expansion, migration,
+  external storage, file manager, regex and fuzzy bulk rename, backup and restore) to owner acceptance.
+- Authorization (owner, verbatim): **"storage writes will rely on the sudo from before"**. Storage write
+  operations are authorized for implementation and disposable-VM testing, and each is gated by the sudo
+  password step-up (ADR 0018), in place of a separate per-capability authorization gate. This lifts the
+  2026-11-21 "storage writes ... stay out" for storage.
+- Unchanged: ADR 0011 (broker-issued plan, explicit confirmation, step-up, journal, audit), typed broker
+  operations with closed argument grammars, stable identities, protected-device refusal, no shell and no
+  expert free-form commands. Destructive tests only on disposable VMs with virtual disks; never on host
+  disks or the `tank` pool. Production activation and stable release remain owner acceptance.
+- Council agents are not reachable from Claude sessions. The owner said: "for the council agents, just
+  record stuff in a file they can read on the repo" (`docs/storage/COUNCIL.md`).
