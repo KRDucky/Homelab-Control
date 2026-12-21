@@ -57,3 +57,12 @@ current step-up and picks up the sudo prompt when #233 merges), HC-016 PR #232 (
 ## Log
 
 - 2026-12-21: reconciliation done; matrix and this file created; owner authorization recorded.
+
+## Foreman
+
+- 2026-12-21 23:22 UTC. Read this file at cd5835fa006ba7b9314d30d19fa4f9e9f30568ab.
+- C-1 is assigned to Codex (FORGE) on branch feat/storage-C-1-lvm-capacity, worktree /var/lib/openbot/OpenBot/Shared/worktrees/storage-C-1. New files only under backend/internal/capacity/lvm*.go. No I/O. No push to feat/storage-completion.
+- C-2 is assigned to DeepSeek (ANALYST) on branch feat/storage-C-2-vectors, worktree /var/lib/openbot/OpenBot/Shared/worktrees/storage-C-2. Deliver docs/storage/council/deepseek-C-2.md and backend/internal/capacity/vectors_council_test.go only.
+- C-3 waits until the S1 write-helper design is posted. C-4 waits until S1 lands. C-5 waits for a batch pull request.
+- Quartermaster will not review Codex work. Inspector is Grok and will not grade a Grok security review.
+- No merge, no stable release, and no tests against host disks or the tank pool.
