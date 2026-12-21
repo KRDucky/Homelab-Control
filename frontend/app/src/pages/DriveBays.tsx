@@ -30,6 +30,7 @@ import {
 import { formatBytes } from '../format';
 import {
   driveLabel,
+  labelSerial,
   type DriveLabelPreference,
   type StorageHardware,
   type StorageNode,
@@ -411,10 +412,21 @@ export function DriveBays({
               </dd>
             </div>
             {cell.assignment && (
-              <div>
-                <dt>Assigned identity</dt>
-                <dd className="mono">{cell.assignment.identity}</dd>
-              </div>
+              <>
+                <div>
+                  <dt>Assigned drive (label serial)</dt>
+                  <dd className="mono">
+                    {cell.assignment.serial ||
+                      (current.state === 'present' && current.node
+                        ? labelSerial(current.node)
+                        : 'Not recorded (assigned before serials were kept)')}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Matched by (persistent identity)</dt>
+                  <dd className="mono">{cell.assignment.identity}</dd>
+                </div>
+              </>
             )}
             {current.node && (
               <>

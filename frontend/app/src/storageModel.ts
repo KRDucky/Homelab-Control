@@ -252,6 +252,18 @@ const LABEL_ORDER: Record<DriveLabelPreference, { primary: string[]; order: stri
   },
 };
 
+/**
+ * The serial printed on the drive's label: how a disk is named to a person
+ * (owner decision 2026-12-21). The device's own serial, else (NVMe) its
+ * controller's serial, else the persistent identity, else the kernel name.
+ * Display only; persistent associations stay keyed by persistent_id.
+ */
+export function labelSerial(node: StorageNode): string {
+  const ids = node.identifiers ?? [];
+  const pick = (kind: string) => ids.find((i) => i.kind === kind && !i.ambiguous && i.value)?.value;
+  return pick('serial') ?? pick('controller-serial') ?? node.persistent_id ?? node.name;
+}
+
 /** Display choice only: persistent associations never depend on this label. */
 export function driveLabel(node: StorageNode, preference: DriveLabelPreference) {
   if (!node.device_number) return { value: node.name, kind: node.kind, warning: '' };

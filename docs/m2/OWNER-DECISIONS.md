@@ -622,3 +622,16 @@ Recorded here:
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
+
+## Disks are shown by their label serial (owner, 2026-12-21)
+
+- Owner: "The Disk identity should always be shown as the Serial number to the user. Disk-by-ID Serial. WWN may be
+  the preferred method but HDDs rarely have the WWN clearly printed on the leading edge of the drive but they do
+  have the SN."
+- Applied in HC-016: the persistent key stays WWN, then NVMe namespace UUID, then serial (unchanged). Every place that
+  names a disk to a person shows the serial printed on its label: the device serial, else the NVMe controller
+  serial. Bay assignments record that serial when a drive is assigned (state migration 5), so a missing drive is
+  still named by it; replacement plans and the guided drive swap name disks by it.
+- An NVMe controller serial is shown but never confirms a write: every namespace of a controller shares it.
+- Not changed: the Storage page's existing Serial/ID ↔ WWN display preference (default Serial/ID,
+  `M2-4-STORAGE-SCOPE.md`) is kept as a per-browser choice.

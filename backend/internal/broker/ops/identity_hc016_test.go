@@ -1,0 +1,66 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package ops
+
+import (
+	"context"
+	"testing"
+
+	"homelab-control/backend/internal/broker/proto"
+	. "homelab-control/backend/internal/broker/types"
+)
+
+// HC-016 F-1: every spelling of one disk's WWN is one target, so a plan made
+// in one spelling applies with another and the journal names the disk once.
+func TestExt4FormatWWNSpellingsAreOneTarget(t *testing.T) {
+	e := newExt4Env(t)
+	p := ext4Plan(t, e)
+	for _, v := range []string{"0x5000CCA252C8D2A1", "5000cca252c8d2a1", "NAA.5000CCA252C8D2A1"} {
+		if _, err := ext4FormatPlan(context.Background(), e.env, ext4Raw(ext4TestByID, "wwn", v)); err != nil {
+			t.Fatalf("%s: %v", v, err)
+		}
+	}
+	got, err := ext4FormatApply(context.Background(), e.env, ext4ApplyRaw(ext4TestByID, "wwn", "0x5000CCA252C8D2A1", p.Token))
+	if err != nil || got.(Ext4FormatOutcome).Outcome != OutcomeSucceeded {
+		t.Fatalf("apply in another spelling: %v %+v", err, got)
+	}
+}
+
+// HC-016 F-2: placeholder and locally assigned designators are never a
+// persist identity, as in the inventory.
+func TestExt4FormatRefusesPlaceholderDesignators(t *testing.T) {
+	e := newExt4Env(t)
+	for _, c := range []struct{ byID, kind, value string }{
+		{"/dev/disk/by-id/wwn-0x0000000000000000", "wwn", "0x0000000000000000"},
+		{"/dev/disk/by-id/wwn-0x0000000000000000", "wwn", "naa.0000000000000000"},
+		{"/dev/disk/by-id/wwn-0x3000cca252c8d2a1", "wwn", "naa.3000cca252c8d2a1"},
+		{"/dev/disk/by-id/nvme-uuid.00000000-0000-0000-0000-000000000000", "nvme-uuid", "00000000-0000-0000-0000-000000000000"},
+	} {
+		if _, err := ext4FormatPlan(context.Background(), e.env, ext4Raw(c.byID, c.kind, c.value)); code(err) != proto.CodeBadRequest {
+			t.Fatalf("%s %s accepted: %v", c.kind, c.value, err)
+		}
+	}
+	if len(e.argv) != 0 || e.env.Writes.Outstanding() != 0 {
+		t.Fatal("a refused identity issued a token or ran mkfs")
+	}
+}
+
+// HC-016 F-3: the inventory's own spellings are accepted when they agree with
+// the by-id path, and an EUI by-id path needs an EUI identity.
+func TestExt4FormatAcceptsInventorySpellings(t *testing.T) {
+	e := newExt4Env(t)
+	for _, c := range []struct{ byID, kind, value string }{
+		{"/dev/disk/by-id/wwn-0x6000c29f0e1c2d3a4b5c6d7e8f901234", "wwn", "naa.6000c29f0e1c2d3a4b5c6d7e8f901234"},
+		{"/dev/disk/by-id/nvme-eui.0025388b71b2c3d4", "wwn", "eui.0025388b71b2c3d4"},
+		{"/dev/disk/by-id/nvme-uuid.12345678-1234-1234-1234-123456789abc", "nvme-uuid", "uuid.12345678-1234-1234-1234-123456789abc"},
+	} {
+		if _, err := ext4FormatPlan(context.Background(), e.env, ext4Raw(c.byID, c.kind, c.value)); err != nil {
+			t.Fatalf("%s %s refused: %v", c.kind, c.value, err)
+		}
+	}
+	if _, err := ext4FormatPlan(context.Background(), e.env, ext4Raw("/dev/disk/by-id/nvme-eui.5000cca252c8d2a1", "wwn", "naa.5000cca252c8d2a1")); code(err) != proto.CodeBadRequest {
+		t.Fatalf("an NVMe EUI path accepted an NAA identity: %v", err)
+	}
+}

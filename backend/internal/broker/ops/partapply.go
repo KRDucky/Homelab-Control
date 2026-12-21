@@ -78,7 +78,7 @@ func partApplyAuditArgs(raw json.RawMessage) string {
 	if proto.DecodeArgs(raw, &a) != nil {
 		return "invalid args"
 	}
-	kind, _, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue)
+	kind, _, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue, a.ByID)
 	if err != nil {
 		return "invalid args"
 	}
@@ -89,7 +89,7 @@ func partApplyRequest(a partApplyArgs) (storagecap.IdentityKind, string, string,
 	if _, err := runner.RootArgv(runner.RootSfdiskGPT, a.ByID); err != nil {
 		return "", "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "by_id must be one whole /dev/disk/by-id path the partition template accepts"}
 	}
-	kind, value, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue)
+	kind, value, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue, a.ByID)
 	if err != nil {
 		return "", "", "", err
 	}

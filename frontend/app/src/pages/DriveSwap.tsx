@@ -16,6 +16,7 @@ import {
 import {
   btrfsRebuild,
   diskIdentities,
+  diskLabels,
   isPresent,
   labelSerial,
   mdRebuild,
@@ -34,6 +35,8 @@ interface Saved {
   membership: ReplaceMembership;
   /** Persistent identities present when the user was asked to insert the new drive. */
   baseline: string[];
+  /** Label serial of each baseline drive, so a missing one is named by its label (absent in older saves). */
+  labels?: Record<string, string>;
   /** The new drive's persistent identity once the user confirmed it. */
   newId?: string;
   newSerial?: string;
@@ -133,6 +136,7 @@ export function DriveSwap({
           phase: 'install',
           membership: found.memberships[0] as ReplaceMembership,
           baseline: diskIdentities(inv),
+          labels: diskLabels(inv),
         });
       }
     } catch (e) {
@@ -293,12 +297,13 @@ function missingDrives(inv: StorageInventory, baseline: string[], except?: strin
   return baseline.filter((id) => id !== except && !now.includes(id));
 }
 
-function WrongDrive({ ids }: { ids: string[] }) {
+function WrongDrive({ ids, labels }: { ids: string[]; labels: Record<string, string> | undefined }) {
   if (ids.length === 0) return null;
   return (
     <p className="banner" role="alert">
-      Stop: a drive that must stay in disappeared ({ids.map((id) => id.replace(/^serial:/, '')).join(', ')}).
-      Put it back in the same place now. Do not remove anything else.
+      Stop: a drive that must stay in disappeared (
+      {ids.map((id) => labels?.[id] ?? id.replace(/^serial:/, '')).join(', ')}). Put it back in the same place
+      now. Do not remove anything else.
     </p>
   );
 }
@@ -348,7 +353,9 @@ function InstallStep({
           still needed for the rebuild.
         </p>
       )}
-      {inv && <WrongDrive ids={missingDrives(inv, state.baseline, old.persistent_id)} />}
+      {inv && (
+        <WrongDrive ids={missingDrives(inv, state.baseline, old.persistent_id)} labels={state.labels} />
+      )}
       {inv && appeared.length === 0 && (
         <p role="status">
           Waiting for a new drive to appear…{' '}
@@ -580,7 +587,15 @@ function RemoveStep({
         {bay ? `, bay ${bay} (manual assignment, unverified)` : ''}. Check the serial on its label before you
         pull it. Leave <code>{state.newSerial}</code> in place.
       </p>
-      {inv && <WrongDrive ids={missingDrives(inv, baseline, old.persistent_id)} />}
+      {inv && (
+        <WrongDrive
+          ids={missingDrives(inv, baseline, old.persistent_id)}
+          labels={{
+            ...state.labels,
+            ...(state.newId && state.newSerial ? { [state.newId]: state.newSerial } : {}),
+          }}
+        />
+      )}
       <p role="status">
         Waiting for the old drive to disappear…{' '}
         <button type="button" onClick={check}>

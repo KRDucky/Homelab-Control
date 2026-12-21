@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import {
   btrfsRebuild,
   diskIdentities,
+  diskLabels,
   isPresent,
   labelSerial,
   mdRebuild,
@@ -87,6 +88,22 @@ describe('guided swap: which disk is the new one', () => {
     expect(isPresent(inv, 'serial:OLD')).toBe(true);
     expect(isPresent(inv, 'serial:GONE')).toBe(false);
     expect(labelSerial(old)).toBe('OLD');
+  });
+
+  // HC-016 (owner 2026-12-21): a disk is named by the serial on its label,
+  // also when it is keyed by WWN or NVMe UUID.
+  it('names WWN and NVMe disks by their label serial', () => {
+    const wwn = disk('sdq', 'ZL0WWN01', 2 * GiB, { persistent_id: 'wwn:naa.5000cca252c8d2a1' });
+    const nvme = disk('nvme1n1', 'unused', 2 * GiB, {
+      persistent_id: 'nvme-uuid:uuid.12345678-1234-1234-1234-123456789abc',
+      identifiers: [{ kind: 'controller-serial', value: 'S6NVME0001', source: 'sysfs', ambiguous: false }],
+    });
+    expect(labelSerial(wwn)).toBe('ZL0WWN01');
+    expect(labelSerial(nvme)).toBe('S6NVME0001');
+    expect(diskLabels(inventory([wwn, nvme]))).toEqual({
+      'wwn:naa.5000cca252c8d2a1': 'ZL0WWN01',
+      'nvme-uuid:uuid.12345678-1234-1234-1234-123456789abc': 'S6NVME0001',
+    });
   });
 });
 

@@ -213,7 +213,8 @@ components:
       properties:
         node: { type: string }
         by_id: { type: string }
-        serial: { type: string }
+        serial: { type: string, description: "The disk's own serial; the typed confirmation of a replacement compares it" }
+        controller_serial: { type: string, description: "NVMe controller serial printed on the label, set only when the disk reports no serial of its own; display only, never a confirmation" }
         persistent_id: { type: string }
         size_bytes: { type: integer }
     PartitionPlanRequest:
@@ -466,6 +467,7 @@ components:
         confidence: { type: string, enum: [unverified] }
         assigned_by: { type: string }
         assigned_at: { type: string, format: date-time }
+        serial: { type: string, maxLength: 128, description: "Label serial recorded at assignment (HC-016), how the drive is named to a person; display only, absent for older assignments; redacted without storage.read" }
     LayoutCell:
       type: object
       required: [row, col, kind, label]

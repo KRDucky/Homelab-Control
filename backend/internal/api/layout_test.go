@@ -133,6 +133,11 @@ func TestLayoutAssignHappyPathIsManualAuditedAndRedacted(t *testing.T) {
 	if a == nil || a.Identity != layoutWWN || a.Provenance != "manual" || a.Confidence != "unverified" || a.AssignedBy != "full" {
 		t.Fatalf("%+v", got)
 	}
+	// HC-016: the label serial is recorded so a missing drive is still named
+	// by what is printed on it; the assignment stays keyed by the WWN.
+	if a.Serial != "SER-A" {
+		t.Fatalf("label serial not recorded: %+v", a)
+	}
 	log := h.audit.String()
 	if !strings.Contains(log, "layout.bay.assign") || !strings.Contains(log, "requested") || !strings.Contains(log, "applied") || strings.Contains(log, "5000000000000f01") {
 		t.Fatal("assignment audit missing or leaks identifier:", log)
@@ -366,7 +371,7 @@ func TestLayoutWritesRedactIdentitiesWithoutStorageRead(t *testing.T) {
 	}
 	noLeak := func(body string) {
 		t.Helper()
-		if strings.Contains(body, "5000000000000f01") {
+		if strings.Contains(body, "5000000000000f01") || strings.Contains(body, "SER-A") {
 			t.Fatalf("manage-only write leaked a stored identity: %s", body)
 		}
 	}

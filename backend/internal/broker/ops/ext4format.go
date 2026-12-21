@@ -85,10 +85,8 @@ type ext4FormatApplyArgs struct {
 }
 
 var (
-	ext4WWNValueRE  = regexp.MustCompile(`^(?:naa\.[0-9a-fA-F]{16}|0x[0-9a-fA-F]{16}|0x[0-9a-fA-F]{32}|[0-9a-fA-F]{16}|[0-9a-fA-F]{32})$`)
-	ext4UUIDValueRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	ext4SerialRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$`)
-	ext4PartSuffix  = regexp.MustCompile(`^-part[0-9]{1,3}$`)
+	ext4SerialRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$`)
+	ext4PartSuffix = regexp.MustCompile(`^-part[0-9]{1,3}$`)
 )
 
 func ext4FormatAuditArgs(raw json.RawMessage) string {
@@ -96,42 +94,42 @@ func ext4FormatAuditArgs(raw json.RawMessage) string {
 	if proto.DecodeArgs(raw, &a) != nil {
 		return "invalid args"
 	}
-	kind, _, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue)
+	kind, _, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue, a.ByID)
 	if err != nil {
 		return "invalid args"
 	}
 	return "kind=" + string(kind)
 }
 
-func canonicalExt4Identity(kind, value string) (storagecap.IdentityKind, string, error) {
+// canonicalExt4Identity validates the persist identity with the shared
+// storagecap rules (HC-016) and returns its canonical spelling, the same one
+// the storage inventory uses, so every spelling of one disk is one journal
+// target, lock and state digest. byID only says whether a bare WWN value is
+// the EUI an nvme-eui path names; ext4IdentityAgrees checks the path itself.
+func canonicalExt4Identity(kind, value, byID string) (storagecap.IdentityKind, string, error) {
 	k := storagecap.IdentityKind(kind)
 	if !k.Strongest() {
 		return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "persist identity must be wwn, nvme-uuid, or serial"}
 	}
-	switch k {
-	case storagecap.IdentityWWN:
-		if !ext4WWNValueRE.MatchString(value) {
-			return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "wwn identity is not a 16- or 32-digit hex value"}
-		}
-		value = strings.ToLower(value)
-	case storagecap.IdentityNVMeUUID:
-		if !ext4UUIDValueRE.MatchString(value) {
-			return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "nvme-uuid identity is not a UUID"}
-		}
-		value = strings.ToLower(value)
-	default:
-		if !ext4SerialRE.MatchString(value) {
-			return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "serial identity is not an acceptable disk serial"}
-		}
+	if k == storagecap.IdentitySerial && !ext4SerialRE.MatchString(value) {
+		return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "serial identity is not an acceptable disk serial"}
 	}
-	return k, value, nil
+	canonical, ok := storagecap.CanonicalIdentity(k, value, strings.HasPrefix(ext4ByIDBase(byID), "nvme-eui."))
+	if !ok {
+		msg := "wwn identity is not a world-wide name (a non-zero NAA type 2, 5 or 6, or EUI designator)"
+		if k == storagecap.IdentityNVMeUUID {
+			msg = "nvme-uuid identity is not a non-zero UUID"
+		}
+		return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: msg}
+	}
+	return k, canonical, nil
 }
 
 func ext4FormatRequest(a ext4FormatArgs) (storagecap.IdentityKind, string, error) {
 	if _, err := runner.RootArgv(runner.RootMkfsExt4, a.ByID); err != nil {
 		return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "by_id must be one /dev/disk/by-id path the ext4 format template accepts"}
 	}
-	kind, value, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue)
+	kind, value, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue, a.ByID)
 	if err != nil {
 		return "", "", err
 	}
@@ -147,18 +145,15 @@ func ext4FormatRequest(a ext4FormatArgs) (storagecap.IdentityKind, string, error
 // ext4IdentityAgrees requires the by-id basename to name the same disk as the
 // persist identity. A virtio path with some other disk's WWN is refused.
 func ext4IdentityAgrees(kind storagecap.IdentityKind, value, byID string) error {
-	base := filepath.Base(byID)
-	if i := strings.LastIndex(base, "-part"); i > 0 && ext4PartSuffix.MatchString(base[i:]) {
-		base = base[:i]
-	}
+	base := ext4ByIDBase(byID)
 	var ok bool
 	switch {
 	case strings.HasPrefix(base, "wwn-0x"):
-		ok = kind == storagecap.IdentityWWN && ext4WWNHex(value) == strings.ToLower(strings.TrimPrefix(base, "wwn-0x"))
+		ok = kind == storagecap.IdentityWWN && storagecap.WWNHex(value) == strings.ToLower(strings.TrimPrefix(base, "wwn-0x"))
 	case strings.HasPrefix(base, "nvme-eui."):
-		ok = kind == storagecap.IdentityWWN && ext4WWNHex(value) == strings.ToLower(strings.TrimPrefix(base, "nvme-eui."))
+		ok = kind == storagecap.IdentityWWN && value == "eui."+strings.ToLower(strings.TrimPrefix(base, "nvme-eui."))
 	case strings.HasPrefix(base, "nvme-uuid."):
-		ok = kind == storagecap.IdentityNVMeUUID && value == strings.ToLower(strings.TrimPrefix(base, "nvme-uuid."))
+		ok = kind == storagecap.IdentityNVMeUUID && value == "uuid."+strings.ToLower(strings.TrimPrefix(base, "nvme-uuid."))
 	case strings.HasPrefix(base, "ata-"), strings.HasPrefix(base, "scsi-"), strings.HasPrefix(base, "virtio-"):
 		rest := base[strings.IndexByte(base, '-')+1:]
 		ok = kind == storagecap.IdentitySerial && ext4SerialInName(rest, value)
@@ -169,10 +164,13 @@ func ext4IdentityAgrees(kind storagecap.IdentityKind, value, byID string) error 
 	return nil
 }
 
-func ext4WWNHex(value string) string {
-	value = strings.ToLower(value)
-	value = strings.TrimPrefix(value, "naa.")
-	return strings.TrimPrefix(value, "0x")
+// ext4ByIDBase is the by-id name without its directory and -partN suffix.
+func ext4ByIDBase(byID string) string {
+	base := filepath.Base(byID)
+	if i := strings.LastIndex(base, "-part"); i > 0 && ext4PartSuffix.MatchString(base[i:]) {
+		base = base[:i]
+	}
+	return base
 }
 
 func ext4SerialInName(rest, serial string) bool {
