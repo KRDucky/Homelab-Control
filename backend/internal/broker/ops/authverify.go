@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +39,10 @@ const (
 	AuthRefusedPassword = "password" // wrong password
 	AuthRefusedExpired  = "expired"  // locked, expired or must change password
 	AuthRefusedLimited  = "rate-limited"
+	// AuthRefusedCheck: the password was correct but the lock and expiry
+	// check could not run. An ordinary refusal: answering "unavailable" here
+	// would tell the caller the password was right.
+	AuthRefusedCheck = "expiry-check-failed"
 )
 
 // authMinDuration is the least time every auth.verify answer takes, so an
@@ -86,6 +91,28 @@ type rateWindow struct {
 	times  []time.Time
 }
 
+// refund removes the entry recorded at now, for a call that was refused by
+// another limit after this one allowed it.
+func (r *rateWindow) refund(now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for i := len(r.times) - 1; i >= 0; i-- {
+		if r.times[i].Equal(now) {
+			r.times = append(r.times[:i], r.times[i+1:]...)
+			return
+		}
+	}
+}
+
+func (u *userRateWindows) refund(user string, now time.Time) {
+	u.mu.Lock()
+	w := u.users[user]
+	u.mu.Unlock()
+	if w != nil {
+		w.refund(now)
+	}
+}
+
 func (r *rateWindow) allow(now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -124,7 +151,10 @@ func authVerify(ctx context.Context, env *Env, raw json.RawMessage) (any, error)
 	var a AuthVerifyArgs
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&a); err != nil || a.Password == "" || len(a.Password) > 511 {
+	// A NUL can never be part of a password unix_chkpwd reads; refusing it
+	// here, before the account check and the limits, keeps it from using up
+	// a limit or answering differently for administrator names.
+	if err := dec.Decode(&a); err != nil || a.Password == "" || len(a.Password) > 511 || strings.IndexByte(a.Password, 0) >= 0 {
 		return nil, &proto.Error{Code: proto.CodeBadRequest, Message: "a username and password are required"}
 	}
 	etc := env.EtcDir
@@ -137,7 +167,11 @@ func authVerify(ctx context.Context, env *Env, raw json.RawMessage) (any, error)
 		}
 		return AuthVerifyResult{Reason: AuthRefusedAccount}, nil
 	}
-	if !authUserLimit.allow(a.Username, start) || !authLimit.allow(start) {
+	if !authUserLimit.allow(a.Username, start) {
+		return AuthVerifyResult{Reason: AuthRefusedLimited}, nil
+	}
+	if !authLimit.allow(start) {
+		authUserLimit.refund(a.Username, start) // no check was made
 		return AuthVerifyResult{Reason: AuthRefusedLimited}, nil
 	}
 	run := env.Chkpwd
@@ -167,7 +201,7 @@ func authVerify(ctx context.Context, env *Env, raw json.RawMessage) (any, error)
 	}
 	code, err = run(ctx, runner.RootUnixChkpwdExpiry, nil, a.Username)
 	if err != nil {
-		return nil, &proto.Error{Code: proto.CodeUnavailable, Message: "the account could not be checked (unix_chkpwd)"}
+		return AuthVerifyResult{Reason: AuthRefusedCheck}, nil
 	}
 	if code != 0 {
 		return AuthVerifyResult{Reason: AuthRefusedExpired}, nil

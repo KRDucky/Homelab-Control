@@ -79,6 +79,14 @@ func (s *Server) handleStepUp(w http.ResponseWriter, r *http.Request, sess *auth
 		writeError(w, http.StatusTooManyRequests, "throttled", "Too many failed attempts; try again later.")
 		return
 	}
+	if strings.IndexByte(req.Password, 0) >= 0 {
+		// Never a real password (unix_chkpwd cannot read one): a wrong
+		// password, counted, and never sent to the broker.
+		s.throttle.Fail(sess.Username, ip)
+		s.auditLog("auth.step_up", sess.Username, r, "failure", "malformed")
+		writeError(w, http.StatusForbidden, "invalid_credentials", "The sudo password is not correct.")
+		return
+	}
 	release, ok := s.admitLogin(w)
 	if !ok {
 		return
@@ -90,6 +98,11 @@ func (s *Server) handleStepUp(w http.ResponseWriter, r *http.Request, sess *auth
 			return
 		}
 		s.throttle.Fail(sess.Username, ip)
+		if reason == auth.ReasonExpired {
+			writeError(w, http.StatusForbidden, "password_expired",
+				"Your password has expired or must be changed. Change it on the server with passwd, then try again.")
+			return
+		}
 		writeError(w, http.StatusForbidden, "invalid_credentials", "The sudo password is not correct.")
 		return
 	}

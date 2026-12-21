@@ -717,6 +717,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Ses
 		writeError(w, http.StatusTooManyRequests, "throttled", "too many failed attempts; try again later")
 		return
 	}
+	if strings.IndexByte(req.Password, 0) >= 0 {
+		// Never a real password (unix_chkpwd cannot read one): a wrong
+		// password, counted, and never sent to the broker, so it cannot use
+		// up the broker's limits or tell administrator names apart.
+		s.throttle.Fail(req.Username, ip)
+		s.auditLog("auth.login", req.Username, r, "failure", "malformed password")
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
+		return
+	}
 	release, ok := s.admitLogin(w)
 	if !ok {
 		return

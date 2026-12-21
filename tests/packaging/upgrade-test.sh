@@ -74,10 +74,11 @@ else
   check "new packaged hc-api.env offered as hc-api.env.dpkg-dist" "$(shipped_env "$new")" "$(sha256sum /etc/homelab-control/hc-api.env.dpkg-dist 2>/dev/null | cut -d' ' -f1)"
 fi
 systemctl daemon-reload
+upgraded_at=$(date '+%Y-%m-%d %H:%M:%S')
 systemctl restart homelab-control-broker.socket homelab-control.service
 wait_api
 check "service active after upgrade" active "$(systemctl is-active homelab-control.service)"
-check "removed -users-file flag ignored with a warning" 1 "$(journalctl -u homelab-control.service -o cat --no-pager | grep -c -- '-users-file is ignored' | awk '{print ($1>0)}')"
+check "removed -users-file flag ignored with a warning" 1 "$(journalctl -u homelab-control.service --since "$upgraded_at" -o cat --no-pager | grep -c -- '-users-file is ignored' | awk '{print ($1>0)}')"
 check "state directory 0700 homelab-control" "700 homelab-control" "$(stat -c '%a %U' /var/lib/homelab-control)"
 check "state database 0600 homelab-control" "600 homelab-control" "$(stat -c '%a %U' /var/lib/homelab-control/state.db)"
 check "old users file left in place (no longer read)" "$users_before" "$(sha256sum /etc/homelab-control/users.json | cut -d' ' -f1)"

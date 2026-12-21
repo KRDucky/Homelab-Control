@@ -186,3 +186,51 @@ func TestAuthVerifyAcceptsEnabledRoot(t *testing.T) {
 		t.Fatalf("%+v %v %+v", r, err, *calls)
 	}
 }
+
+// A NUL in the password is a bad request before the account check and the
+// limits: it never runs unix_chkpwd and never uses up a limit, for an
+// administrator name or any other (re-review finding 1).
+func TestAuthVerifyRefusesNULFirst(t *testing.T) {
+	env, calls := authEnv(t, 0, nil)
+	authLimit = &rateWindow{max: 1, window: time.Minute}
+	for _, user := range []string{"root", "alice", "nobody"} {
+		raw, _ := json.Marshal(AuthVerifyArgs{Username: user, Password: "a\x00b"})
+		if _, err := authVerify(context.Background(), env, raw); code(err) != proto.CodeBadRequest {
+			t.Fatalf("%s: %v", user, err)
+		}
+	}
+	if r, _ := verify(t, env, "alice", "correct horse"); !r.Accepted || len(*calls) != 2 {
+		t.Fatalf("NUL requests used the limit or ran unix_chkpwd: %+v calls=%d", r, len(*calls))
+	}
+}
+
+// After a correct password, a lock/expiry check that cannot run is an
+// ordinary refusal, never "unavailable" (which would confirm the password).
+func TestAuthVerifyExpiryCheckErrorIsARefusal(t *testing.T) {
+	env, _ := authEnv(t, 0, nil)
+	inner := env.Chkpwd
+	env.Chkpwd = func(ctx context.Context, tpl runner.RootTemplate, pw []byte, user string) (int, error) {
+		if tpl == runner.RootUnixChkpwdExpiry {
+			return 0, errors.New("exec failed")
+		}
+		return inner(ctx, tpl, pw, user)
+	}
+	r, err := verify(t, env, "alice", "correct horse")
+	if err != nil || r.Accepted || r.Reason != AuthRefusedCheck {
+		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+// A refusal by the broker-wide limit gives the per-account token back.
+func TestAuthVerifyGlobalRefusalRefundsUserToken(t *testing.T) {
+	env, _ := authEnv(t, 0, nil)
+	authUserLimit = &userRateWindows{max: 1, window: time.Minute, users: map[string]*rateWindow{}}
+	authLimit = &rateWindow{max: 0, window: time.Minute}
+	if r, _ := verify(t, env, "alice", "correct horse"); r.Reason != AuthRefusedLimited {
+		t.Fatalf("%+v", r)
+	}
+	authLimit = &rateWindow{max: 10, window: time.Minute}
+	if r, _ := verify(t, env, "alice", "correct horse"); !r.Accepted {
+		t.Fatalf("per-account token not refunded: %+v", r)
+	}
+}

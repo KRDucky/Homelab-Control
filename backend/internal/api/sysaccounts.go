@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -14,8 +15,9 @@ import (
 	"homelab-control/backend/internal/sysaccount"
 )
 
-// maxPasswordBytes is the longest password accepted, in bytes: one less than
-// unix_chkpwd's MAXPASS (512), which includes the NUL terminator.
+// maxPasswordBytes is the longest password accepted, in bytes. unix_chkpwd
+// reads at most MAXPASS (512) bytes including the NUL terminator; 511 stays
+// within that whichever way its buffer is sized (conservative).
 const maxPasswordBytes = 511
 
 // accountRecheck is how long a per-request account check is reused.
@@ -60,7 +62,15 @@ func (a *SystemAccounts) Authenticate(ctx context.Context, username, password st
 	var res authVerifyResult
 	args := map[string]string{"username": username, "password": password}
 	if err := a.broker.CallWithArgs(ctx, "auth.verify", args, proto.Actor{User: username}, &res); err != nil {
-		return auth.User{}, auth.ReasonUnavailable, false
+		// Only a broker that could not be reached or could not answer in
+		// time means the password was not checked. Any other broker error
+		// (a malformed request, for example) is an ordinary refusal, so no
+		// input can bypass the lockout by provoking an error.
+		var pe *proto.Error
+		if !errors.As(err, &pe) || pe.Code == proto.CodeUnavailable || pe.Code == proto.CodeBusy || pe.Code == proto.CodeTimeout {
+			return auth.User{}, auth.ReasonUnavailable, false
+		}
+		return auth.User{}, "broker-" + pe.Code, false
 	}
 	if !res.Accepted {
 		return auth.User{}, res.Reason, false

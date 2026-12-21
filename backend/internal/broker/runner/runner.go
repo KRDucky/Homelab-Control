@@ -912,9 +912,9 @@ func (x *Root) RunStdin(ctx context.Context, t RootTemplate, stdin []byte, targe
 	return x.run(ctx, t, stdin, targets...)
 }
 
-// maxPasswordBytes is one less than MAXPASS (512), the buffer unix_chkpwd
-// reads into: it needs room for the NUL terminator, so a 512-byte password
-// would be read as no password (independent review).
+// maxPasswordBytes keeps the password and its NUL terminator within
+// unix_chkpwd's MAXPASS (512) bytes whichever way its buffer is sized
+// (conservative; independent review).
 const maxPasswordBytes = 511
 
 // RunPassword runs unix_chkpwd.verify for user with password on stdin,

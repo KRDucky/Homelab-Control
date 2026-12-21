@@ -26,15 +26,15 @@ window and rules; only the password check changes.
      counts (`usermod -aG sudo`, the Ubuntu installer), not a primary group: a primary group is
      usually the user's private group (found by the e2e test with an account named `admin`),
    - has a correct, unlocked, unexpired password.
-   Such an account is an administrator and receives every scope.
+   Such an account is an administrator and receives every scope. Scopes stay as the server-side
+   route contract and for tests; there is no per-user scope list any more.
 
    **root:** the account named `root` (UID 0, login shell) may also sign in, but only while the root
    account is enabled. A locked root (Ubuntu's default, `!` or `*` in shadow) fails the password
    check. The default administrator is an ordinary sudo account; a root sign-in is flagged in the
    session (`root_account`), the UI shows a standing warning, and the audit log records it. Other
    UID-0 names (such as `toor`) are refused. Owner, 2026-12-21: "only if the root account is enabled
-   (like on debian) can logging in as root work but is warned against if someone does". Scopes stay as the server-side
-   route contract and for tests; there is no per-user scope list any more.
+   (like on debian) can logging in as root work but is warned against if someone does".
 2. **How the password is checked:** a new broker operation `auth.verify` (root-exec) runs the
    distribution's own PAM helper `unix_chkpwd` (package `libpam-modules-bin`, priority required on
    Debian and Ubuntu) twice through closed root templates: `unix_chkpwd <user> nonull` with the
@@ -42,7 +42,8 @@ window and rules; only the password check changes.
    independently of hc-api, and answers only "accepted" or "refused". The op has a 10 s timeout, a
    600 ms minimum answer time and its own admission class (2 at a time; hc-api admits 2 sign-ins at
    once to match). After the cheap account check, password checks are limited to 20 a minute per
-   account and 60 a minute broker-wide, so names that are not administrators use up neither limit. Go stays standard-library only; there is no cgo PAM binding.
+   account and 60 a minute broker-wide, so names that are not administrators use up neither limit.
+   Go stays standard-library only; there is no cgo PAM binding.
 3. **Sudo-password step-up:** the existing step-up (`POST /api/v1/auth/step-up`, ADR 0011 §3) calls
    the same `auth.verify`. The UI asks for "your sudo password". With the Debian/Ubuntu sudoers
    default that is the account password, and the account must still be an administrator.
@@ -94,8 +95,17 @@ window and rules; only the password check changes.
   account of the same name. `-users-file` and `-oidc-config` are accepted and ignored with a log
   warning so an edited `hc-api.env` still starts.
 - **Answers that are not wrong passwords:** broker unavailable, busy or rate-limited answers 503
-  and does not count toward the lockout; an expired password (after the correct password) says so.
-- **Passwords:** at most 511 bytes (unix_chkpwd's buffer holds 512 with the terminator).
+  and does not count toward the lockout; an expired password (after the correct password) says so,
+  at sign-in and at the sudo password prompt.
+- **Passwords:** at most 511 bytes, which with the NUL terminator stays within `unix_chkpwd`'s
+  MAXPASS of 512 (conservative). A password containing NUL is a counted wrong password and never
+  reaches the broker; the broker refuses it too, before the account check and its limits.
+- **Expired-password hint:** `password_expired` is answered only after the correct password, so it
+  confirms that password for an expired account. Accepted: the attempt is still counted, and the
+  person needs the hint to recover.
+- **Unchecked answers:** only an unreachable, busy or timed-out broker answers 503 uncounted. Any
+  other broker error, and a lock/expiry check that fails after a correct password, is an ordinary
+  counted refusal, so no input can provoke an uncounted answer or tell administrator names apart.
 
 ## Acceptance criteria (from docs/security/PAM-AUTH-DEFERRED.md, adapted)
 1. An account outside `sudo` is refused with the correct password; inside, it logs in with

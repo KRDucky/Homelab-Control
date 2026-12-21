@@ -274,7 +274,9 @@ export function ServiceActionDialog({
             ? 'Too many failed attempts; try again later.'
             : err instanceof ApiError && err.status === 503
               ? 'The password could not be checked right now. Try again in a few seconds.'
-              : 'The sudo password is not correct.',
+              : err instanceof ApiError && err.code === 'password_expired'
+                ? err.message
+                : 'The sudo password is not correct.',
         );
         pwRef.current?.focus();
         return;

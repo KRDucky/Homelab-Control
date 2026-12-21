@@ -107,3 +107,23 @@ func TestSystemAccountsLookupFollowsGroup(t *testing.T) {
 		t.Fatal("removed admin still accepted")
 	}
 }
+
+// Only an unreachable, busy or timed-out broker means "not checked" (503,
+// not counted). Any other broker error is an ordinary refusal, so no input
+// can provoke an uncounted answer (re-review finding 1).
+func TestSystemAccountsBrokerErrorClasses(t *testing.T) {
+	etc := writeEtc(t, "sudo:x:27:alice\n")
+	for err, unchecked := range map[error]bool{
+		errors.New("dial"):                        true,
+		&proto.Error{Code: proto.CodeUnavailable}: true,
+		&proto.Error{Code: proto.CodeBusy}:        true,
+		&proto.Error{Code: proto.CodeTimeout}:     true,
+		&proto.Error{Code: proto.CodeBadRequest}:  false,
+		&proto.Error{Code: proto.CodeInternal}:    false,
+	} {
+		_, reason, ok := NewSystemAccounts(&verifyBroker{err: err}, etc).Authenticate(context.Background(), "alice", "pw")
+		if ok || auth.NotChecked(reason) != unchecked {
+			t.Errorf("%v: reason %q ok=%v", err, reason, ok)
+		}
+	}
+}

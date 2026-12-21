@@ -342,3 +342,20 @@ func TestLoginRefusalsThatAreNotWrongPasswords(t *testing.T) {
 		t.Fatalf("expired: %d %s", rr.Code, rr.Body)
 	}
 }
+
+// A NUL in the password is a counted wrong password, answered like any other
+// and never sent on (re-review finding 1): even with the broker reporting
+// unavailable it is 401, and five of them lock the account and address.
+func TestLoginNULPasswordIsACountedFailure(t *testing.T) {
+	h := newHarness(t)
+	h.users.Refuse = auth.ReasonUnavailable
+	for i := 0; i < 5; i++ {
+		if rr := h.login("reader", "reader\x00password"); rr.Code != http.StatusUnauthorized || !strings.Contains(rr.Body.String(), "invalid_credentials") {
+			t.Fatalf("NUL %d: %d %s", i, rr.Code, rr.Body)
+		}
+	}
+	h.users.Refuse = ""
+	if rr := h.login("reader", "reader-password-123"); rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("NUL attempts not counted: %d", rr.Code)
+	}
+}
