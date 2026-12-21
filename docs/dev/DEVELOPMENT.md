@@ -121,6 +121,12 @@ or a local TLS reverse proxy with `-behind-tls-proxy -allowed-origins https://yo
   (plan/apply pair, plan tokens, locks, journal, `root-exec` templates); the step-by-step checklist
   is [`BROKER-WRITE-OPERATIONS.md`](BROKER-WRITE-OPERATIONS.md).
 - Every API route must be in `schemas/openapi/homelab-control.v1.yaml` with its scope (contract test).
+  Check both the wrapper and handler for CSRF checks, including audited GETs. Declare
+  `session` and `csrf` together in one security requirement when both are required.
+  Separate requirements allow either credential. Reference the shared `Origin` header
+  for non-GET operations, including login. Quote descriptions containing commas in
+  inline YAML mappings. Run `python3 -m unittest tests.release.test_openapi` with the
+  existing CI PyYAML tooling alongside the Go route guard.
 - UI: no inline styles/scripts (CSP), no raw HTML rendering (lint enforces), no fabricated values —
   show "Unknown"/"Unavailable" with the data source.
 

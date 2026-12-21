@@ -7,12 +7,20 @@ info:
   title: Homelab Control API
   version: 1.1.0-m1
   description: >
-    Versioned management API. M0 exposes authentication and a read-only host overview only.
-    All non-GET requests require an Origin header matching the server and the session's
-    X-CSRF-Token. Every endpoint except /health, /auth/login and /auth/oidc* requires a session cookie.
+    Versioned management API. Operations require a session cookie unless marked public.
+    POST, PUT and DELETE requests require an allowed Origin, including login. Login creates
+    the session and needs no CSRF token. Send the session's X-CSRF-Token on every other
+    non-GET operation and on GET operations declaring csrf. Browsers supply Origin automatically.
 servers:
   - url: /api/v1
 components:
+  parameters:
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      description: Same scheme and host as the server or an explicitly allowed origin. Missing and null origins are rejected.
+      schema: { type: string }
   securitySchemes:
     session:
       type: apiKey
@@ -172,7 +180,7 @@ components:
       type: object
       required: [report, commands, risk, step_up_required, confirm_serial, consequences]
       properties:
-        report: { type: object, description: The plan from POST /storage/replace/plan, recomputed by the helper. }
+        report: { type: object, description: 'The plan from POST /storage/replace/plan, recomputed by the helper.' }
         commands: { type: array, items: { type: array, items: { type: string } } }
         refused: { type: string }
         risk: { type: string, enum: [destructive] }
@@ -341,7 +349,7 @@ components:
               size_bytes: { type: integer, minimum: 0 }
               cache_mode: { type: string }
               cache_policy: { type: string }
-              devices: { type: string, description: Display evidence only, never an executable target }
+              devices: { type: string, description: 'Display evidence only, never an executable target' }
               metadata_devices: { type: string }
     StorageLVMPhysicalVolume:
       type: object
@@ -1234,9 +1242,9 @@ components:
                       createPolicy: { type: string }
                       actionPolicy: { type: string }
                       searchPolicy: { type: string }
-                      minFreeSpace: { type: string, description: Bytes, as mergerfs reports it }
+                      minFreeSpace: { type: string, description: 'Bytes, as mergerfs reports it' }
                       moveOnENOSPC: { type: string }
-                  runtimeReason: { type: string, description: Why runtime is absent (control file unreadable, for example without allow_other; timeout; unparsable). }
+                  runtimeReason: { type: string, description: 'Why runtime is absent (control file unreadable, for example without allow_other; timeout; unparsable).' }
                   options: { type: array, items: { type: string } }
                   usage:
                     type: array
@@ -1898,8 +1906,8 @@ components:
                 required: [name, level, state, memberCount]
                 additionalProperties: false
                 properties:
-                  name: { type: string, maxLength: 32, description: Kernel array name as printed, e.g. md0 }
-                  level: { type: string, maxLength: 32, description: RAID level as printed (e.g. raid1); empty when the line prints none, e.g. an inactive array }
+                  name: { type: string, maxLength: 32, description: 'Kernel array name as printed, e.g. md0' }
+                  level: { type: string, maxLength: 32, description: 'RAID level as printed (e.g. raid1); empty when the line prints none, e.g. an inactive array' }
                   state: { type: string, description: "State as printed: active or inactive, optionally followed by (read-only) or (auto-read-only)" }
                   memberCount: { type: [integer, "null"], description: Number of component entries listed on the array line; null when the line lists none. Not a health verdict. }
         status:
@@ -2019,7 +2027,7 @@ components:
           properties:
             available: { type: boolean, description: "False when the mount table (/proc/self/mountinfo) could not be read; filesystems is then empty and reason says why." }
             reason: { type: string }
-            truncated: { type: boolean, description: An f2fs mount record could not be used, or more than 32 filesystems were mounted. }
+            truncated: { type: boolean, description: 'An f2fs mount record could not be used, or more than 32 filesystems were mounted.' }
             skipped: { type: array, items: { $ref: '#/components/schemas/StorageSkippedMount' } }
             filesystems:
               type: array
@@ -2028,7 +2036,7 @@ components:
                 type: object
                 required: [name, mounts, features]
                 properties:
-                  name: { type: string, description: Kernel disk name (vdb, dm-0) }
+                  name: { type: string, description: 'Kernel disk name (vdb, dm-0)' }
                   mounts: { type: array, items: { type: string } }
                   features: { type: array, items: { type: string } }
                   encoding: { type: string }
@@ -2135,7 +2143,7 @@ components:
         mode: { type: string, enum: [rootful, rootless] }
         uid: { type: integer, description: Owning account of a rootless daemon }
         reachable: { type: boolean }
-        reason: { type: string, description: Why the endpoint is unreachable, or a mode mismatch warning }
+        reason: { type: string, description: 'Why the endpoint is unreachable, or a mode mismatch warning' }
         engine:
           type: object
           required: [version, apiVersion, os, arch, rootless]
@@ -2305,7 +2313,7 @@ components:
             proxyNetworks: { type: array, items: { type: string } }
         hostTimezone: { type: string }
         distro: { type: string }
-        installPackages: { type: array, items: { type: string }, description: Distribution packages that would provide missing components (shown, never installed here) }
+        installPackages: { type: array, items: { type: string }, description: 'Distribution packages that would provide missing components (shown, never installed here)' }
         containersScanned: { type: integer }
     ComposeFile:
       type: object
@@ -2338,7 +2346,7 @@ components:
             ownerAtAdoption: { type: string }
             current: { type: boolean, description: Every file still matches the recorded hash }
             changed: { type: array, items: { type: string } }
-        writable: { type: boolean, description: HomeControl's own project, or adopted with unchanged files }
+        writable: { type: boolean, description: 'HomeControl''s own project, or adopted with unchanged files' }
         writeBlock: { type: string, description: Why writes are refused }
     ComposeSourceView:
       type: object
@@ -2386,7 +2394,7 @@ components:
         action: { type: string, enum: [up, down, restart, stop, start, pull, recreate, down-volumes, adopt, edit] }
         service: { type: string }
         risk: { type: string, enum: [reversible, disruptive, destructive] }
-        commands: { type: array, items: { type: array, items: { type: string } }, description: The exact docker compose argv (the socket is passed in the environment, not shown) }
+        commands: { type: array, items: { type: array, items: { type: string } }, description: 'The exact docker compose argv (the socket is passed in the environment, not shown)' }
         consequences: { type: array, items: { type: string } }
         volumes: { type: array, items: { type: string }, description: "destroy: every named volume that is deleted" }
         confirmText: { type: string, description: "destroy: the text to type (the project name)" }
@@ -2412,7 +2420,7 @@ components:
       properties:
         project: { $ref: '#/components/schemas/ComposeProject' }
         review: { $ref: '#/components/schemas/ComposeReview' }
-        refused: { type: string, description: Why no token was issued (not owned and not adopted, files changed since adoption, invalid compose, stale base hash, ...) }
+        refused: { type: string, description: 'Why no token was issued (not owned and not adopted, files changed since adoption, invalid compose, stale base hash, ...)' }
         conflict: { type: boolean, description: "The base hash or the project changed; reload and try again" }
         risk: { type: string, enum: [reversible, disruptive, destructive] }
         step_up_required: { type: boolean }
@@ -2611,9 +2619,9 @@ components:
               activeState: { type: string }
               enabled: { type: string }
               role: { type: string, enum: [active, installed, absent] }
-        firewalld: { type: object, description: Permanent zones (/etc overrides /usr/lib), default zone, rich rules as text. }
-        ufw: { type: object, description: ufw.conf, /etc/default/ufw policies and user rule tuples. }
-        nftables: { type: object, description: Summary of the saved nft script (tables, chains, hook, policy, rule lines); includes are listed, not followed. }
+        firewalld: { type: object, description: 'Permanent zones (/etc overrides /usr/lib), default zone, rich rules as text.' }
+        ufw: { type: object, description: 'ufw.conf, /etc/default/ufw policies and user rule tuples.' }
+        nftables: { type: object, description: 'Summary of the saved nft script (tables, chains, hook, policy, rule lines); includes are listed, not followed.' }
         iptables: { type: object, description: Saved iptables-save files (rules.v4/v6 or /etc/sysconfig). }
         live:
           type: object
@@ -2627,7 +2635,7 @@ components:
           required: [available, source, tables, rules, text, truncated, errors]
           properties:
             available: { type: boolean }
-            reason: { type: string, description: Why available is false (helper not enabled, nft missing, nft failed). }
+            reason: { type: string, description: 'Why available is false (helper not enabled, nft missing, nft failed).' }
             source: { type: string }
             nftVersion: { type: string }
             rules: { type: integer, description: Number of rules in the whole ruleset. }
@@ -2859,6 +2867,8 @@ paths:
         '503': { description: Helper unconfigured or audit unavailable }
   /networking/reverse-proxy/traefik/labels:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Read-only Traefik labels; no configuration is applied
       x-required-scope: networking.proxy.read
       security: [{ session: [], csrf: [] }]
@@ -2888,12 +2898,14 @@ paths:
       security: [{ session: [], csrf: [] }]
       description: Requires CSRF, allowed Origin when present, audit and configured Traefik integration. Default disabled. Uses an explicitly configured authenticated Unix metadata broker or an opt-in loopback development fixture. The broker is independently authorized by peer identity and service token; no raw Docker socket is granted to CORE. Source paths are never inferred from labels. Catalog does not require the Traefik helper. Includes detected Traefik instance and setupAvailable. Discovery failures are safe 503 responses. No mutation methods exist.
       responses:
-        '200': { description: Catalog with internal TCP ports, networks, safe routing labels, Traefik instance detection, and setupAvailable when easy-setup is configured and no Traefik is present }
+        '200': { description: 'Catalog with internal TCP ports, networks, safe routing labels, Traefik instance detection, and setupAvailable when easy-setup is configured and no Traefik is present' }
         '401': { description: Session required }
         '403': { description: Missing scope or invalid CSRF/Origin }
         '503': { description: Discovery disabled or audit unavailable }
   /networking/reverse-proxy/traefik/compose-preview:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Validated labels and network patch proposal; never applies changes
       x-required-scope: networking.proxy.read
       security: [{ session: [], csrf: [] }]
@@ -2912,7 +2924,7 @@ paths:
                 network: { type: string }
                 model: { $ref: '#/components/schemas/TraefikModel' }
       responses:
-        '200': { description: Backend-validated summary, existing and proposed routing labels/networks, key changes, warnings and blockers; applyAvailable is true only when a Traefik dynamic directory is configured and file-apply blockers are clear; labelApplyAvailable is true when an allowlisted Compose file matches, its override file is absent or managed by Homelab Control, and the Docker provider is enabled }
+        '200': { description: 'Backend-validated summary, existing and proposed routing labels/networks, key changes, warnings and blockers; applyAvailable is true only when a Traefik dynamic directory is configured and file-apply blockers are clear; labelApplyAvailable is true when an allowlisted Compose file matches, its override file is absent or managed by Homelab Control, and the Docker provider is enabled' }
         '400': { description: Invalid model or unknown service/network/resolver }
         '401': { description: Session required }
         '403': { description: Missing either scope or invalid CSRF/Origin }
@@ -2921,6 +2933,8 @@ paths:
         '503': { description: Discovery or audit unavailable }
   /networking/reverse-proxy/traefik/file-apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Write CORE-generated file-provider YAML into the administrator Traefik dynamic directory
       x-required-scope: networking.proxy.apply
       security: [{ session: [], csrf: [] }]
@@ -2942,13 +2956,15 @@ paths:
         '200': { description: wrote filename; applyAvailable true }
         '400': { description: Invalid model or unknown service/network/resolver }
         '401': { description: Session required }
-        '403': { description: Missing apply or compose scope, or invalid CSRF/Origin }
+        '403': { description: 'Missing apply or compose scope, or invalid CSRF/Origin' }
         '409': { description: Preview blockers prevent the write }
         '415': { description: JSON required }
         '502': { description: Inventory unavailable }
-        '503': { description: Dynamic directory, discovery, or audit unavailable }
+        '503': { description: 'Dynamic directory, discovery, or audit unavailable' }
   /networking/reverse-proxy/traefik/compose-apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Write Safe Traefik labels into the selected application's Compose override file
       x-required-scope: networking.proxy.apply
       security: [{ session: [], csrf: [] }]
@@ -2967,16 +2983,18 @@ paths:
                 network: { type: string }
                 model: { $ref: '#/components/schemas/TraefikModel' }
       responses:
-        '200': { description: wrote filename, added key count, labelApplyAvailable true, recreated false }
+        '200': { description: 'wrote filename, added key count, labelApplyAvailable true, recreated false' }
         '400': { description: Invalid model or unknown service/network/resolver }
         '401': { description: Session required }
-        '403': { description: Missing apply or compose scope, or invalid CSRF/Origin }
+        '403': { description: 'Missing apply or compose scope, or invalid CSRF/Origin' }
         '409': { description: 'Preview blockers, missing compose file, an unmanaged Compose override file, label conflict, or unsupported labels form' }
         '415': { description: JSON required }
         '502': { description: Inventory unavailable }
-        '503': { description: Compose apply directory, discovery, or audit unavailable }
+        '503': { description: 'Compose apply directory, discovery, or audit unavailable' }
   /networking/reverse-proxy/traefik/setup:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Write official Traefik compose when no Traefik container is present
       x-required-scope: networking.proxy.apply
       security: [{ session: [], csrf: [] }]
@@ -2989,15 +3007,17 @@ paths:
               type: object
               additionalProperties: false
       responses:
-        '200': { description: wrote filenames, started false, httpPort 8880 }
+        '200': { description: 'wrote filenames, started false, httpPort 8880' }
         '400': { description: Body is not an empty JSON object }
         '401': { description: Session required }
-        '403': { description: Missing apply or compose scope, or invalid CSRF/Origin }
+        '403': { description: 'Missing apply or compose scope, or invalid CSRF/Origin' }
         '409': { description: An official Traefik container is already present }
         '415': { description: JSON required }
-        '503': { description: Setup directory, discovery, or audit unavailable }
+        '503': { description: 'Setup directory, discovery, or audit unavailable' }
   /networking/reverse-proxy/traefik/platform-preview:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Platform-native routing preview (Compose labels or Kubernetes resources); never applies changes
       x-required-scope: networking.proxy.read
       security: [{ session: [], csrf: [] }]
@@ -3020,14 +3040,14 @@ paths:
                 confirmUnverifiedPort: { type: boolean, default: false }
                 model: { $ref: '#/components/schemas/TraefikModel' }
       responses:
-        '200': { description: Preview with platform identity, native workload/Service references, compose proposal or manifests, warnings, blockers and validation items; applyAvailable and deployable are false }
-        '400': { description: Invalid request, unsupported target or unknown selection }
+        '200': { description: 'Preview with platform identity, native workload/Service references, compose proposal or manifests, warnings, blockers and validation items; applyAvailable and deployable are false' }
+        '400': { description: 'Invalid request, unsupported target or unknown selection' }
         '401': { description: Session required }
         '403': { description: Missing scope or invalid CSRF/Origin }
-        '404': { description: Unknown or unauthorized platform, or networking module disabled }
+        '404': { description: 'Unknown or unauthorized platform, or networking module disabled' }
         '415': { description: JSON required }
         '502': { description: Traefik inventory unavailable; conflict checks fail closed }
-        '503': { description: No registry, platform metadata or audit unavailable }
+        '503': { description: 'No registry, platform metadata or audit unavailable' }
   /platforms:
     get:
       summary: Administrator-registered container platforms visible to the caller
@@ -3049,7 +3069,7 @@ paths:
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9-]{1,39}$' } }
       responses:
-        '200': { description: Platform view and normalized inventory (workloads, Services, networks/namespaces, routing providers, capabilities) }
+        '200': { description: 'Platform view and normalized inventory (workloads, Services, networks/namespaces, routing providers, capabilities)' }
         '400': { description: Query parameters unsupported }
         '401': { description: Session required }
         '403': { description: Missing scope or invalid CSRF/Origin }
@@ -3062,13 +3082,15 @@ paths:
       security: [{ session: [], csrf: [] }]
       description: Lists the built-in profiles (UMASK and group roles only; never host UIDs/GIDs), the identity modes (image, inherit, custom) and the host group names treated as privileged. Requires at least one registered platform. Read-only; audited.
       responses:
-        '200': { description: Profiles, modes and privileged group names }
+        '200': { description: 'Profiles, modes and privileged group names' }
         '400': { description: Query parameters unsupported }
         '401': { description: Session required }
         '403': { description: Missing scope or invalid CSRF/Origin }
         '503': { description: No platform registered or audit unavailable }
   /containers/identity/preview:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Resolve and preview PUID/PGID, UMASK and supplemental groups for one platform (never applies)
       x-required-scope: platforms.read
       security: [{ session: [], csrf: [] }]
@@ -3091,13 +3113,13 @@ paths:
                 acknowledgePrivilegedGroups: { type: array, maxItems: 32, items: { type: integer, minimum: 0, maximum: 4294967294 } }
                 workload: { type: string, maxLength: 512, description: Optional server-issued workload reference key from this platform's inventory }
       responses:
-        '200': { description: Platform view, resolved identity preview and validated runtime declaration }
-        '400': { description: Invalid request or runtime declaration, or unknown workload }
+        '200': { description: 'Platform view, resolved identity preview and validated runtime declaration' }
+        '400': { description: 'Invalid request or runtime declaration, or unknown workload' }
         '401': { description: Session required }
         '403': { description: Missing scope or invalid CSRF/Origin }
         '404': { description: Unknown or unauthorized platform }
         '415': { description: Expected application/json }
-        '503': { description: No platform registered, platform metadata or audit unavailable }
+        '503': { description: 'No platform registered, platform metadata or audit unavailable' }
   /health:
     get:
       summary: Liveness (public, no host data)
@@ -3106,6 +3128,8 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { status: { const: ok }, api: { const: v1 } } } } } }
   /auth/login:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Create a session
       security: []
       requestBody:
@@ -3152,6 +3176,8 @@ paths:
         '404': { description: Single sign-on is not configured, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /auth/logout:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Destroy the current session
       security: [{ session: [], csrf: [] }]
       responses:
@@ -3176,8 +3202,9 @@ paths:
   /auth/sessions/{id}/revoke:
     post:
       summary: End one of the caller's own sessions (requires Origin and X-CSRF-Token)
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[0-9a-f]{64}$' }, description: 'Session id from GET /auth/sessions (SHA-256 of the cookie value)' }
       responses:
         '204': { description: 'Revoked; when it was the current session the cookie is cleared' }
@@ -3229,8 +3256,10 @@ paths:
         '503': { description: Host settings cannot be observed, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /host/settings/preview:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Preview hostname and time zone changes. Never changes the host: no plan token and no broker write. host.settings.preview never authorizes plan or apply. Omitted fields are not requested; an empty pretty_hostname previews removing it.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: host.settings.preview
       requestBody:
         required: true
@@ -3247,13 +3276,15 @@ paths:
         '200': { description: 'Preview (valid tells whether every requested value is acceptable)', content: { application/json: { schema: { $ref: '#/components/schemas/HostSettingsPreview' } } } }
         '400': { description: Invalid JSON or no field requested, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: No session, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing scope, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing scope, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Host settings cannot be observed, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /host/settings/plan:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Review setting the static host name, pretty host name and/or time zone (broker op host.settings.plan): observed hostnamectl/timedatectl values, reversible risk, TLS/mDNS//etc/hosts warning and a single-use plan token. Nothing is changed. host.settings.preview never authorizes this.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: host.settings.apply
       requestBody:
         required: true
@@ -3268,16 +3299,18 @@ paths:
                 timezone: { type: string, maxLength: 128 }
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HostSettingsPlan' } } } }
-        '400': { description: Invalid JSON, no field requested, invalid values, unknown time zone, or nothing would change, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid JSON, no field requested, invalid values, unknown time zone, or nothing would change', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: No session, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing scope host.settings.apply, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing scope host.settings.apply, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'busy: another host-settings operation is in progress', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Broker, hostnamectl/timedatectl or the operation journal unavailable, or the review could not be audited (no token issued)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /host/settings/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Execute a reviewed hostname/timezone change with its plan token (broker op host.settings.apply). Confirmation is required; password re-entry is not (reversible). The result is verified by reading hostnamectl/timedatectl back, not the kernel hostname seen by hc-api (ProtectHostname=yes). There is no rollback.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: host.settings.apply
       requestBody:
         required: true
@@ -3294,13 +3327,13 @@ paths:
                 token: { type: string, description: Single-use plan token from POST /host/settings/plan }
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/HostSettingsOutcome' } } } }
-        '400': { description: Invalid JSON, no field requested, or malformed token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid JSON, no field requested, or malformed token', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: No session, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing scope host.settings.apply, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing scope host.settings.apply, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'conflict: host settings changed since review; or busy', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: 'outcome_unknown: the privileged helper did not return a result', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or journal unavailable, or the apply could not be audited (nothing executed), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or journal unavailable, or the apply could not be audited (nothing executed)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /capabilities:
     get:
       summary: What this server can show this user right now (drives navigation)
@@ -3338,16 +3371,17 @@ paths:
   /services/units/{unit}/plan:
     post:
       summary: 'Review start, stop or restart of one .service unit (broker op services.unit.plan): policy check, observed state, risk class and a single-use plan token. Nothing is changed.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: services.operate
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: unit, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9:_.@-]{0,99}\.service$' } }
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [action], properties: { action: { type: string, enum: [start, stop, restart] } } } } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ServicePlan' } } } }
-        '400': { description: Invalid unit, action or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid unit, action or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing scope, CSRF/Origin rejected, or policy_denied (protected unit, alias or dependency; RefuseManualStart/Stop)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: systemd does not know the unit, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'busy: another operation on the unit is in progress', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -3355,16 +3389,17 @@ paths:
   /services/units/{unit}/apply:
     post:
       summary: 'Execute a reviewed operation with its plan token (broker op services.unit.apply). Stop and restart need a password re-entry within 5 minutes (step_up_required). The result is verified by reading the unit state back; there is no rollback.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: services.operate
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: unit, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9:_.@-]{0,99}\.service$' } }
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [action, token], properties: { action: { type: string, enum: [start, stop, restart] }, token: { type: string, maxLength: 2048 } } } } }
       responses:
         '200': { description: 'Executed; the outcome (succeeded, failed or uncertain) is the observed one', content: { application/json: { schema: { $ref: '#/components/schemas/ServiceOutcome' } } } }
-        '400': { description: Invalid unit, action, token or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid unit, action, token or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing scope, CSRF/Origin rejected, step_up_required, or policy_denied', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'plan_invalid (expired, used or not bound to this request), conflict (the unit changed since the review; nothing done) or busy', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: 'outcome_unknown: the broker returned no result (connection lost or timed out); the operation may or may not have run', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -3416,16 +3451,17 @@ paths:
   /services/units/{unit}/enablement/plan:
     post:
       summary: 'Review enabling or disabling one .service unit at boot (broker op services.enablement.plan). Does not start or stop it and never reloads systemd. Returns the links, consequences, risk (disruptive) and a single-use plan token. Nothing is changed.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: services.configure
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: unit, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9:_.-]{0,99}\\.service$' } }
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [action], properties: { action: { type: string, enum: [enable, disable] } } } } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/EnablementPlan' } } } }
-        '400': { description: Invalid unit, action or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid unit, action or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing scope, CSRF/Origin rejected, or policy_denied (protected unit, alias or WantedBy target; unsupported state or [Install] construct)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: systemd does not know the unit, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'busy or conflict', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -3433,24 +3469,27 @@ paths:
   /services/units/{unit}/enablement/apply:
     post:
       summary: 'Execute a reviewed boot-time enable/disable with its plan token (broker op services.enablement.apply): `systemctl --no-reload enable|disable`, never --now. Always needs a password re-entry within 5 minutes. Verified independently (is-enabled and the links); no rollback.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: services.configure
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: unit, in: path, required: true, schema: { type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9:_.-]{0,99}\\.service$' } }
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [action, token], properties: { action: { type: string, enum: [enable, disable] }, token: { type: string, maxLength: 2048 } } } } }
       responses:
         '200': { description: 'Executed; the outcome is the observed one', content: { application/json: { schema: { $ref: '#/components/schemas/EnablementOutcome' } } } }
-        '400': { description: Invalid unit, action, token or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid unit, action, token or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing scope, CSRF/Origin rejected, step_up_required, or policy_denied', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'plan_invalid, conflict (the unit or its unit files changed; nothing done) or busy', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: 'outcome_unknown: no result from the broker; the change may or may not have been made', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Broker unavailable, the journal could not be written or the request could not be audited (nothing executed)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /services/systemctl/plan:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Review one closed systemctl verb (broker op services.systemctl.plan). Nothing is changed. Needs services.systemctl, which services.operate and services.configure do not imply. Drop-in content is not returned.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: services.systemctl
       requestBody:
         required: true
@@ -3468,14 +3507,16 @@ paths:
                 content: { type: string, maxLength: 32768 }
       responses:
         '200': { description: 'Review and a single-use plan token. The host is unchanged.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '400': { description: Invalid verb, unit, drop-in or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid verb, unit, drop-in or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing scope, CSRF/Origin rejected, or policy_denied', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: busy, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Broker unavailable, or the review could not be audited', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /services/systemctl/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Execute a reviewed systemctl verb (broker op services.systemctl.apply). One fixed template, never a shell. File-level verbs do not reload systemd. Host power may drop the connection. Always needs a password re-entry within 5 minutes.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: services.systemctl
       requestBody:
         required: true
@@ -3494,15 +3535,17 @@ paths:
                 token: { type: string, maxLength: 2048 }
       responses:
         '200': { description: 'Executed. The outcome is systemctl exit status, not a second read of unit state.', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '400': { description: Invalid verb, unit, token or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid verb, unit, token or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing scope, CSRF/Origin rejected, step_up_required, or policy_denied', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'plan_invalid, conflict, or busy', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: 'outcome_unknown: no result from the broker; the change may or may not have been made', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Broker unavailable, or the request could not be audited (nothing executed)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /auth/step-up:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Re-enter the password of the signed-in user (D-3). Valid 5 minutes for this session only; failures count toward login throttling. The password never reaches the broker or the audit log.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [password], properties: { password: { type: string, maxLength: 1024 } } } } }
@@ -3527,7 +3570,7 @@ paths:
         Host paths are never returned. Missing, empty or unsafe config yields browse_available false.
         Identifier-bearing GET: Origin and X-CSRF-Token are required (same bar as /storage/layout).
         Audit records root counts only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3552,7 +3595,7 @@ paths:
                         id: { type: string }
                         label: { type: string }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /files/entries:
     get:
       summary: List directory entries under one confined root (metadata only; no content).
@@ -3562,7 +3605,7 @@ paths:
         Jail escapes (.., extra slashes, symlink out) are refused. Audit records the root id and relative path
         for short paths in a conservative ASCII alphabet; other or deep paths use a labelled 128-bit SHA-256 digest to fit the bounded audit detail. It never records
         contents or the host jail path. Origin and X-CSRF-Token are required.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3596,18 +3639,19 @@ paths:
                         mtime: { type: string, format: date-time }
         '400': { description: Malformed path or not a directory, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.read, Origin/CSRF rejected, or jail escape, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.read, Origin/CSRF rejected, or jail escape', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Unknown root or path, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: No browseable roots, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No browseable roots, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     post:
       summary: Create a file or empty directory under one confined root (scope files.write).
       description: >
         parentRel is the destination directory (empty is the jail root); name is a single safe path
         segment. O_CREAT|O_EXCL never overwrites and never follows a symlink. The request needs
         Origin and X-CSRF-Token (unsafe method). Audit records the root id and the relative path only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.write
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: root, in: query, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: path, in: query, required: false, schema: { type: string }, description: Parent directory inside the jail; empty is the jail root }
       requestBody:
@@ -3615,9 +3659,9 @@ paths:
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [name, type], properties: { name: { type: string, maxLength: 255 }, type: { type: string, enum: [file, dir] } } } } }
       responses:
         '201': { description: Created, content: { application/json: { schema: { type: object, required: [root, path, entry], properties: { root: { type: string }, path: { type: string }, entry: { $ref: '#/components/schemas/FileEntry' } } } } } }
-        '400': { description: Invalid name, type or path, or not a directory, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid name, type or path, or not a directory', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.write, Origin/CSRF rejected, or jail escape, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.write, Origin/CSRF rejected, or jail escape', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: An entry with that name already exists, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: No browseable roots or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     put:
@@ -3628,9 +3672,10 @@ paths:
         there (file, directory, symlink, FIFO or device) is refused as 409 already_exists; the
         rename uses RENAME_NOREPLACE so a racing creator cannot slip past. The request needs Origin
         and X-CSRF-Token. Audit records the root id and both relative paths only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.write
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: root, in: query, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: path, in: query, required: true, schema: { type: string }, description: Source relative path inside the jail }
       requestBody:
@@ -3640,7 +3685,7 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { type: object, required: [root, path, entry], properties: { root: { type: string }, path: { type: string }, entry: { $ref: '#/components/schemas/FileEntry' } } } } } }
         '400': { description: Invalid path or not a directory, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.write, Origin/CSRF rejected, or jail escape, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.write, Origin/CSRF rejected, or jail escape', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Unknown root or path, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: Destination directory is not empty, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: No browseable roots or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -3651,7 +3696,7 @@ paths:
         Raw bytes with X-Content-Size (full stat size), X-Content-Truncated and X-File-Encoding
         (utf8 or binary). O_NOFOLLOW: symlinks are never followed. Origin and X-CSRF-Token are
         required (identifier-bearing GET). Audit records the root id and relative path only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3662,18 +3707,19 @@ paths:
         '200': { description: 'The capped file bytes', content: { application/octet-stream: { schema: { type: string, format: binary } } } }
         '400': { description: 'Malformed path or not a regular file', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.read, Origin/CSRF rejected, or jail escape, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.read, Origin/CSRF rejected, or jail escape', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Unknown root or path, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: No browseable roots, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No browseable roots, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     put:
       summary: Replace an existing regular file's content (capped at 4 MiB; scope files.write).
       description: >
         The request body is the raw bytes; there is no create. A symlink, directory or special file
         is refused (O_NOFOLLOW and a pre-stat). Origin and X-CSRF-Token are required (unsafe method).
         Audit records the root id and relative path only, never content.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.write
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: root, in: query, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: path, in: query, required: true, schema: { type: string }, description: Relative path of the file inside the jail }
       requestBody:
@@ -3683,7 +3729,7 @@ paths:
         '200': { description: 'Written; returns the refreshed entry', content: { application/json: { schema: { type: object, required: [root, path, entry], properties: { root: { type: string }, path: { type: string }, entry: { $ref: '#/components/schemas/FileEntry' } } } } } }
         '400': { description: 'Malformed path or not a regular file', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.write, Origin/CSRF rejected, or jail escape, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.write, Origin/CSRF rejected, or jail escape', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Unknown root or path, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '413': { description: Content exceeds the size limit, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: No browseable roots or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -3693,7 +3739,7 @@ paths:
       description: >
         Content-Disposition attachment whose filename is only the base name (no path leak).
         Origin and X-CSRF-Token are required. Audit records the root id and relative path only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3704,9 +3750,9 @@ paths:
         '200': { description: 'The capped file bytes as an attachment', content: { application/octet-stream: { schema: { type: string, format: binary } } } }
         '400': { description: 'Malformed path or not a regular file', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.read, Origin/CSRF rejected, or jail escape, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.read, Origin/CSRF rejected, or jail escape', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Unknown root or path, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: No browseable roots, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'No browseable roots, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /files/upload:
     post:
       summary: Upload a new file under one confined root (capped at 8 MiB; scope files.write).
@@ -3715,9 +3761,10 @@ paths:
         root). The part's filename must be a single safe segment (no path escape) and the file is
         created with O_CREAT|O_EXCL (never overwrites). Origin and X-CSRF-Token are required.
         Audit records the root id and the destination relative path only, never content.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.write
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: root, in: query, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: path, in: query, required: false, schema: { type: string }, description: Destination directory inside the jail; empty is the jail root }
       requestBody:
@@ -3725,9 +3772,9 @@ paths:
         content: { multipart/form-data: { schema: { type: object, required: [file], properties: { file: { type: string, format: binary } } } } }
       responses:
         '201': { description: Created, content: { application/json: { schema: { type: object, required: [root, path, entry], properties: { root: { type: string }, path: { type: string }, entry: { $ref: '#/components/schemas/FileEntry' } } } } } }
-        '400': { description: Invalid name, path or malformed multipart, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid name, path or malformed multipart', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.write, Origin/CSRF rejected, or jail escape, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.write, Origin/CSRF rejected, or jail escape', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: An entry with that name already exists, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '413': { description: Upload exceeds the size limit, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: No browseable roots or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -3738,26 +3785,29 @@ paths:
         Describes the target (kind, size, mtime) and returns a single-use, expiring plan token bound
         to the actor, session, root, path and observed identity. Origin and X-CSRF-Token are required.
         Audit records the root id and relative path only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.destroy
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: root, in: query, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: path, in: query, required: true, schema: { type: string }, description: Relative path of the entry inside the jail }
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, required: [token, root, path, kind, size], properties: { token: { type: string }, root: { type: string }, path: { type: string }, kind: { type: string, enum: [file, dir, symlink] }, size: { type: integer } } } } } }
         '400': { description: 'Malformed path, not a directory, or not deletable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.destroy, Origin/CSRF rejected, or jail escape, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.destroy, Origin/CSRF rejected, or jail escape', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Unknown root or path, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: No browseable roots or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /files/delete/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Execute a reviewed delete with its plan token (scope files.destroy). Needs a password re-entry (step_up_required).
       description: >
         Consumes the single-use token, revalidates the target identity and deletes it; a changed or
         missing target is a 409 delete_conflict and nothing runs. A missing step-up does not consume
         the token. Origin and X-CSRF-Token are required. Audit records the root id and relative path only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.destroy
       requestBody:
         required: true
@@ -3772,6 +3822,8 @@ paths:
         '503': { description: No browseable roots or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /files/permissions/plan:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Review an ownership and permission change (chown/chmod) under the file manager roots (scope files.write; M12-2).
       description: >
         Broker op files.permissions.plan through the opt-in hc-files-perms helper. Scans every target
@@ -3783,7 +3835,7 @@ paths:
         contains one, symlinks, and more than 250 000 entries are refused. A token is issued only when
         no target is refused and something would change. UID or GID 0 needs acknowledgeRootOwner "root".
         Risk disruptive: apply needs a password re-entry. There is no rollback.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.write
       requestBody:
         required: true
@@ -3797,6 +3849,8 @@ paths:
         '503': { description: Broker or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /files/permissions/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Apply a reviewed ownership and permission change (scope files.write; password re-entry; M12-2).
       description: >
         Send the plan's targets with expect set from plan.expect, the same acknowledgeRootOwner and the
@@ -3805,14 +3859,14 @@ paths:
         file descriptors after their device and inode are compared; symlinks are never followed. The
         outcome reports changed, skipped and failed counts and up to 20 failed relative paths; a partial
         result is reported as failed with no rollback.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.write
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [targets, token], properties: { targets: { type: array, minItems: 1, maxItems: 32, items: { $ref: '#/components/schemas/FilesPermsTarget' } }, acknowledgeRootOwner: { type: string, enum: [root] }, token: { type: string, maxLength: 2048 } } } } }
       responses:
         '200': { description: 'operation_id, outcome, message, targets (reports with changed, failed, partial)', content: { application/json: { schema: { type: object } } } }
-        '400': { description: Invalid targets, body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid targets, body or token', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing files.write, Origin/CSRF rejected, step_up_required or policy_denied', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'plan_invalid, conflict or busy; nothing was changed', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -3825,7 +3879,7 @@ paths:
         Docker-safe (default), container-config, media and custom, with their targets, owner and modes,
         and skips; presetsConfigured tells whether the preset-based profiles can run; protectedPaths lists
         the system trees that are always refused.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3833,17 +3887,19 @@ paths:
       responses:
         '200': { description: 'profiles, presetsConfigured, protectedPaths (trees refused with everything inside), protectedParents (refused themselves only)', content: { application/json: { schema: { type: object } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /tools/permissions/check:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Check step of Tools → Fix permissions (scope files.read; read-only; M12-2).
       description: >
         Expands a profile from the saved Docker presets (projects for container-config, subfolders for
         media, custom for custom) into targets and runs the read-only broker op files.permissions.check.
         Returns the targets (send them unchanged to /files/permissions/plan to fix) and the report.
         Preset-based profiles answer 409 onboarding_required until Docker onboarding was applied.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: files.read
       requestBody:
         required: true
@@ -3852,7 +3908,7 @@ paths:
         '200': { description: 'profile, targets, report {helper, reason, targets}', content: { application/json: { schema: { type: object, properties: { profile: { type: string }, targets: { type: array, items: { $ref: '#/components/schemas/FilesPermsTarget' } }, report: { type: object, properties: { helper: { type: string, enum: [available, disabled, error] }, reason: { type: string }, targets: { type: array, items: { $ref: '#/components/schemas/FilesPermsTargetReport' } } } } } } } } }
         '400': { description: Invalid profile parameters, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing files.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing files.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: onboarding_required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Broker or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/search:
@@ -3864,7 +3920,7 @@ paths:
         reaches the broker (no leading dash, no shell metacharacters, 1-64 ASCII characters).
         Audit records counts and query length only, never the query text or package lists.
         Origin and X-CSRF-Token are required.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3874,8 +3930,8 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PackageList' } } } }
         '400': { description: Invalid query, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing packages.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker down, unsupported family, missing tool, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing packages.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker down, unsupported family, missing tool, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/installed:
     get:
       summary: Installed packages of the host's distribution family (read-only; scope packages.read).
@@ -3883,7 +3939,7 @@ paths:
         Installed package list from the local package database, run unprivileged with a closed argv
         template and cache-only. Never contacts repositories. Audit records counts only, never
         package lists. Origin and X-CSRF-Token are required.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3891,8 +3947,8 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PackageList' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing packages.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker down, unsupported family, missing tool, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing packages.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker down, unsupported family, missing tool, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/updates:
     get:
       summary: Pending upgrades from the local cache (read-only; scope packages.read).
@@ -3900,7 +3956,7 @@ paths:
         Pending upgrade list with old and new versions from the local metadata cache, labelled with
         the cache mtime (as_of). Never contacts repositories or refreshes metadata. Audit records
         counts only, never package lists. Origin and X-CSRF-Token are required.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3908,8 +3964,8 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/UpdateList' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing packages.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker down, unsupported family, missing cache or tool, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing packages.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker down, unsupported family, missing cache or tool, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/sources:
     get:
       summary: Configured repositories and package sources (read-only; scope packages.read).
@@ -3917,7 +3973,7 @@ paths:
         Configured source view with enabled, signed and third-party flags. Read-only: never adds,
         removes or changes repositories. Audit records counts only, never source lists. Origin and
         X-CSRF-Token are required.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3925,8 +3981,8 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/SourceList' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing packages.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker down, unsupported family, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing packages.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker down, unsupported family, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/preview:
     get:
       summary: Informational APT simulation for one Debian/Ubuntu package (read-only; scope packages.read).
@@ -3935,7 +3991,7 @@ paths:
         A preview is advisory, not a trusted transaction plan, confirmation token or installation
         authorization. No package-manager mutation, download, repository enrollment or refresh.
         An inconsistent simulation is refused. Origin and X-CSRF-Token are required.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -3968,11 +4024,11 @@ paths:
         '400': { description: Invalid action or package, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Missing packages.read or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Unsupported distro, missing cache/tool, unsafe simulation or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Unsupported distro, missing cache/tool, unsafe simulation or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/apt-config:
     get:
       summary: Effective APT tunables (apt-config dump) and the Homelab Control managed file /etc/apt/apt.conf.d/60homelab-control (read-only; scope packages.read). Debian/Ubuntu only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.read
       parameters:
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string } }
@@ -3983,8 +4039,10 @@ paths:
         '503': { description: 'Not Debian/Ubuntu, broker or journal unavailable, or the request could not be audited', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/apt-config/plan:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Review writing (tunables) or removing (reset) the managed APT settings file (broker op packages.aptconfig.plan). Typed values only; nothing is changed. Reversible risk, confirmation required, no step-up. Owner authorization 2026-11-24.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.configure
       requestBody:
         required: true
@@ -4038,8 +4096,10 @@ paths:
         '503': { description: 'Not Debian/Ubuntu, broker or journal unavailable, or the request could not be audited', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/apt-config/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Apply a reviewed APT settings change with its plan token (broker op packages.aptconfig.apply, helper hc-apt-apply). The previous file is backed up; effective values are read back and later files that override a setting are reported. Nothing is installed, downloaded or refreshed.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.configure
       requestBody:
         required: true
@@ -4089,7 +4149,7 @@ paths:
   /packages/mirrors:
     get:
       summary: Vendor APT source entries (sources.list, ubuntu.sources, debian.sources) with role archive/security/ports/other, whether the archive mirror can be changed and why not, and the default country from the host time zone (read-only; scope packages.read).
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.read
       parameters:
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string } }
@@ -4100,8 +4160,10 @@ paths:
         '503': { description: 'Not Debian/Ubuntu, broker or journal unavailable, or the request could not be audited', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/mirrors/probe:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Measure archive mirrors from the official list for a country (Ubuntu: mirrors.ubuntu.com/<CC>.txt; Debian: deb.debian.org and ftp.<cc>.debian.org) plus the configured mirror, by fetching dists/<codename>/InRelease. Read-only network access from hc-api: at most 40 mirrors, 8 at a time, 5 s each; list mirrors must resolve to public addresses. Signatures are not checked here; a mirror change keeps the signing key.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.configure
       requestBody:
         required: true
@@ -4122,8 +4184,10 @@ paths:
         '503': { description: 'Not Debian/Ubuntu, broker or journal unavailable, or the request could not be audited', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/mirrors/plan:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Review replacing one archive URI of a vendor source file with a mirror from a recent probe (broker op packages.mirror.plan). Only the URI changes; security, ports and third-party entries and the signing key are never touched. Nothing is changed.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.configure
       requestBody:
         required: true
@@ -4166,8 +4230,10 @@ paths:
         '503': { description: 'Not Debian/Ubuntu, broker or journal unavailable, or the request could not be audited', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /packages/mirrors/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: 'Apply a reviewed mirror change with its plan token (broker op packages.mirror.apply, helper hc-apt-apply). The previous file is backed up. Package lists are not refreshed.'
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: packages.configure
       requestBody:
         required: true
@@ -4237,7 +4303,7 @@ paths:
         A missing snapraid.conf is normal (SnapRAID is optional), not an
         error. Origin and X-CSRF-Token are required; audit records counts only, never branch, data,
         or unit paths.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: mergerfs.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4245,8 +4311,8 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MergerFSInventory' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing mergerfs.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Collection busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing mergerfs.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Collection busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /mergerfs/snapraid/status:
     get:
       summary: Read snapraid status (scope mergerfs.read).
@@ -4264,7 +4330,7 @@ paths:
         array lock. A non-zero exit is returned with the parsed report. This does
         not run sync, diff, fix, scrub, or smart. Origin and X-CSRF-Token are
         required. Audit records the exit code and line count, never the text.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: mergerfs.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4299,7 +4365,7 @@ paths:
                         usePercent: { type: integer, minimum: 0 }
                   summary: { type: array, maxItems: 16, items: { type: string } }
                   scrubAge: { type: string }
-                  truncated: { type: boolean, description: The helper cut snapraid's text at its output cap, or there were more than 16 summary lines or 64 disks. }
+                  truncated: { type: boolean, description: 'The helper cut snapraid''s text at its output cap, or there were more than 16 summary lines or 64 disks.' }
                   note: { type: string }
                   source: { type: string }
                   lastRun:
@@ -4318,57 +4384,65 @@ paths:
                           run (see blocked); interrupted means the helper and SnapRAID stopped before the run
                           ended, for example at a reboot.
                       startedAt: { type: string, format: date-time }
-                      runningAt: { type: string, format: date-time, description: When SnapRAID itself started, after the check. }
+                      runningAt: { type: string, format: date-time, description: 'When SnapRAID itself started, after the check.' }
                       endedAt: { type: string, format: date-time }
-                      exitCode: { type: integer, description: SnapRAID's exit status, for finished and failed. }
+                      exitCode: { type: integer, description: 'SnapRAID''s exit status, for finished and failed.' }
                       blocked: { type: string, enum: [missing-disk, removed-files, diff-unreadable, locked] }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing mergerfs.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker down, MergerFS helper not enabled, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing mergerfs.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker down, MergerFS helper not enabled, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '504': { description: snapraid status timed out, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /mergerfs/pool/plan:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Review a MergerFS pool mount or array definition (scope mergerfs.configure).
       description: >
         Mints a single-use plan token for action mount or persist. Mount uses existing directories
         and does not format disks. Persist writes one fstab line and snapraid.conf after a backup.
         The response includes the exact argv. Audit records counts only, never paths.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: mergerfs.configure
       responses:
         '200': { description: Plan, content: { application/json: { schema: { type: object } } } }
         '400': { description: Rejected request, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing mergerfs.configure, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing mergerfs.configure, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /mergerfs/pool/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Apply a reviewed MergerFS pool mount or array definition (scope mergerfs.configure).
       description: >
         Requires a fresh password confirmation and the plan token. The helper socket runs the closed
         command. The socket is opt-in and is not enabled by the package.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: mergerfs.configure
       responses:
         '200': { description: Outcome, content: { application/json: { schema: { type: object } } } }
         '403': { description: Step-up required or missing scope, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /mergerfs/maintain/plan:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Review SnapRAID sync, scrub, or filtered recovery (scope mergerfs.maintain).
       description: >
         Sync and scrub are refused later if a disk is missing or files were removed. Recovery is
         snapraid fix -m -f for the reviewed relative paths. -e and a full fix are not available.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: mergerfs.maintain
       responses:
         '200': { description: Plan, content: { application/json: { schema: { type: object } } } }
-        '403': { description: Missing mergerfs.maintain, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing mergerfs.maintain, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /mergerfs/maintain/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Apply a reviewed SnapRAID sync, scrub, or filtered recovery (scope mergerfs.maintain).
       description: >
         Requires a fresh password confirmation and the plan token. Sync and scrub run snapraid diff
         first and stop with no sync when the diff shows a missing disk or removed files.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: mergerfs.maintain
       responses:
         '200': { description: Outcome, content: { application/json: { schema: { type: object } } } }
@@ -4386,7 +4460,7 @@ paths:
         never dataset or mountpoint paths. When the kernel lists zfs, status carries pools (health,
         capacity, scrub, vdev tree with error counters) and datasets from the broker op zfs.status
         (zpool list/status and zfs list through the read-only storage helper).
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: zfs.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4394,8 +4468,8 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/ZFSInventory' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing zfs.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Collection busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing zfs.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Collection busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /lvm:
     get:
       summary: Read-only LVM inventory (scope lvm.read).
@@ -4408,7 +4482,7 @@ paths:
         --readonly --nolocking (broker op lvm.status, read-only storage helper). No
         pvcreate, vgcreate, lvcreate, change, remove, or module load exists. Origin and
         X-CSRF-Token are required; audit records counts only, never names.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: lvm.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4416,8 +4490,8 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/LVMInventory' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing lvm.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Collection busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing lvm.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Collection busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /btrfs:
     get:
       summary: Read-only Btrfs inventory (scope btrfs.read).
@@ -4437,7 +4511,7 @@ paths:
         module load exists.
         RAID5/6 is not offered. Origin and X-CSRF-Token are required; audit
         records counts only, never device or mountpoint paths.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: btrfs.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4445,8 +4519,8 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BtrfsInventory' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing btrfs.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Collection busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing btrfs.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Collection busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
   /ext4:
     get:
@@ -4463,7 +4537,7 @@ paths:
         module. Format is POST /ext4/format/plan and POST /ext4/format/apply
         (scope ext4.format). Origin and X-CSRF-Token are required; audit records
         counts only, never device or mountpoint paths.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: ext4.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4471,10 +4545,12 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Ext4Inventory' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing ext4.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Collection busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing ext4.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Collection busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /ext4/format/plan:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Review a quiet ext4 format of one by-id disk (scope ext4.format, broker op ext4.format.plan). Nothing is formatted.
       description: >
         Requires ext4.format. ext4.read does not grant this. The body names one
@@ -4484,7 +4560,7 @@ paths:
         The disk must be a block device, unmounted, and without holders.
         Password re-entry is required on apply. Origin and X-CSRF-Token are
         required. The audit record stores the identity kind, not the path.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: ext4.format
       requestBody:
         required: true
@@ -4503,12 +4579,14 @@ paths:
         '200': { description: Plan token. The disk was not formatted., content: { application/json: { schema: { $ref: '#/components/schemas/Ext4FormatPlan' } } } }
         '400': { description: Invalid JSON or identity, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: No session, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing ext4.format, policy refusal, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing ext4.format, policy refusal, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: Another format of this disk is in progress, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker, disk visibility, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, disk visibility, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /ext4/format/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Format one reviewed disk with mkfs.ext4 -q (scope ext4.format, broker op ext4.format.apply).
       description: >
         Runs the closed template mkfs.ext4 -q -- <one by-id path>. No -F.
@@ -4516,7 +4594,7 @@ paths:
         checked again immediately before exec. A killed format is not retried.
         ext4.read does not grant this. The main broker unit is unchanged
         (PrivateDevices=yes). Origin and X-CSRF-Token are required.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: ext4.format
       requestBody:
         required: true
@@ -4536,11 +4614,11 @@ paths:
         '200': { description: Outcome. Succeeded means mkfs.ext4 exited 0 and the device identity still matched., content: { application/json: { schema: { $ref: '#/components/schemas/Ext4FormatOutcome' } } } }
         '400': { description: Invalid JSON or malformed token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: No session, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing ext4.format, step-up required, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: Plan invalid, expired, already used, or the disk changed, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing ext4.format, step-up required, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Plan invalid, expired, already used, or the disk changed', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Audit unavailable before exec, or the broker journal is down, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Audit unavailable before exec, or the broker journal is down', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /mdadm:
     get:
       summary: Read-only Linux software RAID inventory (scope mdadm.read).
@@ -4556,7 +4634,7 @@ paths:
         When /proc/mdstat exists, status carries mdadm --detail of each array
         (state, counts, rebuild progress, member roles) from the broker op
         mdadm.status through the read-only storage helper.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: mdadm.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4564,8 +4642,8 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/MdadmInventory' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing mdadm.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Collection busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing mdadm.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Collection busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
   /f2fs:
     get:
@@ -4580,7 +4658,7 @@ paths:
         listed is not proof a filesystem is mounted). No mkfs.f2fs or resize.f2fs exists. No device open or
         module load exists. Origin and X-CSRF-Token are required; audit records
         counts only, never device or mountpoint paths.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: f2fs.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4588,8 +4666,8 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/F2fsInventory' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing f2fs.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Collection busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing f2fs.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Collection busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
 
   /ports:
     get:
@@ -4607,7 +4685,7 @@ paths:
         CAP_SYS_PTRACE, so most fd tables are unreadable; they are counted in
         processesHidden. Read-only: changing a binding is a
         write in the owning module. Audit records counts only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: networking.ports.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4615,9 +4693,9 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PortMap' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing networking.ports.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing networking.ports.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker unavailable, socket tables unreadable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker unavailable, socket tables unreadable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /bonds:
     get:
       summary: Read-only kernel bonding / LACP inventory (scope networking.bonds.read; M11).
@@ -4629,7 +4707,7 @@ paths:
         reads NetworkManager keyfiles or netplan YAML, never loads the bonding
         driver and never changes a bond. No broker op. Audit records the bond
         count only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: networking.bonds.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4637,9 +4715,9 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/BondSnapshot' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing networking.bonds.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing networking.bonds.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Collection busy or failed, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Collection busy or failed, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /firewall:
     get:
       summary: Read-only active firewall backend and its saved configuration (scope networking.firewall.read; M11).
@@ -4653,7 +4731,7 @@ paths:
         live kernel ruleset is not read (the broker has no CAP_NET_ADMIN and
         a private network namespace). No firewall change exists. Audit records
         the backend ID only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: networking.firewall.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -4661,7 +4739,7 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/FirewallSnapshot' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing networking.firewall.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing networking.firewall.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Broker unavailable or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -4678,18 +4756,18 @@ paths:
         the helper socket is not enabled; the response is still 200 so the UI
         can explain how to enable it. Audit records the helper state and
         endpoint count.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       responses:
-        '200': { description: OK (helper may be disabled, unavailable or in error; see helper and reason), content: { application/json: { schema: { $ref: '#/components/schemas/DockerEndpointList' } } } }
+        '200': { description: 'OK (helper may be disabled, unavailable or in error; see helper and reason)', content: { application/json: { schema: { $ref: '#/components/schemas/DockerEndpointList' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing docker.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing docker.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker unavailable, busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker unavailable, busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/inventory:
     get:
       summary: Read-only inventory of one Docker endpoint (scope docker.read; M12-1).
@@ -4702,20 +4780,20 @@ paths:
         Compose allowlist are never read for this view. Lists are capped
         (truncated is true when a cap was reached). Audit records the endpoint
         id and counts.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.read
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: Origin, in: header, required: true, schema: { type: string } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       responses:
-        '200': { description: OK (helper may be disabled, unavailable or in error; see helper and reason), content: { application/json: { schema: { $ref: '#/components/schemas/DockerInventoryView' } } } }
+        '200': { description: 'OK (helper may be disabled, unavailable or in error; see helper and reason)', content: { application/json: { schema: { $ref: '#/components/schemas/DockerInventoryView' } } } }
         '400': { description: Malformed endpoint id, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing docker.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no endpoint with this id is configured, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing docker.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no endpoint with this id is configured', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker unavailable, busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker unavailable, busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/source:
     get:
       summary: Open a Compose project in the editor (scope docker.configure; M12-2, reads only).
@@ -4727,7 +4805,7 @@ paths:
         keys only: values are never returned here. project.writable and
         writeBlock say whether HomeControl may change it. Audit records the
         endpoint and project.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
@@ -4736,12 +4814,12 @@ paths:
         - { name: Origin, in: header, required: true, schema: { type: string } }
       responses:
         '200': { description: OK (refused says why the files could not be read), content: { application/json: { schema: { $ref: '#/components/schemas/ComposeSourceView' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/env/reveal:
     post:
       summary: Reveal one .env value (scope docker.configure; needs a password re-entry within 5 minutes).
@@ -4749,9 +4827,10 @@ paths:
         Body {"key": NAME}. The broker checks the session's step-up time; the
         value is returned once and is never written to the audit log or the
         operation journal (the audit records the key name).
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -4762,13 +4841,13 @@ paths:
             schema: { type: object, additionalProperties: false, required: [key], properties: { key: { type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]{0,127}$' } } }
       responses:
         '200': { description: The value, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeRevealView' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: The key is not defined or .env cannot be read, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/lifecycle/plan:
     post:
       summary: Review a Compose lifecycle action (scope docker.operate; M12-2). Nothing is run.
@@ -4782,9 +4861,10 @@ paths:
         use) bound to a digest of the project directory, owner, adoption state
         and every file hash. down, stop, restart and recreate are disruptive
         and their apply needs a step-up.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.operate
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -4801,13 +4881,13 @@ paths:
                 service: { type: string }
       responses:
         '200': { description: The plan (token empty and refused set when it is refused), content: { application/json: { schema: { $ref: '#/components/schemas/ComposePlan' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.operate, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/lifecycle/apply:
     post:
       summary: Run a reviewed Compose lifecycle action (scope docker.operate; step-up for disruptive actions).
@@ -4818,9 +4898,10 @@ paths:
         before running) or uncertain (no answer). The response includes the
         command output with .env values masked and the observed containers.
         Commands may take up to 10 minutes (pull, up).
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.operate
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -4838,13 +4919,13 @@ paths:
                 token: { type: string }
       responses:
         '200': { description: The observed outcome, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeOutcome' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.operate, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/destroy/plan:
     post:
       summary: Review docker compose down --volumes (scope docker.destroy; M12-2). Nothing is run.
@@ -4853,9 +4934,10 @@ paths:
         number of anonymous volumes that would be deleted, and returns
         confirmText, the project name the operator must type. Body is {}.
         Destructive: the apply needs a step-up and the typed name.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.destroy
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -4864,13 +4946,13 @@ paths:
         content: { application/json: { schema: { type: object, additionalProperties: false } } }
       responses:
         '200': { description: The plan, content: { application/json: { schema: { $ref: '#/components/schemas/ComposePlan' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.destroy, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/destroy/apply:
     post:
       summary: Run a reviewed down --volumes (scope docker.destroy; step-up and the typed project name).
@@ -4878,9 +4960,10 @@ paths:
         Refused without confirm, with a confirm that is not the project name,
         without a step-up, or when the volume list or files changed since the
         review. Deleted volumes cannot be recovered.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.destroy
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -4891,13 +4974,13 @@ paths:
             schema: { type: object, additionalProperties: false, required: [token, confirm], properties: { token: { type: string }, confirm: { type: string } } }
       responses:
         '200': { description: The observed outcome, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeOutcome' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.destroy, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/adopt/plan:
     post:
       summary: Review adoption of another manager's Compose project (scope docker.configure; M12-2).
@@ -4907,9 +4990,10 @@ paths:
         (arcane, dockhand, komodo, git or unknown). HomeControl's own projects
         and projects already adopted with unchanged files are refused. Nothing
         is moved or rewritten. Body is {}.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -4918,13 +5002,13 @@ paths:
         content: { application/json: { schema: { type: object, additionalProperties: false } } }
       responses:
         '200': { description: The plan, content: { application/json: { schema: { $ref: '#/components/schemas/ComposePlan' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/adopt/apply:
     post:
       summary: Record a reviewed adoption (scope docker.configure).
@@ -4933,9 +5017,10 @@ paths:
         the files still hash as reviewed. From then on lifecycle and editor
         writes are allowed while the hashes match; any outside change blocks
         them until the project is adopted again.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -4946,13 +5031,13 @@ paths:
             schema: { type: object, additionalProperties: false, required: [token], properties: { token: { type: string } } }
       responses:
         '200': { description: The outcome, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeOutcome' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/edit/plan:
     post:
       summary: Review a change to a compose file or to .env keys (scope docker.configure; M12-2). Nothing is written.
@@ -4965,9 +5050,10 @@ paths:
         config --quiet next to the original; errors are returned with .env
         values masked. LinuxServer.io images with init or entrypoint produce a
         warning.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -4976,14 +5062,14 @@ paths:
         content: { application/json: { schema: { $ref: '#/components/schemas/ComposeEditBody' } } }
       responses:
         '200': { description: The plan, content: { application/json: { schema: { $ref: '#/components/schemas/ComposePlan' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '413': { description: The change is too large, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/endpoints/{id}/projects/{project}/edit/apply:
     post:
       summary: Save a reviewed change (scope docker.configure).
@@ -4993,9 +5079,10 @@ paths:
         backup, writes the new file atomically (owner and mode kept; .env
         0600) and, for an adopted project, records the new hashes. Running
         containers change only on the next up.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' } }
         - { name: project, in: path, required: true, schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -5004,14 +5091,14 @@ paths:
         content: { application/json: { schema: { $ref: '#/components/schemas/ComposeEditBody' } } }
       responses:
         '200': { description: The outcome, content: { application/json: { schema: { $ref: '#/components/schemas/ComposeOutcome' } } } }
-        '400': { description: Malformed endpoint, project or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed endpoint, project or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: "Missing docker.configure, step-up required (step_up_required), or Origin/CSRF rejected", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Module disabled, or no such endpoint or project, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Module disabled, or no such endpoint or project', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: "plan_invalid (token invalid, expired or used), busy (another operation on the project), conflict", content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '413': { description: The change is too large, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '502': { description: Unexpected broker response, or outcome unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker or hc-docker-compose unavailable, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: 'Unexpected broker response, or outcome unknown', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker or hc-docker-compose unavailable, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/onboarding/detect:
     get:
       summary: Docker onboarding detect step (scope docker.read; M12-1, changes nothing).
@@ -5027,25 +5114,25 @@ paths:
         variables are read, from at most 200 containers), and proxy-like
         networks. Every suggestion is a hint for the operator to confirm; no
         preset is saved and nothing is installed.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       responses:
-        '200': { description: OK (helper may be disabled, unavailable or in error; see helper and reason), content: { application/json: { schema: { $ref: '#/components/schemas/DockerDetectView' } } } }
+        '200': { description: 'OK (helper may be disabled, unavailable or in error; see helper and reason)', content: { application/json: { schema: { $ref: '#/components/schemas/DockerDetectView' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing docker.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing docker.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: Unexpected broker response, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker unavailable, busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker unavailable, busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/presets:
     get:
       summary: Saved Docker presets (scope docker.read; M12-2).
       description: >
         Returns configured false until Docker onboarding was applied. Presets live in the state
         database; changing them never rewrites installed projects.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -5053,11 +5140,13 @@ paths:
       responses:
         '200': { description: 'configured, presets, updatedAt, updatedBy', content: { application/json: { schema: { type: object, required: [configured], properties: { configured: { type: boolean }, presets: { $ref: '#/components/schemas/DockerPresets' }, updatedAt: { type: string, format: date-time }, updatedBy: { type: string } } } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing docker.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing docker.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: State database or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/onboarding/plan:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Review Docker onboarding presets and the directories they create (scope docker.configure; M12-2).
       description: >
         Broker op docker.onboarding.plan through the opt-in hc-files-perms helper (dirscan). Lists
@@ -5066,7 +5155,7 @@ paths:
         missing, the current owner and mode, and the filesystem device. dataTree reports whether
         torrents, usenet and media are on one filesystem. Nothing is created. plan.token is present only
         when no directory is refused (protected path, symlink, not a directory). Risk reversible.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       requestBody:
         required: true
@@ -5075,12 +5164,14 @@ paths:
         '200': { description: 'presets (normalised), roles (per directory, in plan order), plan {helper, reason, ready, risk, step_up_required, token, expires_at, dirs}, dataTree, network, notes', content: { application/json: { schema: { type: object, properties: { presets: { $ref: '#/components/schemas/DockerPresets' }, roles: { type: array, items: { type: string } }, plan: { type: object, properties: { dirs: { type: array, items: { $ref: '#/components/schemas/OnboardingDirReport' } } } }, dataTree: { type: object }, network: { type: string }, notes: { type: array, items: { type: string } } } } } } }
         '400': { description: invalid_presets (with an operator sentence) or invalid body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing docker.configure, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing docker.configure, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: busy (onboarding being applied), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker, state database or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, state database or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/onboarding/apply:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Create the reviewed onboarding directories and save the presets (scope docker.configure; M12-2).
       description: >
         Broker op docker.onboarding.apply. Rescans the directories and refuses (409 conflict) when
@@ -5088,25 +5179,25 @@ paths:
         with the identity owner and planned mode through hc-files-perms (never changing an existing
         directory, never following a symlink) and verifies each. The presets are saved in the state
         database only when the outcome is succeeded (presetsSaved). No password re-entry (risk reversible).
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       requestBody:
         required: true
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [presets, token], properties: { presets: { $ref: '#/components/schemas/DockerPresets' }, token: { type: string, maxLength: 2048 } } } } }
       responses:
         '200': { description: 'operation_id, outcome (succeeded, failed, uncertain), message, dirs, presetsSaved', content: { application/json: { schema: { type: object, properties: { operation_id: { type: string }, outcome: { type: string }, message: { type: string }, presetsSaved: { type: boolean }, dirs: { type: array, items: { $ref: '#/components/schemas/OnboardingDirReport' } } } } } } }
-        '400': { description: Invalid presets, body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid presets, body or token', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing docker.configure, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing docker.configure, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'plan_invalid, conflict (changed since the plan) or busy; nothing was created', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: outcome_unknown, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker, helper, state database or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, helper, state database or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/paths/roots:
     get:
       summary: File manager roots for the directory picker (scope docker.configure; M12-2).
       description: Root ids and labels only, never host paths. Same roots as /files/roots, without needing files.read.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -5114,7 +5205,7 @@ paths:
       responses:
         '200': { description: roots and browseAvailable, content: { application/json: { schema: { type: object } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing docker.configure, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing docker.configure, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: Audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /docker/paths/entries:
@@ -5126,7 +5217,7 @@ paths:
         {root, path} selection, info {name, owner uid:gid, mode, empty (null when unknown), device
         major:minor, freeBytes}, and selectable (false inside the saved stacks root). self describes
         the listed directory. hc-api lists as its own service user, so a directory it cannot read is a 403.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: docker.configure
       parameters:
         - { name: root, in: query, required: true, schema: { type: string } }
@@ -5138,7 +5229,7 @@ paths:
         '400': { description: Path is not a relative path or not a directory, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing docker.configure, Origin/CSRF rejected, path outside the root or not readable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '404': { description: Unknown root or path, or module disabled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '404': { description: 'Unknown root or path, or module disabled', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: No browseable roots or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /xfs:
     get:
@@ -5153,7 +5244,7 @@ paths:
         listed is not proof a filesystem is mounted). No mkfs.xfs, xfs_repair, or xfs_growfs exists. No device open or
         module load exists. Origin and X-CSRF-Token are required; audit records
         counts only, never device or mountpoint paths.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: xfs.read
       parameters:
         - { name: Origin, in: header, required: true, schema: { type: string } }
@@ -5161,13 +5252,13 @@ paths:
       responses:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/XFSInventory' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing xfs.read, or Origin/CSRF rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Collection busy, or audit unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing xfs.read, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Collection busy, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage:
     get:
       summary: Audited read-only storage metadata graph; no device or mountpoint probes
       description: Partial observations explicitly report missing signature and technology membership information. No caller-selected paths, commands or writes. A missing claim does not mean a device is unused. storage.read is never granted by default. Because each read is audited and may save a bounded snapshot, the session X-CSRF-Token header is required (a cookie alone is refused with 403 csrf_rejected, before collection, audit or save).
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       parameters:
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       x-required-scope: storage.read
@@ -5175,23 +5266,24 @@ paths:
         '200': { description: Observed inventory with provenance and limitations, content: { application/json: { schema: { $ref: '#/components/schemas/StorageInventory' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Missing storage.read permission or missing/invalid CSRF token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Metadata or durable access audit unavailable, or collection busy, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Metadata or durable access audit unavailable, or collection busy', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/probe:
     post:
       summary: On-demand read-only storage tools (lsblk, smartctl, pvs/lvs); never attached to polling GET
       description: Runs the read-only helper hc-storage-probe through the broker. The helper runs lsblk (filesystem signatures from the udev database), smartctl --nocheck=standby on SATA/SAS/NVMe whole disks (a disk in standby is not woken), and pvs/lvs --readonly (metadata-only LVM inventory). Count-only audit; single-flight; broker-side rate limit. An empty body is required (400 otherwise); devices are enumerated server-side, never caller-supplied. The session X-CSRF-Token header is required. storage.probe is never granted by default. Partial results are folded into graph.status/notes; a device_policy_unresolved helper refusal is a 503 storage_probe_unavailable.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       x-required-scope: storage.probe
       responses:
-        '200': { description: Enriched inventory with signatures, SMART and LVM (same shape as GET /storage), content: { application/json: { schema: { $ref: '#/components/schemas/StorageInventory' } } } }
+        '200': { description: 'Enriched inventory with signatures, SMART and LVM (same shape as GET /storage)', content: { application/json: { schema: { $ref: '#/components/schemas/StorageInventory' } } } }
         '400': { description: Non-empty or malformed body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Missing storage.probe permission or missing/invalid CSRF token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: Probe already in flight, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { description: Broker-side rate limit exceeded (Retry-After header in seconds), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: Broker/probe helper unavailable, busy, or refused (device_policy_unresolved -> storage_probe_unavailable), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker/probe helper unavailable, busy, or refused (device_policy_unresolved -> storage_probe_unavailable)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/plan/dry-run:
     post:
       summary: Validate a partition layout without partitioning, formatting, or mounting
@@ -5205,9 +5297,10 @@ paths:
         path remains ext4.format on a whole by-id disk. storage.read is
         required. The session X-CSRF-Token header is required. The audit record
         is the slice count only.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: storage.read
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       requestBody:
         required: true
@@ -5218,7 +5311,7 @@ paths:
         '200': { description: Validation report. A rejected layout is HTTP 200 with ok false., content: { application/json: { schema: { $ref: '#/components/schemas/PartitionPlanReport' } } } }
         '400': { description: Malformed JSON or unknown fields, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing storage.read permission, or missing/invalid Origin or CSRF token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.read permission, or missing/invalid Origin or CSRF token', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: The dry run could not be audited, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/replace/locate:
     post:
@@ -5233,9 +5326,10 @@ paths:
         has storage.probe, for members named by /dev/disk/by-id. Requires
         storage.read and the session X-CSRF-Token header. The audit record is
         the number of memberships.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: storage.read
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       requestBody:
         required: true
@@ -5246,7 +5340,7 @@ paths:
               additionalProperties: false
               required: [disk]
               properties:
-                disk: { type: string, description: The whole disk's kernel name, such as sdb. }
+                disk: { type: string, description: 'The whole disk''s kernel name, such as sdb.' }
       responses:
         '200':
           description: Where the disk is a member. An empty list means none of the readable technologies uses it.
@@ -5267,7 +5361,7 @@ paths:
                         target: { type: string }
                         member: { type: string }
                         state: { type: string, description: The member's state as zpool status or mdadm --detail words it. }
-        '400': { description: Malformed JSON, unknown fields or an invalid disk name, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed JSON, unknown fields or an invalid disk name', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Missing scope or CSRF token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: The storage inventory or the audit log is unavailable, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -5291,9 +5385,10 @@ paths:
         storage.read plus zfs.read, mdadm.read or btrfs.read for the
         technology. The session X-CSRF-Token header is required. The audit
         record is the technology and the outcome.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: storage.read
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       requestBody:
         required: true
@@ -5306,7 +5401,7 @@ paths:
               properties:
                 technology: { type: string, enum: [zfs, md, btrfs] }
                 target: { type: string, description: 'Pool name (zfs), array device such as /dev/md127 (md), or filesystem UUID (btrfs).' }
-                member: { type: string, description: The member as the tool reports it (zpool status vdev name, mdadm member device, btrfs device path). }
+                member: { type: string, description: 'The member as the tool reports it (zpool status vdev name, mdadm member device, btrfs device path).' }
                 new: { type: string, description: "The replacement disk's /dev/disk/by-id name, without the directory, or its persistent identity as the storage inventory shows it (serial:... or wwn:...), which the plan resolves to a by-id name." }
       responses:
         '200':
@@ -5342,9 +5437,9 @@ paths:
                         executable: { type: boolean, enum: [false] }
                   old: { $ref: '#/components/schemas/ReplaceDisk' }
                   new: { $ref: '#/components/schemas/ReplaceDisk' }
-        '400': { description: Malformed JSON, unknown fields or an unknown technology, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed JSON, unknown fields or an unknown technology', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing storage.read or the technology's read scope, or missing/invalid Origin or CSRF token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.read or the technology''s read scope, or missing/invalid Origin or CSRF token', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: The storage inventory is unavailable or the plan could not be audited, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/partition/plan:
     post:
@@ -5356,9 +5451,10 @@ paths:
         checks that the disk is a block device, unmounted, and without holders.
         Origin and X-CSRF-Token are required. The audit record is the identity
         kind and the slice count.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: storage.partition
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       requestBody:
         required: true
@@ -5369,7 +5465,7 @@ paths:
         '200': { description: Review token. The disk is not partitioned., content: { application/json: { schema: { $ref: '#/components/schemas/PartitionWritePlan' } } } }
         '400': { description: Malformed body or a layout the GPT script rejects, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing storage.partition, policy refusal, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.partition, policy refusal, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/partition/apply:
     post:
       summary: Write one reviewed GPT layout with sfdisk (scope storage.partition). No filesystem is formatted.
@@ -5377,9 +5473,10 @@ paths:
         Requires the plan token and a recent password re-entry. The disk is
         checked again immediately before sfdisk. A non-zero or killed sfdisk is
         uncertain and is not retried. storage.read does not grant this.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: storage.partition
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       requestBody:
         required: true
@@ -5394,7 +5491,7 @@ paths:
         '200': { description: 'Partition result. succeeded means sfdisk exited 0, the device identity still matched, and sfdisk --json read back exactly the planned table.', content: { application/json: { schema: { $ref: '#/components/schemas/PartitionWriteOutcome' } } } }
         '400': { description: Malformed token or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing storage.partition, step-up required, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.partition, step-up required, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: The disk or layout changed since review, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/replace/review:
     post:
@@ -5408,9 +5505,10 @@ paths:
         identities and the commands. A refused plan has no token. A plan that
         needs a partition table copied is refused. storage.read and the read
         scopes do not grant this. The audit record is the technology.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: storage.replace
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       requestBody:
         required: true
@@ -5421,7 +5519,7 @@ paths:
         '200': { description: 'The review. token is absent when the plan is refused.', content: { application/json: { schema: { $ref: '#/components/schemas/ReplaceReview' } } } }
         '400': { description: Malformed body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing storage.replace, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.replace, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: The replacement helper (homelab-control-storage-replace.socket) is not enabled or did not answer, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/replace/apply:
     post:
@@ -5435,9 +5533,10 @@ paths:
         succeeded means every command exited 0; the rebuild then runs in the
         background. A failure after an earlier command ran is uncertain. Not
         retried; the new disk is overwritten.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: storage.replace
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
       requestBody:
         required: true
@@ -5453,16 +5552,16 @@ paths:
                     confirm_serial: { type: string }
       responses:
         '200': { description: The outcome and every command that ran., content: { application/json: { schema: { $ref: '#/components/schemas/ReplaceOutcome' } } } }
-        '400': { description: Malformed token, missing serial or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Malformed token, missing serial or body', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: Missing storage.replace, step-up required, invalid token, or CSRF/Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.replace, step-up required, invalid token, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: Another replacement on this pool or array is in progress, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: The helper did not return a result; the replacement may have started, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/layout:
     get:
       summary: Stored manual drive-bay layout (M2-5 Stage A). Application state only; no collection or host access.
       description: Assignments carry stored serial/WWN identities, so each read is access-audited (counts only, never identifiers) and the layout is released only after the audit record is written. The session X-CSRF-Token header is required; a cookie alone is refused with 403 csrf_rejected before the layout is read or audited.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: storage.read
       parameters:
         - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
@@ -5473,8 +5572,10 @@ paths:
         '503': { description: State database or durable access audit unavailable (nothing is returned when the access cannot be audited), content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/layout/chassis:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Create a manually labelled chassis grid (application state only; audited).
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: layout.manage
       requestBody:
         required: true
@@ -5487,15 +5588,17 @@ paths:
         '503': { description: 'State database or audit unavailable, or the change could not be audited (nothing changed when the requested record fails)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/layout/import:
     post:
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
       summary: Import chassis geometry additively (application state only; audited). Never replaces or deletes existing chassis; any id, timestamp or per-cell assignment/identity in the payload is discarded, so imported geometry is always unassigned.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: layout.manage
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: '#/components/schemas/LayoutImport' } } }
       responses:
         '200': { description: Imported; the full layout is returned, content: { application/json: { schema: { $ref: '#/components/schemas/DriveLayout' } } } }
-        '400': { description: Invalid or malformed body, unknown/trailing fields, or limits exceeded, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: 'Invalid or malformed body, unknown/trailing fields, or limits exceeded', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing layout.manage, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '413': { description: Request body exceeds the import size cap, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -5503,9 +5606,10 @@ paths:
   /storage/layout/chassis/{id}:
     put:
       summary: Replace a chassis' name, kind, size and cells. Refused (409) when an assigned bay would leave the grid or stop being a bay, or when the supplied version does not match the stored one (optimistic concurrency).
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: layout.manage
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
       requestBody:
         required: true
@@ -5514,15 +5618,16 @@ paths:
         '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/DriveLayout' } } } }
         '400': { description: Invalid body or limits exceeded, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: No such chassis, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: Would drop or invalidate an existing assignment, or the layout changed since it was loaded, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Would drop or invalidate an existing assignment, or the layout changed since it was loaded', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing layout.manage, or Origin/CSRF rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'State database or audit unavailable, or the change could not be audited (nothing changed when the requested record fails)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     delete:
       summary: Delete a chassis. Refused (409) while any of its bays has an assignment, or when the supplied version does not match the stored one.
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: layout.manage
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
         - { name: version, in: query, required: true, schema: { type: integer, minimum: 1 }, description: Optimistic-concurrency version from GET /storage/layout }
       responses:
@@ -5535,9 +5640,10 @@ paths:
   /storage/layout/chassis/{id}/bays/{row}/{col}/assignment:
     put:
       summary: "Record a manual, unverified assignment of a drive to a bay. Also requires storage.read. The drive is confirmed against a fresh observation: exactly one whole disk whose observed, unambiguous persistent identity (wwn:, nvme-uuid: or serial:) equals persistent_id. An occupied bay or an identity already assigned elsewhere is refused (409); nothing is overwritten or moved."
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: layout.manage
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
         - { name: row, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 23 } }
         - { name: col, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 23 } }
@@ -5554,9 +5660,10 @@ paths:
         '503': { description: 'State database or audit unavailable, or the change could not be audited (nothing changed when the requested record fails)', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
     delete:
       summary: Remove a bay's assignment (works while the drive is missing).
-      security: [{ session: [] }]
+      security: [{ session: [], csrf: [] }]
       x-required-scope: layout.manage
       parameters:
+        - { $ref: '#/components/parameters/Origin' }
         - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
         - { name: row, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 23 } }
         - { name: col, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 23 } }
