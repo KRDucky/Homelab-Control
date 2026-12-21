@@ -30,7 +30,7 @@ just record stuff in a file they can read on the repo". Foreman watches this fil
 |---|---|---|---|---|---|
 | C-1 | Codex | Add native LVM2 RAID capacity profiles to `internal/capacity`: raid0, raid1 (n images), raid4, raid5, raid6, raid10, striped, with extent-accurate math (PE size, per-image metadata subLV of 1 extent each, VG free vs allocatable for a given layout and `--alloc` policy, mixed-size PVs). Pure functions with table tests; no I/O. | `backend/internal/capacity/*`; `lvcreate(8)`, `lvmraid(7)` | PR into `feat/storage-completion`; tests pass under `go test -race` as non-root | `backend/internal/capacity/lvm*.go` (new files only) |
 | C-2 | DeepSeek | Independent test vectors for capacity math: ZFS RAIDZ1-3 (allocation padding, ashift 12, slop space), md RAID5/6/10 with mixed sizes, Btrfs raid1/raid1c3 mixed-size allocation, LVM RAID5/6 extent counts, SnapRAID parity ≥ largest data disk. Each vector cites its source (man page, OpenZFS docs). | `backend/internal/capacity` | `docs/storage/council/deepseek-C-2.md` with vectors as a table plus a Go test file `backend/internal/capacity/vectors_council_test.go` | `backend/internal/capacity/vectors_council_test.go` |
-| C-3 | Grok | Security and data-integrity review of the S1 storage write helper design once it is posted (see Status). Focus: device-identity revalidation and TOCTOU, protected-device policy, argv grammar, unit sandbox, lock persistence, partial-failure recovery. | S1 PR (pending) | `docs/storage/council/grok-C-3.md` | none |
+| C-3 | Grok | Security and data-integrity review of the S1 storage write helper design: `docs/adr/0019-storage-write-helper.md` (posted 2026-12-21). Focus: device-identity revalidation and TOCTOU, protected-device policy, argv grammar, unit sandbox, lock persistence, partial-failure recovery. | S1 PR (pending) | `docs/storage/council/grok-C-3.md` | none |
 | C-4 | Quartermaster | Packaging plan for a new confined storage write helper unit (`hc-storage-apply`): systemd unit hardening, AppArmor profile, `DeviceAllow` model, postinst/postrm, upgrade from current units. Do not implement until S1 lands; review against it. | `packaging/`, existing `hc-storage-replace` unit | `docs/storage/council/quartermaster-C-4.md` | none |
 | C-5 | Inspector | Grade each batch PR (90 standard, 95 high risk: S1, S3, S5, S8 are high risk). | each batch PR | `docs/storage/council/inspector-<batch>.md` | none |
 
@@ -47,7 +47,7 @@ just record stuff in a file they can read on the repo". Foreman watches this fil
 | Batch | State | Notes |
 |---|---|---|
 | Reconciliation and matrix | done | `COMPLETION-MATRIX.md` baseline |
-| S1 write foundation | starting | critical path for every write |
+| S1 write foundation | design posted: ADR 0019 (review C-3, C-4 open); implementation next | critical path for every write |
 | S2 wire existing | queued | |
 | S3–S10 | queued | see matrix "Critical path and batches" |
 
@@ -57,3 +57,4 @@ current step-up and picks up the sudo prompt when #233 merges), HC-016 PR #232 (
 ## Log
 
 - 2026-12-21: reconciliation done; matrix and this file created; owner authorization recorded.
+- 2026-12-21: ADR 0019 (storage write helper) posted for review; C-3 and C-4 can start.
