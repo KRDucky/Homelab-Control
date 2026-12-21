@@ -167,6 +167,8 @@ func ParseVariables(meta Sample, vars map[string]string) (Snapshot, error) {
 	return parse(meta, records)
 }
 
+func invalidControl(c rune) bool { return unicode.IsControl(c) && c != '\t' }
+
 func parse(meta Sample, records []variable) (Snapshot, error) {
 	if !validID(meta.ID) {
 		return Snapshot{}, ErrInvalid
@@ -181,13 +183,28 @@ func parse(meta Sample, records []variable) (Snapshot, error) {
 	s := Snapshot{Sample: meta}
 	values := make(map[string]string, len(records))
 	for _, r := range records {
-		if !validID(r.key) || !utf8.ValidString(r.value) || strings.IndexFunc(r.value, func(c rune) bool { return unicode.IsControl(c) && c != '\t' }) >= 0 {
+		if !validID(r.key) {
 			s.problem("malformed-record", "input")
 			continue
 		}
-		if _, ok := values[r.key]; ok {
+		if !utf8.ValidString(r.value) || strings.IndexFunc(r.value, invalidControl) >= 0 {
+			s.problem("malformed-record", "input")
+			if r.key != "ups.status" {
+				continue
+			}
+			// Preserve intact status tokens without joining fragments across corrupt bytes.
+			r.value = strings.Map(func(c rune) rune {
+				if invalidControl(c) || c == utf8.RuneError {
+					return ' '
+				}
+				return c
+			}, r.value)
+		}
+		if previous, ok := values[r.key]; ok {
 			s.problem("duplicate-variable", "input")
-			values[r.key] = ""
+			if previous != r.value {
+				values[r.key] = ""
+			}
 		} else {
 			values[r.key] = r.value
 		}

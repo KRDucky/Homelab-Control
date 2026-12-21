@@ -42,15 +42,15 @@ func EvaluateFleet(now time.Time, devices []Device, feeds []Feed) (Fleet, error)
 	for _, f := range feeds {
 		pair := [2]string{f.Host, f.UPS}
 		if !validID(f.Host) || !validID(f.UPS) || seen[pair] || f.IndependentGroup != "" && !validID(f.IndependentGroup) {
-			return result, ErrInvalid
+			return Fleet{}, ErrInvalid
 		}
 		if _, ok := result.Devices[f.UPS]; !ok {
-			return result, ErrInvalid
+			return Fleet{}, ErrInvalid
 		}
 		switch f.Role {
 		case "standalone", "primary", "secondary":
 		default:
-			return result, ErrInvalid
+			return Fleet{}, ErrInvalid
 		}
 		seen[pair] = true
 	}

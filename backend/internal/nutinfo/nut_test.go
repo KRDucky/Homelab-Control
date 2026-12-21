@@ -297,3 +297,32 @@ func TestBoundedMetadata(t *testing.T) {
 		t.Fatal(d)
 	}
 }
+
+func TestCorruptStatusRetainsCriticalTokens(t *testing.T) {
+	for _, flags := range []string{"FSD\x07", "OB\x00LB", "OL \xff FSD", "OB LB \x07 OTHER"} {
+		s := sample(t, flags, 0)
+		d := Evaluate(s, epoch, policy, History{}, nil)
+		if !has(d, "malformed-record") || d.Actions[0] != Critical {
+			t.Fatal(d)
+		}
+	}
+	if sample(t, "F\x00SD", 0).Has("FSD") {
+		t.Fatal("joined corrupted token")
+	}
+}
+func TestIdenticalMeasurementRetainsValue(t *testing.T) {
+	s := sample(t, "OB\nbattery.charge: 10\nbattery.charge: 10\nbattery.runtime: 30\nbattery.runtime: 30", 0)
+	d := Evaluate(s, epoch, policy, History{}, nil)
+	if !s.ChargePercent.Available || s.ChargePercent.Value != 10 || !has(d, "duplicate-variable") || d.Actions[0] != Critical {
+		t.Fatal(d)
+	}
+}
+func TestInvalidFleetReturnsNoPartialDecisions(t *testing.T) {
+	devices := []Device{{Current: sample(t, "OL", 0), Policy: policy}}
+	for _, f := range []Feed{{"host", "missing", "primary", ""}, {"host", "ups-a", "wrong", ""}, {"", "ups-a", "secondary", ""}} {
+		got, err := EvaluateFleet(epoch, devices, []Feed{f})
+		if err != ErrInvalid || got.Devices != nil || got.Feeds != nil {
+			t.Fatal(got, err)
+		}
+	}
+}

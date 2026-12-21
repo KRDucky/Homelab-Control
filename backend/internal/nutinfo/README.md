@@ -46,12 +46,14 @@ an explicit evaluation time. Keep snapshots and their slices immutable.
 | ups.status | Whitespace-separated flags. OL and OB describe the reported mode. OFF describes device output. LB, HB, RB, CHRG, DISCHRG describe battery condition. OVER, CAL, BYPASS, TRIM, BOOST and FSD remain independent observations. |
 
 Read a measurement only when Available is true. Missing, malformed or
-duplicate numeric values never stand in for a zero measurement. Decimal
+conflicting numeric values never stand in for a zero measurement. Decimal
 numbers only. No unit suffixes, exponents, negative electrical quantities,
 charge above 100 or temperatures below absolute zero. Unknown variables
 are ignored. Unknown status tokens are retained, and duplicate status lines
 are combined to preserve critical evidence. A malformed record generates
-a finding without echoing its contents. Treat identity, self-test and unknown
+a finding without echoing its contents. Corrupt bytes in status values
+separate tokens so intact protection flags survive. Identical duplicate
+measurements retain their value and generate a warning. Treat identity, self-test and unknown
 flag text as untrusted and potentially sensitive. Do not log whole snapshots.
 
 Per device limits are 64 KiB, 256 records, 1,024 bytes per line and 64 unique
@@ -102,7 +104,7 @@ Use snapshots produced by this package. Inputs are not an external wire API.
   Roles are standalone, primary and secondary. Multiple hosts may share a UPS.
   IndependentGroup records explicitly declared redundant feeds for a host.
   Empty groups imply no redundancy. Decisions remain per device, including
-  when one link fails. Invalid topology returns an error. Do not infer a
+  when one link fails. Invalid topology returns an error and an empty fleet. Do not infer a
   safe host state from the number of devices or from a healthy peer.
 
 ## Verification and limits
