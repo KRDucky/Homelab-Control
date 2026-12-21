@@ -94,7 +94,7 @@ window and rules; only the password check changes.
   `auth.system_accounts`), so a session of an old app-only account cannot continue as a system
   account of the same name. `-users-file` and `-oidc-config` are accepted and ignored with a log
   warning so an edited `hc-api.env` still starts.
-- **Answers that are not wrong passwords:** broker unavailable, busy or rate-limited answers 503
+- **Answers that are not wrong passwords:** an unreachable, busy or timed-out broker answers 503
   and does not count toward the lockout; an expired password (after the correct password) says so,
   at sign-in and at the sudo password prompt.
 - **Passwords:** at most 511 bytes, which with the NUL terminator stays within `unix_chkpwd`'s
@@ -104,8 +104,24 @@ window and rules; only the password check changes.
   confirms that password for an expired account. Accepted: the attempt is still counted, and the
   person needs the hint to recover.
 - **Unchecked answers:** only an unreachable, busy or timed-out broker answers 503 uncounted. Any
-  other broker error, and a lock/expiry check that fails after a correct password, is an ordinary
-  counted refusal, so no input can provoke an uncounted answer or tell administrator names apart.
+  other broker error, the broker's own rate limit, and a lock/expiry check that fails after a
+  correct password are ordinary counted refusals with the wrong-password answer. Only administrator
+  names reach the broker's limits, so a distinct answer there would tell them apart (third review).
+  During a guessing attack a real administrator may therefore see "invalid username or password"
+  until the limit window passes.
+- **Saturation:** hc-api checks 2 passwords at a time and each answer takes at least 600 ms, shared
+  by sign-in and the sudo password prompt. Many clients can keep both busy (503 `service_busy`);
+  the hc-api throttle is per exact source address, so IPv6 privacy addresses make that cheaper.
+- **Root handle:** `auth.verify` gets a root-exec handle restricted to its two `unix_chkpwd`
+  templates. Its broker audit records the outcome class (`result=accepted`, `result=password`…).
+- **Downgrade then upgrade:** the session reset runs once. Sessions of app-only accounts created
+  after a downgrade survive a second upgrade; revoke them (or delete the `auth.system_accounts`
+  setting before upgrading).
+- **sudoers not read:** membership of `sudo` is taken as administrator. A host that removed `%sudo`
+  from sudoers, or uses `Defaults rootpw`/`targetpw`, gets a "sudo password" prompt that checks the
+  account's own password.
+- **Encoding:** passwords travel as JSON (UTF-8). A password set in a non-UTF-8 locale with bytes
+  that are not valid UTF-8 cannot sign in.
 
 ## Acceptance criteria (from docs/security/PAM-AUTH-DEFERRED.md, adapted)
 1. An account outside `sudo` is refused with the correct password; inside, it logs in with

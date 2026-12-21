@@ -248,8 +248,10 @@ type User struct {
 }
 
 // Refusal reasons from Accounts.Authenticate that the handlers treat apart
-// from a wrong password. ReasonUnavailable and ReasonLimited mean the password
-// was not checked: they are not counted against the person and answer 503.
+// from a wrong password. ReasonUnavailable means the broker could not be
+// reached or could not answer: not counted, 503. ReasonLimited (the broker's
+// own limits) is an ordinary counted refusal: only administrator names reach
+// those limits, so a distinct answer would tell them apart (review 3).
 // ReasonExpired comes only after a correct password.
 const (
 	ReasonUnavailable = "unavailable"
@@ -258,8 +260,8 @@ const (
 )
 
 // NotChecked reports whether a refusal reason means the password was never
-// checked (broker unavailable, busy or rate-limited).
-func NotChecked(reason string) bool { return reason == ReasonUnavailable || reason == ReasonLimited }
+// checked because the broker was unreachable, busy or timed out.
+func NotChecked(reason string) bool { return reason == ReasonUnavailable }
 
 // Accounts verifies passwords and re-checks accounts. Production uses system
 // accounts through the broker (api.SystemAccounts); tests use authtest.

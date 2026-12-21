@@ -830,6 +830,23 @@ func (r *Runner) RunAptConfigDump(ctx context.Context) (Result, error) {
 // creates exactly one and passes it only to ops registered as root-exec.
 type Root struct {
 	r *Runner
+	// allowed, when set, is the only templates this handle may run.
+	allowed map[RootTemplate]bool
+}
+
+// Restrict returns a handle that runs only the given templates, for an op
+// that declares them (ops.Op.RootTemplates). A nil handle stays nil.
+func (x *Root) Restrict(ts ...RootTemplate) *Root {
+	if x == nil {
+		return nil
+	}
+	m := make(map[RootTemplate]bool, len(ts))
+	for _, t := range ts {
+		if x.allowed == nil || x.allowed[t] {
+			m[t] = true
+		}
+	}
+	return &Root{r: x.r, allowed: m}
 }
 
 // RootExec returns the root-exec handle of this runner.
@@ -936,7 +953,7 @@ func (x *Root) RunPassword(ctx context.Context, t RootTemplate, password []byte,
 }
 
 func (x *Root) run(ctx context.Context, t RootTemplate, stdin []byte, targets ...string) (Result, error) {
-	if x == nil || x.r == nil {
+	if x == nil || x.r == nil || (x.allowed != nil && !x.allowed[t]) {
 		return Result{}, ErrNotAllowed
 	}
 	tpl, ok := rootTemplates[t]

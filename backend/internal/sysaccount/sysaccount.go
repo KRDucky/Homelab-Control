@@ -158,7 +158,9 @@ func eachLine(path string, fn func([]string) bool) error {
 	}
 	defer f.Close()
 	sc := bufio.NewScanner(io.LimitReader(f, maxFileBytes))
-	sc.Buffer(make([]byte, 0, 4096), 64<<10)
+	// A line may be as long as the file allows: a large group line must not
+	// make every account unreadable (that ends every session).
+	sc.Buffer(make([]byte, 0, 4096), maxFileBytes)
 	for sc.Scan() {
 		line := sc.Text()
 		if line == "" || strings.HasPrefix(line, "#") {

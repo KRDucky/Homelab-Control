@@ -130,6 +130,19 @@ func (r *rateWindow) allow(now time.Time) bool {
 	return true
 }
 
+// authVerifyAuditResult records the outcome class in the broker audit, so the
+// record hc-api cannot change shows guesses apart from sign-ins.
+func authVerifyAuditResult(res any) string {
+	r, ok := res.(AuthVerifyResult)
+	if !ok {
+		return ""
+	}
+	if r.Accepted {
+		return "result=accepted"
+	}
+	return "result=" + r.Reason
+}
+
 func authVerifyAuditArgs(raw json.RawMessage) string {
 	var a AuthVerifyArgs
 	if json.Unmarshal(raw, &a) != nil || !sysaccount.ValidName(a.Username) {

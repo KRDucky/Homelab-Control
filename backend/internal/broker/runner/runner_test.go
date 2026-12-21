@@ -941,3 +941,24 @@ func TestUnixChkpwdExecutesWithPasswordOnStdin(t *testing.T) {
 		t.Fatalf("expiry: %+v %v argv %q stdin %q", res, err, a, s)
 	}
 }
+
+// A restricted root handle runs only its declared templates (auth.verify gets
+// the two unix_chkpwd templates, never systemctl or sfdisk; third review 2).
+func TestRestrictedRootHandle(t *testing.T) {
+	r := testRunner(t)
+	x := r.RootExec().Restrict(RootUnixChkpwdVerify)
+	if _, err := x.Run(context.Background(), RootSystemctlStop, "demo.service"); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("systemctl through a restricted handle: %v", err)
+	}
+	if _, err := x.Run(context.Background(), RootUnixChkpwdExpiry, "alice"); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("undeclared template: %v", err)
+	}
+	// Restricting again can only narrow.
+	if y := x.Restrict(RootUnixChkpwdExpiry, RootUnixChkpwdVerify); y.allowed[RootUnixChkpwdExpiry] || !y.allowed[RootUnixChkpwdVerify] {
+		t.Fatalf("widened: %+v", y.allowed)
+	}
+	var nilRoot *Root
+	if nilRoot.Restrict(RootUnixChkpwdVerify) != nil {
+		t.Fatal("nil handle became usable")
+	}
+}

@@ -234,3 +234,14 @@ func TestAuthVerifyGlobalRefusalRefundsUserToken(t *testing.T) {
 		t.Fatalf("per-account token not refunded: %+v", r)
 	}
 }
+
+// The broker audit shows guesses apart from sign-ins (third review 3).
+func TestAuthVerifyAuditResult(t *testing.T) {
+	op := Registry()["auth.verify"]
+	if op.AuditResult == nil ||
+		op.AuditResult(AuthVerifyResult{Accepted: true}) != "result=accepted" ||
+		op.AuditResult(AuthVerifyResult{Reason: AuthRefusedPassword}) != "result=password" ||
+		op.AuditResult("other") != "" {
+		t.Fatal("audit result classes")
+	}
+}

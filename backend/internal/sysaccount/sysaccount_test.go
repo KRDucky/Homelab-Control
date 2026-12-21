@@ -6,9 +6,11 @@ package sysaccount
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -84,6 +86,21 @@ func TestRootWithoutShellRefused(t *testing.T) {
 	os.WriteFile(filepath.Join(d, "passwd"), []byte("root:x:0:0::/root:/usr/sbin/nologin\n"), 0o644)
 	os.WriteFile(filepath.Join(d, "group"), []byte("root:x:0:\n"), 0o644)
 	if _, err := Admin(d, "root"); !errors.Is(err, ErrNoShell) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A group line longer than 64 KiB (thousands of members) is read, not treated
+// as an unreadable file that would end every session (third review 5).
+func TestLongGroupLine(t *testing.T) {
+	d := t.TempDir()
+	var m strings.Builder
+	for i := 0; i < 8000; i++ {
+		fmt.Fprintf(&m, "user%05d,", i)
+	}
+	os.WriteFile(filepath.Join(d, "passwd"), []byte("alice:x:1000:1000::/home/alice:/bin/bash\n"), 0o644)
+	os.WriteFile(filepath.Join(d, "group"), []byte("big:x:500:"+strings.TrimSuffix(m.String(), ",")+"\nsudo:x:27:alice\n"), 0o644)
+	if _, err := Admin(d, "alice"); err != nil {
 		t.Fatalf("%v", err)
 	}
 }

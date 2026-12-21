@@ -13,12 +13,15 @@ import (
 	"time"
 
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/sysaccount"
 )
 
 // Step-up authentication (owner decision D-3, ADR 0011 §3): a password
 // re-entry that authorizes disruptive and destructive operations for five
-// minutes, for this session only. The password is checked here and never
-// leaves hc-api; the broker only receives the time of the re-entry.
+// minutes, for this session only. Since ADR 0018 it is the sudo password
+// prompt: the password goes to the broker's auth.verify (unix_chkpwd), never
+// into argv, logs or the audit; privileged write ops receive only the time of
+// the re-entry.
 
 // decodeStrict decodes a small JSON body, rejecting unknown fields, trailing
 // data and non-JSON content types.
@@ -108,6 +111,10 @@ func (s *Server) handleStepUp(w http.ResponseWriter, r *http.Request, sess *auth
 	}
 	s.throttle.Succeed(sess.Username, ip)
 	until := s.stepups.Record(sess.Key, sess.Username)
-	s.auditLog("auth.step_up", sess.Username, r, "success", "")
+	detail := ""
+	if sess.Username == sysaccount.Root {
+		detail = "root account (warned)"
+	}
+	s.auditLog("auth.step_up", sess.Username, r, "success", detail)
 	writeJSON(w, http.StatusOK, stepUpResponse{StepUpUntil: until.UTC()})
 }

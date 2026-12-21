@@ -325,7 +325,7 @@ func TestRootSignInIsFlagged(t *testing.T) {
 // hint, given only after the correct password (ADR 0018).
 func TestLoginRefusalsThatAreNotWrongPasswords(t *testing.T) {
 	h := newHarness(t)
-	for _, reason := range []string{auth.ReasonUnavailable, auth.ReasonLimited} {
+	for _, reason := range []string{auth.ReasonUnavailable} {
 		h.users.Refuse = reason
 		for i := 0; i < 10; i++ {
 			if rr := h.login("reader", "reader-password-123"); rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "auth_unavailable") {
@@ -357,5 +357,27 @@ func TestLoginNULPasswordIsACountedFailure(t *testing.T) {
 	h.users.Refuse = ""
 	if rr := h.login("reader", "reader-password-123"); rr.Code != http.StatusTooManyRequests {
 		t.Fatalf("NUL attempts not counted: %d", rr.Code)
+	}
+}
+
+// The broker's own rate limit is an ordinary counted refusal with the same
+// answer as a wrong password: only administrator names reach those limits, so
+// a distinct answer would tell them apart (third review, finding 1).
+func TestLoginBrokerRateLimitIsAnOrdinaryRefusal(t *testing.T) {
+	h := newHarness(t)
+	h.users.Refuse = auth.ReasonLimited
+	limited := h.login("reader", "reader-password-123")
+	h.users.Refuse = ""
+	wrong := h.login("noscope", "wrong-password")
+	if limited.Code != http.StatusUnauthorized || limited.Body.String() != wrong.Body.String() {
+		t.Fatalf("limited %d %s vs wrong %d %s", limited.Code, limited.Body, wrong.Code, wrong.Body)
+	}
+	h.users.Refuse = auth.ReasonLimited
+	for i := 0; i < 4; i++ {
+		h.login("reader", "reader-password-123")
+	}
+	h.users.Refuse = ""
+	if rr := h.login("reader", "reader-password-123"); rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("limited answers not counted: %d", rr.Code)
 	}
 }

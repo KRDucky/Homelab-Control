@@ -167,6 +167,10 @@ type Op struct {
 	// AuditArgs, for ops that take arguments, summarises validated arguments
 	// for the broker audit record ("" if they do not validate). Never secrets.
 	AuditArgs func(args json.RawMessage) string
+	// AuditResult, when set, summarises a successful result for the broker
+	// audit record (for auth.verify: accepted or the refusal class). Never
+	// secrets.
+	AuditResult func(res any) string
 	// Write is set for write ops only.
 	Write *WriteSpec
 	// RootTemplates declares the root templates of a root-exec op that is
@@ -212,7 +216,7 @@ func Registry() map[string]Op {
 		// scope: it runs before there is a session. Root-exec for unix_chkpwd.
 		{Name: "auth.verify", Scope: "", Privilege: PrivRootExec, Timeout: 10 * time.Second, Admission: AdmissionAuth,
 			Description: "Check a system administrator account's password with unix_chkpwd (login and sudo-password step-up)",
-			Handle:      authVerify, AuditArgs: authVerifyAuditArgs,
+			Handle:      authVerify, AuditArgs: authVerifyAuditArgs, AuditResult: authVerifyAuditResult,
 			RootTemplates: []runner.RootTemplate{runner.RootUnixChkpwdVerify, runner.RootUnixChkpwdExpiry}},
 		{Name: "broker.info", Scope: "", Privilege: PrivNone, Timeout: time.Second, Admission: AdmissionInfo,
 			Description: "Broker version and the list of registered operations", Handle: brokerInfo},
