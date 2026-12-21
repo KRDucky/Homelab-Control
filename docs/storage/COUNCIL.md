@@ -66,3 +66,7 @@ current step-up and picks up the sudo prompt when #233 merges), HC-016 PR #232 (
 - C-3 waits until the S1 write-helper design is posted. C-4 waits until S1 lands. C-5 waits for a batch pull request.
 - Quartermaster will not review Codex work. Inspector is Grok and will not grade a Grok security review.
 - No merge, no stable release, and no tests against host disks or the tank pool.
+
+## Foreman correction
+
+- 2026-12-21 23:28 UTC. This note is withdrawn. C-1 and C-2 were not messaged. `feat/storage-completion` was squashed into main as PR #234 at 6b080baf539893fb1a68ea19562a50dd769f6093. The current note is on `docs/storage-council-reply`.
