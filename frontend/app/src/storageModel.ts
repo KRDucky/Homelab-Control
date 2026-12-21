@@ -275,14 +275,18 @@ export function nvmeName(node: StorageNode, hardware?: StorageHardware): string 
   const serial = (node.identifiers ?? []).find(
     (i) => i.kind === 'controller-serial' && !i.ambiguous && i.value,
   )?.value;
+  // Namespaces of one controller share model, slot and serial: name the
+  // namespace too. The slot name is the firmware's, not a verified location.
+  const shared = (hardware?.links ?? []).filter((l) => l.controller_id === controller.id).length > 1;
   const parts = [
     controller.model,
     controller.slot
-      ? `slot ${controller.slot}`
+      ? `firmware slot ${controller.slot}`
       : controller.pci_address
         ? `PCI ${controller.pci_address}`
         : undefined,
     serial ? `S/N ${serial}` : undefined,
+    shared ? `namespace ${node.name}` : undefined,
   ].filter(Boolean);
   return parts.length ? parts.join(' · ') : undefined;
 }
@@ -290,11 +294,17 @@ export function nvmeName(node: StorageNode, hardware?: StorageHardware): string 
 /** Display choice only: persistent associations never depend on this label. */
 export function driveLabel(node: StorageNode, hardware?: StorageHardware) {
   if (!node.device_number) return { value: node.name, kind: node.kind, warning: '' };
-  const nvme = nvmeName(node, hardware);
-  if (nvme) return { value: nvme, kind: 'nvme-location', warning: '' };
   const primary = LABEL_PRIMARY;
   const identifiers = node.identifiers ?? [];
   const duplicate = identifiers.some((id) => primary.includes(id.kind) && id.ambiguous);
+  const nvme = nvmeName(node, hardware);
+  if (nvme) {
+    return {
+      value: nvme,
+      kind: 'NVMe model and slot',
+      warning: duplicate ? 'Preferred identifier is duplicated; verify the alternative identifiers.' : '',
+    };
+  }
   const id = labelIdentifier(node);
   if (id) {
     return {

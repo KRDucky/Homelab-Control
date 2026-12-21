@@ -213,7 +213,7 @@ components:
       properties:
         node: { type: string }
         by_id: { type: string }
-        serial: { type: string, description: "The disk's own serial; the typed confirmation of a replacement compares it" }
+        serial: { type: string, description: "The disk's own serial, when it reports one" }
         controller_serial: { type: string, description: "NVMe controller serial printed on the label, set only when the disk reports no serial of its own" }
         confirm_with: { type: string, description: "The label serial a replacement is confirmed with: the disk's own serial, else its NVMe controller serial when no other disk shares it; absent when the label cannot tell the disk apart" }
         persistent_id: { type: string }

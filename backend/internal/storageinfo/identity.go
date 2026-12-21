@@ -140,8 +140,9 @@ func identifierOwner(b Block, id Identifier) string {
 // LabelSerial is the serial printed on a disk's label, which is how a person
 // is shown the disk (owner decision 2026-12-21): the device's own unambiguous
 // serial, else, for an NVMe namespace, its controller's serial (controller is
-// then true; that serial is shared by every namespace of the controller, so
-// it names the drive to a person but never confirms a write).
+// then true). Every namespace of a controller shares that serial, so it
+// confirms a replacement only when no other disk has it (replaceplan
+// Disk.ConfirmWith).
 func LabelSerial(n Node) (serial string, controller bool) {
 	var ctl string
 	for _, id := range n.Identifiers {

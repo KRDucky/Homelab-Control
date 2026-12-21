@@ -427,12 +427,21 @@ describe('drive label policy', () => {
       links: [{ node: 'block:nvme', controller_id: 'pci:0000:3d:00.0', port: 'nvme0' }],
     });
     expect(driveLabel(nvme, hardware('U2-Bay3')).value).toBe(
-      'Example NVMe 1TB · slot U2-Bay3 · S/N S6NVME0001',
+      'Example NVMe 1TB · firmware slot U2-Bay3 · S/N S6NVME0001',
     );
     expect(driveLabel(nvme, hardware()).value).toBe('Example NVMe 1TB · PCI 0000:3d:00.0 · S/N S6NVME0001');
     expect(driveLabel(nvme).value).toBe('S6NVME0001');
     const own = { ...nvme, identifiers: [id('serial', 'OWN1'), ...nvme.identifiers] };
     expect(driveLabel(own, hardware('U2-Bay3')).value).toBe('OWN1');
+    // Two namespaces of one controller: each is named, and an ambiguous
+    // controller serial keeps the duplicate warning.
+    const two = hardware('U2-Bay3');
+    two.links.push({ node: 'block:nvme2', controller_id: 'pci:0000:3d:00.0', port: 'nvme0' });
+    expect(driveLabel(nvme, two).value).toBe(
+      'Example NVMe 1TB · firmware slot U2-Bay3 · S/N S6NVME0001 · namespace nvme0n1',
+    );
+    const dup = { ...nvme, identifiers: [id('controller-serial', 'S6NVME0001', true)] };
+    expect(driveLabel(dup, hardware('U2-Bay3')).warning).toMatch(/duplicated/);
   });
 
   // HC-016 review: with no unambiguous serial, the by-id name that carries the

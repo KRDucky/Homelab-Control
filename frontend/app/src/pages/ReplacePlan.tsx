@@ -161,13 +161,25 @@ export function ReplaceReport({ report }: { report: ReplacePlanReport }) {
         <p>
           {report.old && (
             <>
-              Old disk: <code>{report.old.serial ?? report.old.controller_serial ?? report.old.node}</code>
+              Old disk:{' '}
+              <code>
+                {report.old.confirm_with ??
+                  report.old.serial ??
+                  report.old.controller_serial ??
+                  report.old.node}
+              </code>
               {report.old.size_bytes ? ` (${formatBytes(report.old.size_bytes)})` : ''}.{' '}
             </>
           )}
           {report.new && (
             <>
-              New disk: <code>{report.new.serial ?? report.new.controller_serial ?? report.new.node}</code>
+              New disk:{' '}
+              <code>
+                {report.new.confirm_with ??
+                  report.new.serial ??
+                  report.new.controller_serial ??
+                  report.new.node}
+              </code>
               {report.new.size_bytes ? ` (${formatBytes(report.new.size_bytes)})` : ''}.
             </>
           )}
