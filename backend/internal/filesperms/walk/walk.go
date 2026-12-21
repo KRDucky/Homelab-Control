@@ -32,16 +32,30 @@ const (
 	atEmptyPath = 0x1000   // AT_EMPTY_PATH
 )
 
-// lstatAt stats name in dirfd without following a final symlink, through an
-// O_PATH descriptor (package syscall exports no fstatat on every
-// architecture). An O_PATH|O_NOFOLLOW open of a symlink yields the link.
-func lstatAt(dirfd int, name string, st *syscall.Stat_t) error {
+// statEntry opens name in dirfd as an O_PATH descriptor without following a
+// final symlink (an O_PATH|O_NOFOLLOW open of a symlink yields the link) and
+// stats that descriptor. Package syscall exports no fstatat on every
+// architecture; the descriptor is handed to openEntry so the walk costs no
+// more system calls than fstatat followed by an open. The caller owns it.
+func statEntry(dirfd int, name string, st *syscall.Stat_t) (int, error) {
 	fd, err := syscall.Openat(dirfd, name, oPath|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	if err != nil {
-		return err
+		return -1, err
 	}
-	defer syscall.Close(fd)
-	return syscall.Fstat(fd, st)
+	if err := syscall.Fstat(fd, st); err != nil {
+		_ = syscall.Close(fd)
+		return -1, err
+	}
+	return fd, nil
+}
+
+// lstatAt stats name in dirfd without following a final symlink.
+func lstatAt(dirfd int, name string, st *syscall.Stat_t) error {
+	fd, err := statEntry(dirfd, name, st)
+	if err == nil {
+		_ = syscall.Close(fd)
+	}
+	return err
 }
 
 // major and minor split a Linux dev_t (glibc's encoding).
@@ -245,6 +259,20 @@ func (e *Engine) target(t filesperms.Target, apply bool, budget *int) filesperms
 // device and inode must equal the stat taken just before, or the entry was
 // swapped and is refused.
 func openEntry(parent int, name string, st *syscall.Stat_t) (int, error) {
+	return openStated(parent, name, -1, st)
+}
+
+// openStated is openEntry for an entry that statEntry already opened as
+// pathFD (or -1): openStated takes ownership of pathFD. A symlink or a
+// regular file keeps that O_PATH descriptor, whose stat st already is; a
+// directory is reopened for reading and must still be the same inode.
+func openStated(parent int, name string, pathFD int, st *syscall.Stat_t) (int, error) {
+	if pathFD >= 0 {
+		if st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
+			return pathFD, nil
+		}
+		defer syscall.Close(pathFD)
+	}
 	if st.Mode&syscall.S_IFMT == syscall.S_IFLNK {
 		return syscall.Openat(parent, name, oPath|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	}
@@ -425,10 +453,16 @@ func (w *walker) member(dirFD int, rel, name string, depth int) {
 		w.group = -1
 	}
 	var st syscall.Stat_t
-	if err := lstatAt(dirFD, name, &st); err != nil {
+	pathFD, err := statEntry(dirFD, name, &st)
+	if err != nil {
 		w.rep.Failed++
 		return
 	}
+	defer func() {
+		if pathFD >= 0 {
+			_ = syscall.Close(pathFD)
+		}
+	}()
 	isDir := st.Mode&syscall.S_IFMT == syscall.S_IFDIR
 	if depth == 0 && isDir && len(w.rep.Groups) < filesperms.MaxGroups {
 		w.rep.Groups = append(w.rep.Groups, filesperms.Group{Name: name, Owner: filesperms.FormatOwner(st.Uid, st.Gid)})
@@ -478,7 +512,8 @@ func (w *walker) member(dirFD int, rel, name string, depth int) {
 			return
 		}
 	}
-	fd, err := openEntry(dirFD, name, &st)
+	fd, err := openStated(dirFD, name, pathFD, &st)
+	pathFD = -1 // owned by openStated
 	if err != nil {
 		*w.budget--
 		w.rep.Entries++

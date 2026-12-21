@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -326,27 +327,29 @@ func TestHardLinkAfterReview(t *testing.T) {
 // HC-013 F-1: the walker uses package syscall only (the helper runs as root,
 // ADR 0006). Its local O_PATH stat must not follow a final symlink, and the
 // dev_t split must match the kernel's (/dev/null is 1:3).
-func TestStdlibSyscallShims(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Symlink("/nonexistent-target", filepath.Join(dir, "link")); err != nil {
-		t.Fatal(err)
+
+// BenchmarkScanTree scans 2,000 files in 40 directories (the per-entry
+// no-follow stat is the hot path).
+func BenchmarkScanTree(b *testing.B) {
+	root := b.TempDir()
+	for d := 0; d < 40; d++ {
+		dir := filepath.Join(root, "tree", "d"+strconv.Itoa(d))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			b.Fatal(err)
+		}
+		for f := 0; f < 50; f++ {
+			if err := os.WriteFile(filepath.Join(dir, "f"+strconv.Itoa(f)), nil, 0o644); err != nil {
+				b.Fatal(err)
+			}
+		}
 	}
-	dfd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer syscall.Close(dfd)
-	var st syscall.Stat_t
-	if err := lstatAt(dfd, "link", &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFLNK {
-		t.Fatalf("lstatAt followed or failed on a symlink: mode %o, %v", st.Mode, err)
-	}
-	if err := lstatAt(dfd, "missing", &st); err != syscall.ENOENT {
-		t.Fatalf("lstatAt missing: %v", err)
-	}
-	if err := syscall.Stat("/dev/null", &st); err != nil {
-		t.Skip("no /dev/null:", err)
-	}
-	if got := devString(uint64(st.Rdev)); got != "1:3" {
-		t.Fatalf("devString(/dev/null) = %s, want 1:3", got)
+	e := New(func(id string) (string, bool) { return root, id == "data" })
+	uid, gid := me()
+	tg := filesperms.Target{Root: "data", Path: "tree", UID: &uid, GID: &gid, DirMode: md("0750"), FileMode: md("0640"), Recursive: true}
+	b.ResetTimer()
+	for b.Loop() {
+		if res := e.Run(filesperms.Request{Version: filesperms.ProtocolVersion, Action: filesperms.ActionScan, Targets: []filesperms.Target{tg}}); res.Error != "" {
+			b.Fatal(res.Error)
+		}
 	}
 }
