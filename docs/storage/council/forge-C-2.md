@@ -54,3 +54,12 @@ incorrect expected value found. Two confirmed explanatory defects follow.
 From backend as non-root, `GOPROXY=off go test -count=1 -race ./internal/capacity/`
 passed in 1.019s on the reviewed commit. No runtime changes, device access,
 VM validation or exact-revision Graphify review. No performance claim.
+
+## Remediation round 1
+
+Both wording findings are closed at `1ecb71fafd8e7c08b1504a434121a49e9518e75b`.
+
+- The OpenZFS example now caps 512 GiB (1/32 of 16 TiB) at 128 GiB, leaving 15.875 TiB after slop alone. The ideal test still expects 16 TiB.
+- The md explanation and test source string now describe three striped mirrored pairs across six devices. The fixture still expects 3 × 4 TiB usable and tolerates any one device failure.
+
+The diff against `5b572044ec22af21ad8d3185017cc5ff6c001168` leaves every test input and expected value unchanged. From backend as non-root, `GOPROXY=off go test -count=1 -race ./internal/capacity/` passed in 1.017s.
