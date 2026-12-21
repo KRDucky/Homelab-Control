@@ -486,19 +486,34 @@ func unescapeMount(s string) string {
 // ParseMounts parses /proc/self/mounts content.
 func ParseMounts(b []byte) []MountEntry {
 	var out []MountEntry
-	sc := bufio.NewScanner(bytes.NewReader(b))
-	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) < 4 {
-			continue
-		}
-		ro := false
-		for _, o := range strings.Split(f[3], ",") {
-			if o == "ro" {
-				ro = true
+	// The collector already caps the table at maxRead. A single overlay
+	// mount can exceed bufio.Scanner's token limit. Walk the original bytes
+	// and copy only fields that outlive the request in the overview cache.
+	for line := range bytes.Lines(b) {
+		var fields [4][]byte
+		n := 0
+		for field := range bytes.FieldsSeq(line) {
+			fields[n] = field
+			n++
+			if n == len(fields) {
+				break
 			}
 		}
-		out = append(out, MountEntry{Source: unescapeMount(f[0]), MountPoint: unescapeMount(f[1]), FSType: f[2], ReadOnly: ro})
+		if n < len(fields) {
+			continue
+		}
+		m := MountEntry{
+			Source:     unescapeMount(string(fields[0])),
+			MountPoint: unescapeMount(string(fields[1])),
+			FSType:     string(fields[2]),
+		}
+		for option := range bytes.SplitSeq(fields[3], []byte(",")) {
+			if string(option) == "ro" {
+				m.ReadOnly = true
+				break
+			}
+		}
+		out = append(out, m)
 	}
 	return out
 }
