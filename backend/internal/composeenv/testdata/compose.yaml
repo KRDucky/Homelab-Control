@@ -1,0 +1,26 @@
+include:
+  - path: nested/compose.yaml
+    env_file: nested/defaults
+services:
+  app:
+    image: app:$TAG
+    ports: ["${PORT:-8000}:80"]
+    volumes: ["${DIR:-.}:/app"]
+    labels:
+      "$IGNORED": "$LABEL"
+    command: "$CMD $$ESCAPED"
+    env_file:
+      - first.env
+      - nested/later
+      - path: raw.env
+        format: raw
+      - path: absent
+        required: false
+    environment:
+      X: $TAG
+      COPY: $DB_PASSWORD
+      EMPTY: ""
+      GONE:
+  dev:
+    profiles: [debug]
+    image: debugger
