@@ -115,11 +115,10 @@ func Lookup(etc, name string) (Account, error) {
 	if err != nil {
 		return Account{}, ErrUnreadable
 	}
-	if !found {
-		return Account{}, ErrNotFound
-	}
+	// The group file is read for unknown names too, so an unreadable file is
+	// the same answer for every name and does not tell existing ones apart.
 	err = eachLine(filepath.Join(etc, "group"), func(f []string) bool {
-		if len(f) != 4 {
+		if !found || len(f) != 4 {
 			return true
 		}
 		gid, err := strconv.Atoi(f[2])
@@ -136,6 +135,9 @@ func Lookup(etc, name string) (Account, error) {
 	})
 	if err != nil {
 		return Account{}, ErrUnreadable
+	}
+	if !found {
+		return Account{}, ErrNotFound
 	}
 	return a, nil
 }

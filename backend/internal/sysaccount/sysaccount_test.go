@@ -104,3 +104,15 @@ func TestLongGroupLine(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// An unreadable group file is the same answer for an unknown name and an
+// existing one (fifth review 1).
+func TestUnreadableGroupSameForEveryName(t *testing.T) {
+	d := t.TempDir()
+	os.WriteFile(filepath.Join(d, "passwd"), []byte("alice:x:1000:1000::/home/alice:/bin/bash\n"), 0o644)
+	for _, name := range []string{"alice", "nobody-here"} {
+		if _, err := Lookup(d, name); !errors.Is(err, ErrUnreadable) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+}

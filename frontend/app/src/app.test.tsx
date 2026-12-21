@@ -161,7 +161,7 @@ describe('App', () => {
     for (const [status, error, text] of [
       [503, 'auth_unavailable', /could not be checked right now/],
       [503, 'service_busy', /could not be checked right now/],
-      [401, 'password_expired', /has expired or must be changed/],
+      [401, 'password_expired', /account has expired, or the password must be changed/],
     ] as const) {
       mockFetch({
         'GET /api/v1/auth/session': { status: 401, body: {} },

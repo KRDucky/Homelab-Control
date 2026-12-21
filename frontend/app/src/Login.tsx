@@ -24,7 +24,7 @@ export function Login({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
         setError('Too many failed attempts. Wait 15 minutes, then try again.');
       } else if (err instanceof ApiError && err.code === 'password_expired') {
         setError(
-          'Your password has expired or must be changed. Change it on the server with passwd, then sign in.',
+          'Your password or account has expired, or the password must be changed. Fix it on the server (passwd, or chage for the account), then sign in.',
         );
       } else if (err instanceof ApiError && err.status === 503) {
         setError('The password could not be checked right now. Try again in a few seconds.');

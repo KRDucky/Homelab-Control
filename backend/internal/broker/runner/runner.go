@@ -968,7 +968,15 @@ func (x *Root) Available(t RootTemplate) error {
 	if !ok {
 		return fmt.Errorf("%s: %w", tpl.binary, os.ErrNotExist)
 	}
-	return checkBinary(path, x.r.skipOwnerCheck)
+	if err := checkBinary(path, x.r.skipOwnerCheck); err != nil {
+		return err
+	}
+	// Not executable would make every check fail as if the password were
+	// wrong; report it as unavailable instead.
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("%s is not executable", path)
+	}
+	return nil
 }
 
 func (x *Root) run(ctx context.Context, t RootTemplate, stdin []byte, targets ...string) (Result, error) {

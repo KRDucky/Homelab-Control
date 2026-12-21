@@ -740,7 +740,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Ses
 		s.throttle.Fail(req.Username, ip)
 		if reason == auth.ReasonExpired {
 			writeError(w, http.StatusUnauthorized, "password_expired",
-				"The password of this account has expired or must be changed. Change it on the server with passwd, then sign in again.")
+				"The password or the account has expired, or the password must be changed. Fix it on the server (passwd, or chage for the account), then sign in again.")
 			return
 		}
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")

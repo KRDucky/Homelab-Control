@@ -979,3 +979,39 @@ func TestFilesPermsHelperConfined(t *testing.T) {
 		}
 	}
 }
+
+// TestNoBinaryLinksAuthTest: internal/auth/authtest holds plain-text test
+// passwords and an in-memory account store; no shipped binary may link it
+// (fifth review 8).
+func TestNoBinaryLinksAuthTest(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bad = "homelab-control/backend/internal/auth/authtest"
+	mains, err := filepath.Glob(filepath.Join(root, "cmd/*"))
+	if err != nil || len(mains) == 0 {
+		t.Fatalf("no binaries found: %v", err)
+	}
+	for _, dir := range mains {
+		main := "homelab-control/backend/cmd/" + filepath.Base(dir)
+		visited := map[string]bool{}
+		queue := []string{main}
+		for len(queue) > 0 {
+			p := queue[0]
+			queue = queue[1:]
+			if visited[p] {
+				continue
+			}
+			visited[p] = true
+			for _, imp := range moduleImports(t, root, p) {
+				if imp == bad {
+					t.Errorf("%s links %s via %s", main, bad, p)
+				}
+				if strings.HasPrefix(imp, "homelab-control/backend/") {
+					queue = append(queue, imp)
+				}
+			}
+		}
+	}
+}

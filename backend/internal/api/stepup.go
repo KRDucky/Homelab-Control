@@ -103,7 +103,7 @@ func (s *Server) handleStepUp(w http.ResponseWriter, r *http.Request, sess *auth
 		s.throttle.Fail(sess.Username, ip)
 		if reason == auth.ReasonExpired {
 			writeError(w, http.StatusForbidden, "password_expired",
-				"Your password has expired or must be changed. Change it on the server with passwd, then try again.")
+				"Your password or account has expired, or the password must be changed. Fix it on the server (passwd, or chage for the account), then try again.")
 			return
 		}
 		writeError(w, http.StatusForbidden, "invalid_credentials", "The sudo password is not correct.")

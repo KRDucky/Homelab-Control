@@ -105,12 +105,17 @@ window and rules; only the password check changes.
   confirms that password for an expired account. Accepted: the attempt is still counted, and the
   person needs the hint to recover.
 - **Unchecked answers:** only an unreachable, busy or timed-out broker answers 503 uncounted, and a
-  broker that cannot run `unix_chkpwd` at all says so before the account check, for every name
-  alike. Any other broker error, the broker's own rate limit, and a `unix_chkpwd` run that fails
+  broker that cannot run `unix_chkpwd` at all (missing, unsafe or not executable) or cannot read
+  `/etc/passwd` or `/etc/group` says so for every name alike (both files are read whatever the
+  name). A broker that cannot write its audit log withholds every result as unavailable, after
+  the check ran: it reveals nothing, but the attempt is not counted by hc-api. Any other broker error, the broker's own rate limit, and a `unix_chkpwd` run that fails
   after the account check are ordinary counted refusals with the wrong-password answer. Only administrator
   names reach the broker's limits, so a distinct answer there would tell them apart (third review).
-  During a guessing attack a real administrator may therefore see "invalid username or password"
-  until the limit window passes.
+  During a guessing attack a real administrator may therefore see "invalid username or password",
+  and those attempts count: five of them lock that person's address out for 15 minutes. An
+  attacker with many source addresses (about 60 keep one name's broker limit of 20 a minute full)
+  can keep an administrator locked out for as long as the attack lasts. Recovery is to wait or
+  block the source addresses; answering this case differently would reveal administrator names.
 - **Saturation:** hc-api checks 2 passwords at a time and each answer takes at least 600 ms, shared
   by sign-in and the sudo password prompt. Many clients can keep both busy (503 `service_busy`);
   the hc-api throttle is per exact source address, so IPv6 privacy addresses make that cheaper.
@@ -122,6 +127,8 @@ window and rules; only the password check changes.
 - **sudoers not read:** membership of `sudo` is taken as administrator. A host that removed `%sudo`
   from sudoers, or uses `Defaults rootpw`/`targetpw`, gets a "sudo password" prompt that checks the
   account's own password.
+- **Account names:** only names matching `^[a-z_][a-z0-9_-]{0,31}$` can sign in. Names Debian and
+  Ubuntu allow beyond that (dots, `--badname`, a trailing `$`) get the ordinary refusal.
 - **Encoding:** passwords travel as JSON (UTF-8). A password set in a non-UTF-8 locale with bytes
   that are not valid UTF-8 cannot sign in.
 
