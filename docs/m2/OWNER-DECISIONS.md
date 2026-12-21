@@ -634,6 +634,10 @@ Owner, verbatim:
 - "to get this app finished (to a usable state, additional polishing can come after), we are going to tackle this
   one module at a time. Complete one entire module, then the next etc."
 
+- "assume that sudo accounts are the default" and "ubuntu defaults to sudo not root": the administrator is an
+  ordinary account in the `sudo` group (the Ubuntu installer default; on Debian, when no root password is set at
+  install). `root` never signs in, and the sudo password prompt asks for the signed-in user's own password.
+
 Recorded as [ADR 0018](../adr/0018-system-account-login.md). The auth module comes in two pull requests:
 1. sign-in with sudo-capable system accounts, the sudo password prompt for disruptive changes, removal of the
    app accounts (`users.json`, `hlctl user`) and of OIDC;
