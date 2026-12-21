@@ -22,6 +22,12 @@ export function Login({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 429) {
         setError('Too many failed attempts. Wait 15 minutes, then try again.');
+      } else if (err instanceof ApiError && err.code === 'password_expired') {
+        setError(
+          'Your password has expired or must be changed. Change it on the server with passwd, then sign in.',
+        );
+      } else if (err instanceof ApiError && err.code === 'auth_unavailable') {
+        setError('The password could not be checked right now. Try again in a few seconds.');
       } else if (err instanceof ApiError && err.status === 401) {
         setError('That username and password don’t match an administrator account on this server.');
       } else {

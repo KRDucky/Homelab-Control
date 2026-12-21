@@ -44,9 +44,40 @@ const (
 // unknown or ineligible account is not faster than a wrong password.
 var authMinDuration = 600 * time.Millisecond
 
-// authLimit bounds auth.verify calls broker-wide, independently of hc-api's
-// per-user/IP throttle, so a compromised hc-api cannot guess quickly.
-var authLimit = &rateWindow{max: 30, window: time.Minute}
+// authLimit bounds password checks (unix_chkpwd runs) broker-wide and
+// authUserLimit per account, independently of hc-api's per-user/IP throttle,
+// so a compromised hc-api cannot guess quickly. Both apply after the cheap
+// account check: names that are not administrators never use them up, and
+// guesses against one administrator do not lock out another.
+var (
+	authLimit     = &rateWindow{max: 60, window: time.Minute}
+	authUserLimit = &userRateWindows{max: 20, window: time.Minute, users: map[string]*rateWindow{}}
+)
+
+// userRateWindows is one rateWindow per account name. Only administrator
+// names reach it; the map is reset if it ever holds maxUsers names.
+type userRateWindows struct {
+	mu     sync.Mutex
+	max    int
+	window time.Duration
+	users  map[string]*rateWindow
+}
+
+const maxRateUsers = 256
+
+func (u *userRateWindows) allow(user string, now time.Time) bool {
+	u.mu.Lock()
+	w := u.users[user]
+	if w == nil {
+		if len(u.users) >= maxRateUsers {
+			u.users = map[string]*rateWindow{}
+		}
+		w = &rateWindow{max: u.max, window: u.window}
+		u.users[user] = w
+	}
+	u.mu.Unlock()
+	return w.allow(now)
+}
 
 type rateWindow struct {
 	mu     sync.Mutex
@@ -93,11 +124,8 @@ func authVerify(ctx context.Context, env *Env, raw json.RawMessage) (any, error)
 	var a AuthVerifyArgs
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&a); err != nil || a.Password == "" || len(a.Password) > 512 {
+	if err := dec.Decode(&a); err != nil || a.Password == "" || len(a.Password) > 511 {
 		return nil, &proto.Error{Code: proto.CodeBadRequest, Message: "a username and password are required"}
-	}
-	if !authLimit.allow(start) {
-		return AuthVerifyResult{Reason: AuthRefusedLimited}, nil
 	}
 	etc := env.EtcDir
 	if etc == "" {
@@ -108,6 +136,9 @@ func authVerify(ctx context.Context, env *Env, raw json.RawMessage) (any, error)
 			return nil, &proto.Error{Code: proto.CodeUnavailable, Message: "the account files could not be read"}
 		}
 		return AuthVerifyResult{Reason: AuthRefusedAccount}, nil
+	}
+	if !authUserLimit.allow(a.Username, start) || !authLimit.allow(start) {
+		return AuthVerifyResult{Reason: AuthRefusedLimited}, nil
 	}
 	run := env.Chkpwd
 	if run == nil {

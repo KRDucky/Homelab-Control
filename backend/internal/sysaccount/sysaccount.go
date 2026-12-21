@@ -21,12 +21,12 @@ import (
 	"strings"
 )
 
-// AdminGroups are the groups Debian and Ubuntu grant sudo to. Only an
-// explicit member listing counts (usermod -aG sudo, the Ubuntu installer): a
-// primary group is usually the user's private group, and a user named
-// "admin" must not become an administrator through its own group "admin"
-// (Debian's sudoers does not grant %admin).
-var AdminGroups = []string{"sudo", "admin"}
+// AdminGroups are the groups whose explicit members administer the host: the
+// group Debian's and Ubuntu's sudoers grant (%sudo). Ubuntu's legacy %admin
+// is not included, because Debian's sudoers does not grant it and a group of
+// that name can exist for other reasons. Only an explicit member listing
+// counts (usermod -aG sudo, the Ubuntu installer), never a primary group.
+var AdminGroups = []string{"sudo"}
 
 // MinUID is the first regular-user UID on Debian and Ubuntu (login.defs UID_MIN).
 const MinUID = 1000
@@ -63,13 +63,13 @@ var (
 	ErrNotFound   = errors.New("no such account")
 	ErrSystemUser = errors.New("root or system account")
 	ErrNoShell    = errors.New("account has no login shell")
-	ErrNotAdmin   = errors.New("account is not in the sudo or admin group")
+	ErrNotAdmin   = errors.New("account is not in the sudo group")
 	ErrUnreadable = errors.New("account files could not be read")
 )
 
 // Admin returns the account named name from etc/passwd and etc/group when it
 // may administer the host: UID >= MinUID, a login shell and an explicit
-// membership of an admin group; or the account named root with UID 0 and a
+// membership of the sudo group; or the account named root with UID 0 and a
 // login shell (whether it is enabled is the password check's answer). Other
 // UID-0 aliases are refused. etc is "/etc" in production.
 func Admin(etc, name string) (Account, error) {

@@ -14,9 +14,9 @@ import (
 	"homelab-control/backend/internal/sysaccount"
 )
 
-// maxPasswordBytes is the longest password accepted: PAM_MAX_RESP_SIZE, the
-// most unix_chkpwd reads (ADR 0018).
-const maxPasswordBytes = 512
+// maxPasswordBytes is the longest password accepted, in bytes: one less than
+// unix_chkpwd's MAXPASS (512), which includes the NUL terminator.
+const maxPasswordBytes = 511
 
 // accountRecheck is how long a per-request account check is reused.
 const accountRecheck = 10 * time.Second
@@ -55,12 +55,12 @@ type authVerifyResult struct {
 // the refusal class goes to the audit log only.
 func (a *SystemAccounts) Authenticate(ctx context.Context, username, password string) (auth.User, string, bool) {
 	if a.broker == nil {
-		return auth.User{}, "unavailable", false
+		return auth.User{}, auth.ReasonUnavailable, false
 	}
 	var res authVerifyResult
 	args := map[string]string{"username": username, "password": password}
 	if err := a.broker.CallWithArgs(ctx, "auth.verify", args, proto.Actor{User: username}, &res); err != nil {
-		return auth.User{}, "unavailable", false
+		return auth.User{}, auth.ReasonUnavailable, false
 	}
 	if !res.Accepted {
 		return auth.User{}, res.Reason, false

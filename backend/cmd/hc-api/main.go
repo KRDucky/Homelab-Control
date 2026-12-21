@@ -64,6 +64,10 @@ func main() {
 	// The Legacy Webmin link was removed. The flag is still accepted, so an
 	// existing /etc/default/hc-api that sets it does not stop hc-api starting.
 	legacyURL := flag.String("legacy-url", "", "ignored; the Legacy Webmin link was removed")
+	// Kept so an hc-api.env (a conffile) edited for an earlier release still
+	// starts after the upgrade (ADR 0018).
+	usersFile := flag.String("users-file", "", "ignored; sign-in uses system accounts (ADR 0018)")
+	oidcConfig := flag.String("oidc-config", "", "ignored; single sign-on was removed (ADR 0018)")
 	rateLimitBurst := flag.Int("rate-limit-burst", 30, "authenticated per-user token-bucket burst (requests allowed in a burst)")
 	rateLimitRefill := flag.Duration("rate-limit-refill", 5*time.Second, "authenticated per-user token-bucket refill interval (one token per interval)")
 	brokerSocket := flag.String("broker-socket", proto.DefaultSocket, "privileged broker socket (required: sign-in is checked by the broker)")
@@ -104,6 +108,12 @@ func main() {
 		log.Fatal("-behind-tls-proxy requires a loopback listen address so the proxy is the only client")
 	}
 
+	if *usersFile != "" {
+		log.Print("-users-file is ignored: sign-in uses system accounts in the sudo group (ADR 0018); delete it from HC_API_ARGS")
+	}
+	if *oidcConfig != "" {
+		log.Print("-oidc-config is ignored: single sign-on was removed (ADR 0018); delete it from HC_API_ARGS")
+	}
 	if *legacyURL != "" {
 		log.Print("-legacy-url is ignored: the Legacy Webmin link was removed; delete it from HC_API_ARGS")
 	}
@@ -130,6 +140,12 @@ func main() {
 			log.Fatalf("state database: %v", err)
 		}
 		defer db.Close()
+		// ADR 0018: sessions of the earlier app-only accounts end once.
+		if n, err := db.EndPreSystemAccountSessions(context.Background()); err != nil {
+			log.Fatalf("state database: %v", err)
+		} else if n > 0 {
+			log.Printf("ended %d session(s) from before system-account sign-in (ADR 0018); sign in again with a system account", n)
+		}
 		if db.Backup != "" {
 			log.Printf("state database migrated to schema %d; previous copy kept at %s", state.SchemaVersion(), db.Backup)
 		}

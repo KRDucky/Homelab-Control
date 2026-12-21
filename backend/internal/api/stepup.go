@@ -85,8 +85,11 @@ func (s *Server) handleStepUp(w http.ResponseWriter, r *http.Request, sess *auth
 	}
 	defer release()
 	if _, reason, ok := s.users.Authenticate(r.Context(), sess.Username, req.Password); !ok {
-		s.throttle.Fail(sess.Username, ip)
 		s.auditLog("auth.step_up", sess.Username, r, "failure", reason)
+		if refuseUnchecked(w, reason) {
+			return
+		}
+		s.throttle.Fail(sess.Username, ip)
 		writeError(w, http.StatusForbidden, "invalid_credentials", "The sudo password is not correct.")
 		return
 	}

@@ -39,7 +39,9 @@ pw="upg-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 printf '%s\n' "$pw" | hlctl user add --file /etc/homelab-control/users.json --username admin >/dev/null
 chown homelab-control:homelab-control /etc/homelab-control/users.json
 HC_SMOKE_PW="$pw" "$(cd "$(dirname "$0")" && pwd)/../systemd/smoke-user.sh"
-sed -i "s|^HC_API_ARGS=.*|HC_API_ARGS=-listen 127.0.0.1:9180 -dev-insecure-http|" /etc/homelab-control/hc-api.env
+# -users-file as an earlier administrator might have set it: after the
+# upgrade (ADR 0018) it must be ignored with a warning, not stop hc-api.
+sed -i "s|^HC_API_ARGS=.*|HC_API_ARGS=-listen 127.0.0.1:9180 -dev-insecure-http -users-file /etc/homelab-control/users.json|" /etc/homelab-control/hc-api.env
 systemctl daemon-reload
 systemctl enable --now homelab-control-broker.socket homelab-control.service >/dev/null 2>&1
 wait_api
@@ -75,6 +77,7 @@ systemctl daemon-reload
 systemctl restart homelab-control-broker.socket homelab-control.service
 wait_api
 check "service active after upgrade" active "$(systemctl is-active homelab-control.service)"
+check "removed -users-file flag ignored with a warning" 1 "$(journalctl -u homelab-control.service -o cat --no-pager | grep -c -- '-users-file is ignored' | awk '{print ($1>0)}')"
 check "state directory 0700 homelab-control" "700 homelab-control" "$(stat -c '%a %U' /var/lib/homelab-control)"
 check "state database 0600 homelab-control" "600 homelab-control" "$(stat -c '%a %U' /var/lib/homelab-control/state.db)"
 check "old users file left in place (no longer read)" "$users_before" "$(sha256sum /etc/homelab-control/users.json | cut -d' ' -f1)"

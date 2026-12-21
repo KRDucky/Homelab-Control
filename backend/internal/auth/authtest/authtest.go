@@ -25,8 +25,11 @@ type User struct {
 }
 
 // Users is the mutable account list; Accounts reads it on every call.
+// Refuse, when set, is returned as the refusal reason of every Authenticate
+// call (for example auth.ReasonUnavailable, as if the broker were down).
 type Users struct {
-	Users []User
+	Users  []User
+	Refuse string
 }
 
 // Accounts implements auth.Accounts over a Users list.
@@ -46,6 +49,9 @@ func (a *Accounts) find(name string) (User, bool) {
 
 // Authenticate checks the plain-text test password.
 func (a *Accounts) Authenticate(_ context.Context, username, password string) (auth.User, string, bool) {
+	if a.f.Refuse != "" {
+		return auth.User{}, a.f.Refuse, false
+	}
 	u, ok := a.find(username)
 	if !ok || u.Disabled {
 		return auth.User{}, "account", false

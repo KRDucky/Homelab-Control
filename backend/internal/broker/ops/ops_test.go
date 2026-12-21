@@ -157,7 +157,8 @@ func TestRegistryIsClosed(t *testing.T) {
 			}
 		}
 	}
-	// Only services.unit.apply may hold root templates, and exactly these.
+	// Root-exec ops and root templates come together: write ops declare them
+	// in Write.Templates, auth.verify (not a write) in RootTemplates.
 	for name, op := range reg {
 		root := op.Privilege == PrivRootExec
 		hasTpl := (op.Write != nil && len(op.Write.Templates) > 0) || len(op.RootTemplates) > 0

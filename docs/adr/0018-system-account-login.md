@@ -20,11 +20,11 @@ window and rules; only the password check changes.
 1. **Who can log in:** a local system account (from `/etc/passwd`) that
    - is not `root` and has a UID ≥ 1000,
    - has a login shell (not `nologin` or `false`),
-   - is listed as a member of the `sudo` or `admin` group (the groups Debian and Ubuntu grant sudo
-     to). Only an explicit member listing counts (`usermod -aG sudo`, the Ubuntu installer), not a
-     primary group: a primary group is usually the user's private group, and an account named
-     `admin` must not qualify through its own group `admin` (Debian's sudoers does not grant
-     `%admin`; found by the e2e test during implementation),
+   - is listed as a member of the `sudo` group, the group Debian's and Ubuntu's sudoers grant.
+     Ubuntu's legacy `%admin` is not accepted: Debian's sudoers does not grant it, and a group of
+     that name can exist for other reasons (independent review). Only an explicit member listing
+     counts (`usermod -aG sudo`, the Ubuntu installer), not a primary group: a primary group is
+     usually the user's private group (found by the e2e test with an account named `admin`),
    - has a correct, unlocked, unexpired password.
    Such an account is an administrator and receives every scope.
 
@@ -40,8 +40,9 @@ window and rules; only the password check changes.
    Debian and Ubuntu) twice through closed root templates: `unix_chkpwd <user> nonull` with the
    password on stdin, then `unix_chkpwd <user> chkexpiry`. The broker applies rule 1 itself before and
    independently of hc-api, and answers only "accepted" or "refused". The op has a 10 s timeout, a
-   600 ms minimum answer time, a broker-wide limit of 30 calls a minute and its own admission class
-   (2 at a time). Go stays standard-library only; there is no cgo PAM binding.
+   600 ms minimum answer time and its own admission class (2 at a time; hc-api admits 2 sign-ins at
+   once to match). After the cheap account check, password checks are limited to 20 a minute per
+   account and 60 a minute broker-wide, so names that are not administrators use up neither limit. Go stays standard-library only; there is no cgo PAM binding.
 3. **Sudo-password step-up:** the existing step-up (`POST /api/v1/auth/step-up`, ADR 0011 §3) calls
    the same `auth.verify`. The UI asks for "your sudo password". With the Debian/Ubuntu sudoers
    default that is the account password, and the account must still be an administrator.
@@ -75,8 +76,29 @@ window and rules; only the password check changes.
 - A compromised hc-api can already act as any administrator (ADR 0011 "limits"); it can also now
   submit password guesses to the broker, which rate-limits `auth.verify` itself.
 
+## Known limitations (accepted)
+- **root sessions after locking root:** the per-request re-check reads `/etc/passwd` and
+  `/etc/group` only (hc-api cannot read `/etc/shadow`). `passwd -l root` stops new root sign-ins
+  but not open root sessions; end them on the Sessions page, or set root's shell to `nologin`,
+  which the re-check sees within 10 seconds. The same holds for locking any account; for other
+  accounts removing them from `sudo` is the lever.
+- **PAM policy:** running as root, `unix_chkpwd` checks the password hash directly. PAM modules
+  such as `pam_securetty`, `pam_access` and `/etc/nologin` are not applied, also for root.
+- **Timing:** every answer takes at least 600 ms. On a slow machine a yescrypt check can take
+  longer, so a real administrator name with a wrong password may answer later than an unknown
+  name.
+- **Recreated accounts:** sessions are bound to the account name. Deleting an account and
+  creating a different sudo account with the same name keeps the old sessions; revoke them.
+- **Upgrade:** the first start of this release ends every persisted session once (settings key
+  `auth.system_accounts`), so a session of an old app-only account cannot continue as a system
+  account of the same name. `-users-file` and `-oidc-config` are accepted and ignored with a log
+  warning so an edited `hc-api.env` still starts.
+- **Answers that are not wrong passwords:** broker unavailable, busy or rate-limited answers 503
+  and does not count toward the lockout; an expired password (after the correct password) says so.
+- **Passwords:** at most 511 bytes (unix_chkpwd's buffer holds 512 with the terminator).
+
 ## Acceptance criteria (from docs/security/PAM-AUTH-DEFERRED.md, adapted)
-1. An account outside `sudo`/`admin` is refused with the correct password; inside, it logs in with
+1. An account outside `sudo` is refused with the correct password; inside, it logs in with
    every scope.
 2. Fail closed: broker unavailable, `unix_chkpwd` missing or failing → login and step-up refused and
    audited; never "allow".

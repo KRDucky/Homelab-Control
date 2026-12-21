@@ -328,3 +328,29 @@ func TestConcurrentUse(t *testing.T) {
 		t.Fatalf("%+v", rep)
 	}
 }
+
+// Sessions of the earlier app-only accounts end once, at the first start of a
+// system-account build (ADR 0018); later sessions survive restarts again.
+func TestEndPreSystemAccountSessionsOnce(t *testing.T) {
+	d, err := Open(filepath.Join(dir(t), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx := context.Background()
+	m := auth.NewSessionManagerWith(d.Sessions())
+	old, _, _ := m.Create(auth.User{Username: "admin", Scopes: []string{"system.read"}}, "192.0.2.1", "x")
+	if n, err := d.EndPreSystemAccountSessions(ctx); err != nil || n != 1 {
+		t.Fatalf("first: %d %v", n, err)
+	}
+	if _, ok := m.Get(old); ok {
+		t.Fatal("app-account session survived the switch")
+	}
+	kept, _, _ := m.Create(auth.User{Username: "admin", Scopes: []string{"system.read"}}, "192.0.2.1", "x")
+	if n, err := d.EndPreSystemAccountSessions(ctx); err != nil || n != 0 {
+		t.Fatalf("second: %d %v", n, err)
+	}
+	if _, ok := m.Get(kept); !ok {
+		t.Fatal("a system-account session was ended by the second start")
+	}
+}

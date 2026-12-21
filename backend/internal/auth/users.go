@@ -241,18 +241,32 @@ var KnownScopes = map[string]bool{
 }
 
 // User is a signed-in account and its scopes. Since ADR 0018 accounts are
-// system accounts: an administrator (sudo or admin group) holds every scope.
+// system accounts: an administrator (sudo group) holds every scope.
 type User struct {
 	Username string
 	Scopes   []string
 }
 
+// Refusal reasons from Accounts.Authenticate that the handlers treat apart
+// from a wrong password. ReasonUnavailable and ReasonLimited mean the password
+// was not checked: they are not counted against the person and answer 503.
+// ReasonExpired comes only after a correct password.
+const (
+	ReasonUnavailable = "unavailable"
+	ReasonLimited     = "rate-limited"
+	ReasonExpired     = "expired"
+)
+
+// NotChecked reports whether a refusal reason means the password was never
+// checked (broker unavailable, busy or rate-limited).
+func NotChecked(reason string) bool { return reason == ReasonUnavailable || reason == ReasonLimited }
+
 // Accounts verifies passwords and re-checks accounts. Production uses system
 // accounts through the broker (api.SystemAccounts); tests use authtest.
 type Accounts interface {
 	// Authenticate checks a password for login or step-up. reason is a
-	// refusal class for the audit log ("" when ok); the person is only
-	// told "invalid username or password".
+	// refusal class for the audit log ("" when ok), one of the Reason
+	// constants or another class that the person sees as a wrong password.
 	Authenticate(ctx context.Context, username, password string) (u User, reason string, ok bool)
 	// Lookup re-checks that a session's account may still administer the
 	// host and returns its current scopes.

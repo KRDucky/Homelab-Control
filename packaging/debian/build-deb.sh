@@ -165,8 +165,8 @@ cat > "$stage/DEBIAN/postrm" <<'PRM'
 #!/bin/sh
 set -e
 if [ "$1" = purge ]; then
-  # users.json is from releases before ADR 0018 (no longer read).
-  rm -f /etc/homelab-control/users.json
+  # users.json and oidc.json are from releases before ADR 0018 (no longer read).
+  rm -f /etc/homelab-control/users.json /etc/homelab-control/oidc.json
   rmdir /etc/homelab-control 2>/dev/null || true
   echo "State, audit data and audit archives kept in /var/lib/homelab-control, /var/log/homelab-control and /var/log/homelab-control-broker (remove manually if no longer needed)."
 fi

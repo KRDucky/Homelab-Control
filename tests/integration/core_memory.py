@@ -112,6 +112,8 @@ def measure(directory):
 
 
 def measure_with(directory, account, password, sock, auth_sock):
+    # The real development broker runs only so its memory is measured; hc-api
+    # signs in through the test-only stand-in on auth_sock (ADR 0018).
     with child(directory, "hc-broker", "-dev-non-root", "-service-user", account,
                "-socket", sock, "-audit-log", "audit.jsonl", "-operations-journal", "ops.jsonl",
                "-modules-config", "modules.json") as broker, child(

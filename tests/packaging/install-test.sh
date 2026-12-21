@@ -116,7 +116,8 @@ check "services reported unsupported without systemd" 1 "$(grep -c '"id":"servic
 check "hardware endpoint" 200 "$(code -b "$jar" $b/api/v1/hardware)"
 check "hardware identity via broker" 1 "$( (curl -s -b "$jar" $b/api/v1/hardware || true) | grep -c '"identity":{"status":"ok"' || true)"
 check "broker audit written" 1 "$([ -s /tmp/broker-audit.jsonl ] && echo 1 || echo 0)"
-check "broker audit records auth.verify without the password" "1 0" "$(grep -c '"op":"auth.verify"' /tmp/broker-audit.jsonl | head -c1) $(grep -c -- "$pw" /tmp/broker-audit.jsonl || true)"
+n_verify=$(grep -c '"detail":"auth.verify user=' /tmp/broker-audit.jsonl || true)
+check "broker audit records auth.verify without the password" "yes 0" "$([ "${n_verify:-0}" -ge 1 ] && echo yes || echo "no:${n_verify:-0}") $(grep -c -- "$pw" /tmp/broker-audit.jsonl || true)"
 check "sessions endpoint (persistent)" 1 "$( (curl -s -b "$jar" $b/api/v1/auth/sessions || true) | grep -c '"persistent":true' || true)"
 check "state database private to the service user" "600 homelab-control" "$(stat -c '%a %U' /var/lib/homelab-control/state.db)"
 kill $apid $bpid 2>/dev/null || true; wait 2>/dev/null || true

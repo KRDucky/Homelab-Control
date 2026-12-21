@@ -895,7 +895,7 @@ func TestUnixChkpwdTemplates(t *testing.T) {
 	if _, err := x.RunStdin(context.Background(), RootUnixChkpwdVerify, []byte("pw"), "alice"); !errors.Is(err, ErrBadArg) {
 		t.Errorf("RunStdin on the password template: %v", err)
 	}
-	for _, pw := range [][]byte{nil, {}, []byte("a\x00b"), make([]byte, 513)} {
+	for _, pw := range [][]byte{nil, {}, []byte("a\x00b"), []byte(strings.Repeat("x", 512))} { // 512: no room for the NUL in MAXPASS
 		if _, err := x.RunPassword(context.Background(), RootUnixChkpwdVerify, pw, "alice"); !errors.Is(err, ErrBadArg) {
 			t.Errorf("password %q accepted: %v", pw, err)
 		}
@@ -905,5 +905,39 @@ func TestUnixChkpwdTemplates(t *testing.T) {
 	}
 	if _, err := x.Run(context.Background(), RootUnixChkpwdVerify, "alice"); err == nil {
 		t.Error("verify ran without a password")
+	}
+}
+
+// ADR 0018, through real exec: a stand-in unix_chkpwd receives exactly
+// "<user> nonull" with the password NUL-terminated on stdin (never in argv),
+// its exit code comes back, and the expiry template sends no stdin.
+func TestUnixChkpwdExecutesWithPasswordOnStdin(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	dir := t.TempDir()
+	args, in := filepath.Join(dir, "args"), filepath.Join(dir, "stdin")
+	fake := filepath.Join(dir, "unix_chkpwd")
+	body := "#!/bin/sh\nprintf '%s\\n' \"$@\" >'" + args + "'\ncat >'" + in + "'\nexit 7\n"
+	if err := os.WriteFile(fake, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := testRunner(t)
+	r.skipOwnerCheck = true
+	r.paths["unix_chkpwd"] = fake
+	res, err := r.RootExec().RunPassword(context.Background(), RootUnixChkpwdVerify, []byte("correct horse"), "alice")
+	if err != nil || res.ExitCode != 7 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	a, _ := os.ReadFile(args)
+	s, _ := os.ReadFile(in)
+	if string(a) != "alice\nnonull\n" || string(s) != "correct horse\x00" {
+		t.Fatalf("argv %q stdin %q", a, s)
+	}
+	res, err = r.RootExec().Run(context.Background(), RootUnixChkpwdExpiry, "alice")
+	a, _ = os.ReadFile(args)
+	s, _ = os.ReadFile(in)
+	if err != nil || res.ExitCode != 7 || string(a) != "alice\nchkexpiry\n" || len(s) != 0 {
+		t.Fatalf("expiry: %+v %v argv %q stdin %q", res, err, a, s)
 	}
 }

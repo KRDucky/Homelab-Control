@@ -173,7 +173,7 @@ func New(cfg Config, users auth.Accounts, audit *audit.Logger, collector *hostin
 	}
 	s := &Server{
 		cfg: cfg, users: users, sessions: auth.NewSessionManager(), throttle: auth.NewThrottle(),
-		audit: audit, collector: collector, ui: ui, loginSem: make(chan struct{}, 4), mux: http.NewServeMux(),
+		audit: audit, collector: collector, ui: ui, loginSem: make(chan struct{}, 2), mux: http.NewServeMux(),
 		stepups:      auth.NewStepUps(),
 		userLimit:    ratelimit.NewTokenBucket(burst, refill),
 		preauthLimit: ratelimit.NewPreauth(10*time.Second, 10*time.Second, time.Minute),
@@ -681,6 +681,19 @@ func (s *Server) admitLogin(w http.ResponseWriter) (func(), bool) {
 	}
 }
 
+// refuseUnchecked answers 503 when the password was never checked (broker
+// unavailable, busy or rate-limited): not a wrong password, so the caller
+// does not count it against the person (ADR 0018).
+func refuseUnchecked(w http.ResponseWriter, reason string) bool {
+	if !auth.NotChecked(reason) {
+		return false
+	}
+	w.Header().Set("Retry-After", "5")
+	writeError(w, http.StatusServiceUnavailable, "auth_unavailable",
+		"The password could not be checked right now. Try again in a few seconds.")
+	return true
+}
+
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Session, _ string) {
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "expected application/json")
@@ -711,8 +724,16 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Ses
 	defer release()
 	u, reason, ok := s.users.Authenticate(r.Context(), req.Username, req.Password)
 	if !ok {
-		s.throttle.Fail(req.Username, ip)
 		s.auditLog("auth.login", req.Username, r, "failure", reason)
+		if refuseUnchecked(w, reason) {
+			return
+		}
+		s.throttle.Fail(req.Username, ip)
+		if reason == auth.ReasonExpired {
+			writeError(w, http.StatusUnauthorized, "password_expired",
+				"The password of this account has expired or must be changed. Change it on the server with passwd, then sign in again.")
+			return
+		}
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
 		return
 	}

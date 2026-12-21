@@ -53,9 +53,10 @@ func authEnv(t *testing.T, expiry int, fail error) (*Env, *[]chkpwdCall) {
 		}
 		return 7, nil // PAM_AUTH_ERR
 	}}
-	old, oldLimit := authMinDuration, authLimit
+	old, oldLimit, oldUser := authMinDuration, authLimit, authUserLimit
 	authMinDuration, authLimit = 0, &rateWindow{max: 1000, window: time.Minute}
-	t.Cleanup(func() { authMinDuration, authLimit = old, oldLimit })
+	authUserLimit = &userRateWindows{max: 1000, window: time.Minute, users: map[string]*rateWindow{}}
+	t.Cleanup(func() { authMinDuration, authLimit, authUserLimit = old, oldLimit, oldUser })
 	return env, calls
 }
 
@@ -139,6 +140,21 @@ func TestAuthVerifyRateLimitAndMinimumTime(t *testing.T) {
 		t.Fatalf("%+v calls=%d", r, len(*calls))
 	}
 	authLimit = &rateWindow{max: 10, window: time.Minute}
+	// Per account: guesses against alice do not lock out root, and names
+	// that are not administrators use up neither limit.
+	authUserLimit = &userRateWindows{max: 1, window: time.Minute, users: map[string]*rateWindow{}}
+	for i := 0; i < 20; i++ {
+		verify(t, env, "nobody", "x")
+	}
+	if r, _ := verify(t, env, "alice", "wrong"); r.Reason != AuthRefusedPassword {
+		t.Fatalf("alice first: %+v", r)
+	}
+	if r, _ := verify(t, env, "alice", "correct horse"); r.Reason != AuthRefusedLimited {
+		t.Fatalf("alice second: %+v", r)
+	}
+	if r, _ := verify(t, env, "root", "correct horse"); !r.Accepted {
+		t.Fatalf("root locked out by alice's limit: %+v", r)
+	}
 	authMinDuration = 80 * time.Millisecond
 	start := time.Now()
 	if r, _ := verify(t, env, "nobody", "x"); r.Accepted {

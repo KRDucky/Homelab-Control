@@ -3131,7 +3131,7 @@ paths:
     post:
       parameters:
         - { $ref: '#/components/parameters/Origin' }
-      summary: 'Create a session for a system account (ADR 0018): uid 1000 or above with a login shell and membership of the sudo or admin group; or root, only while the root account is enabled (it is locked on Ubuntu), flagged with root_account and warned against. The password is checked by the broker (unix_chkpwd); an administrator holds every scope.'
+      summary: 'Create a session for a system account (ADR 0018): uid 1000 or above with a login shell and membership of the sudo group; or root, only while the root account is enabled (it is locked on Ubuntu), flagged with root_account and warned against. The password is checked by the broker (unix_chkpwd); an administrator holds every scope.'
       security: []
       requestBody:
         required: true
@@ -3143,7 +3143,7 @@ paths:
               required: [username, password]
               properties:
                 username: { type: string, maxLength: 32 }
-                password: { type: string, maxLength: 512 }
+                password: { type: string, maxLength: 511, description: 'At most 511 bytes in UTF-8 (the server counts bytes)' }
       responses:
         '200': { description: Session created; cookie set, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
         '400': { description: Malformed body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -3525,7 +3525,7 @@ paths:
       security: [{ session: [], csrf: [] }]
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, additionalProperties: false, required: [password], properties: { password: { type: string, maxLength: 512 } } } } }
+        content: { application/json: { schema: { type: object, additionalProperties: false, required: [password], properties: { password: { type: string, maxLength: 511, description: 'At most 511 bytes in UTF-8 (the server counts bytes)' } } } } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, required: [step_up_until], properties: { step_up_until: { type: string, format: date-time } } } } } }
         '403': { description: 'invalid_credentials, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }

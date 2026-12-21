@@ -127,3 +127,19 @@ func TestStepUpScopedToSessionAndCleared(t *testing.T) {
 		t.Fatal("logout left the step-up")
 	}
 }
+
+// A sudo password that was never checked (broker down or busy) is 503 and does
+// not use up the shared lockout (ADR 0018).
+func TestStepUpUncheckedIsNotAFailure(t *testing.T) {
+	h := harnessWith(t, newFake(), []string{auth.ScopeServicesRead})
+	h.users.Refuse = auth.ReasonUnavailable
+	for i := 0; i < 10; i++ {
+		if code := h.stepUp(fullPW); code != http.StatusServiceUnavailable {
+			t.Fatalf("unavailable: %d", code)
+		}
+	}
+	h.users.Refuse = ""
+	if code := h.stepUp(fullPW); code != 200 {
+		t.Fatalf("locked out by unchecked attempts: %d", code)
+	}
+}

@@ -30,7 +30,7 @@ mkdir -m 0700 "$state/etc"
 printf 'root:x:0:0:root:/root:/bin/bash\nadmin:x:1000:1000::/home/admin:/bin/bash\nauditor:x:1001:1001::/home/auditor:/bin/bash\n' >"$state/etc/passwd"
 printf 'sudo:x:27:admin\nadmin:x:1000:\nauditor:x:1001:\n' >"$state/etc/group"
 printf '{"admins":{"admin":"%s"},"others":{"auditor":"noscope-password-123"}}\n' "$pw" >"$state/accounts.json"
-python3 "$root/tests/integration/fake_broker.py" "$state/broker.sock" "$state/accounts.json" &
+python3 -I "$root/tests/integration/fake_broker.py" "$state/broker.sock" "$state/accounts.json" &
 bpid=$!
 for _ in $(seq 50); do [ -S "$state/broker.sock" ] && break; sleep 0.1; done
 "$bin/hc-api" -listen "127.0.0.1:$port" -dev-insecure-http -broker-socket "$state/broker.sock" -dev-etc-dir "$state/etc" \

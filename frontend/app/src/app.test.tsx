@@ -157,6 +157,24 @@ describe('App', () => {
     expect(await screen.findByLabelText('Username')).toBeTruthy();
   });
 
+  it('tells an unchecked password and an expired password apart from a wrong one', async () => {
+    for (const [status, error, text] of [
+      [503, 'auth_unavailable', /could not be checked right now/],
+      [401, 'password_expired', /has expired or must be changed/],
+    ] as const) {
+      mockFetch({
+        'GET /api/v1/auth/session': { status: 401, body: {} },
+        'POST /api/v1/auth/login': { status, body: { error, message: 'x' } },
+      });
+      const { unmount } = render(<App />);
+      fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'admin' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'a-long-password' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      expect(await screen.findByText(text)).toBeTruthy();
+      unmount();
+    }
+  });
+
   it('warns while signed in as root (ADR 0018) and not otherwise', async () => {
     mockFetch({
       'GET /api/v1/auth/session': {

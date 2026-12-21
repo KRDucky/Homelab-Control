@@ -912,12 +912,16 @@ func (x *Root) RunStdin(ctx context.Context, t RootTemplate, stdin []byte, targe
 	return x.run(ctx, t, stdin, targets...)
 }
 
-// maxPasswordBytes is PAM_MAX_RESP_SIZE, the most unix_chkpwd reads.
-const maxPasswordBytes = 512
+// maxPasswordBytes is one less than MAXPASS (512), the buffer unix_chkpwd
+// reads into: it needs room for the NUL terminator, so a 512-byte password
+// would be read as no password (independent review).
+const maxPasswordBytes = 511
 
 // RunPassword runs unix_chkpwd.verify for user with password on stdin,
 // NUL-terminated as unix_chkpwd requires. The password is never an
-// argument; the stdin copy is zeroed after the child exits.
+// argument. This stdin copy is cleared after the child exits; other copies
+// (the request frame, the decoded JSON string) stay in memory until garbage
+// collected, so this is best effort only.
 func (x *Root) RunPassword(ctx context.Context, t RootTemplate, password []byte, user string) (Result, error) {
 	if !templateFlagsByID[t].readsPassword {
 		return Result{}, ErrBadArg

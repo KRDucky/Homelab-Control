@@ -49,8 +49,8 @@ func TestAdminRule(t *testing.T) {
 		"alice":   nil,           // supplementary sudo
 		"carol":   ErrNotAdmin,   // primary group sudo only: not a member listing
 		"admin":   ErrNotAdmin,   // own private group named admin
-		"frank":   nil,           // admin group
-		"bob":     ErrNotAdmin,   // no admin group
+		"frank":   ErrNotAdmin,   // group admin: not granted by Debian's sudoers
+		"bob":     ErrNotAdmin,   // not in sudo
 		"dave":    ErrNoShell,    // nologin
 		"erin":    ErrNoShell,    // false
 		"svc":     ErrSystemUser, // uid < 1000 even in sudo

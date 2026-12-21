@@ -101,8 +101,9 @@ validation, owner acceptance or activation.
 ### Accounts
 
 Homelab Control has no accounts of its own ([ADR 0018](docs/adr/0018-system-account-login.md)).
-Sign in with an account on the host that may use sudo: uid 1000 or above, not root, a login shell,
-and a member of the `sudo` group (`admin` on older Ubuntu). The password is the account's own
+Sign in with an account on the host that may use sudo: uid 1000 or above, a login shell,
+and a member of the `sudo` group. `root` can sign in only while the root account is enabled (it is
+locked on Ubuntu); the pages then warn against it. The password is the account's own
 system password, checked by the broker. Such an account can do everything the installed modules
 offer. Disruptive changes ask for the same password again (the sudo password prompt).
 Taking the account out of the `sudo` group ends its access within 10 seconds.

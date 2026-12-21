@@ -319,3 +319,26 @@ func TestRootSignInIsFlagged(t *testing.T) {
 		t.Fatalf("audit: %s", h.audit)
 	}
 }
+
+// A password that was never checked (broker unavailable, busy or limited) is
+// 503 and does not count toward the lockout; an expired password gets its own
+// hint, given only after the correct password (ADR 0018).
+func TestLoginRefusalsThatAreNotWrongPasswords(t *testing.T) {
+	h := newHarness(t)
+	for _, reason := range []string{auth.ReasonUnavailable, auth.ReasonLimited} {
+		h.users.Refuse = reason
+		for i := 0; i < 10; i++ {
+			if rr := h.login("reader", "reader-password-123"); rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "auth_unavailable") {
+				t.Fatalf("%s: %d %s", reason, rr.Code, rr.Body)
+			}
+		}
+	}
+	h.users.Refuse = ""
+	if rr := h.login("reader", "reader-password-123"); rr.Code != 200 {
+		t.Fatalf("locked out by checks that never happened: %d %s", rr.Code, rr.Body)
+	}
+	h.users.Refuse = auth.ReasonExpired
+	if rr := h.login("reader", "reader-password-123"); rr.Code != 401 || !strings.Contains(rr.Body.String(), "password_expired") {
+		t.Fatalf("expired: %d %s", rr.Code, rr.Body)
+	}
+}
