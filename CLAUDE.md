@@ -16,6 +16,8 @@ You are the lead architect and implementation engineer for Homelab Control, an i
 
 Then: `docs/adr/README.md`, `docs/audit/SPEC-CONTRADICTIONS.md`, `docs/dev/DEVELOPMENT.md`.
 
+Shared by Codex and Claude Code (owner): `docs/dev/SHARED-AGENT-INSTRUCTIONS.md`. Follow it together with the rules below.
+
 ## Non-negotiable rules
 - Homelab Control is independent: do not add Webmin code, assets, modules or a Webmin bridge. Audit the licenses of every reused and new dependency.
 - Build a cohesive React/TypeScript UI and versioned API. Never expose unrestricted root access through new APIs.
