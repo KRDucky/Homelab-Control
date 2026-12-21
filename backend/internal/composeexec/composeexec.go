@@ -31,7 +31,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"homelab-control/backend/internal/composeinfo"
@@ -250,6 +249,14 @@ func (h *Helper) resolve(ctx context.Context, req composeinfo.Request) (*project
 		return nil, refuse("the project directory cannot be opened")
 	}
 	pr.root = root
+	// A rootless endpoint's labels are written by an unprivileged user, so the
+	// directory they name is only trusted when that user owns it. The check is
+	// on the opened directory, after any symlink in its path, so a label (or a
+	// retargeted link) cannot point this root helper at another user's files.
+	if st, err := root.Lstat("."); err != nil || !pr.ownedByEndpoint(st) {
+		root.Close()
+		return nil, refuse("the project directory is not owned by the rootless endpoint's user; HomeControl does not open it")
+	}
 	if len(pr.compose) == 0 && filesBlock == "" {
 		for _, n := range composeNames {
 			if st, err := root.Lstat(n); err == nil && st.Mode().IsRegular() {
@@ -263,7 +270,7 @@ func (h *Helper) resolve(ctx context.Context, req composeinfo.Request) (*project
 		}
 	}
 	if filesBlock == "" {
-		files, err := dockerprobe.HashProjectFiles(root, pr.compose)
+		files, err := dockerprobe.HashProjectFiles(root, pr.compose, dockerprobe.TrustedOwner(pr.ep))
 		if err != nil {
 			root.Close()
 			return nil, refuse("%s", err.Error())
@@ -323,7 +330,11 @@ func (h *Helper) loadEnv(pr *project) {
 		pr.envErr = ".env is larger than 64 KiB; edit it by hand"
 		return
 	}
-	b, err := readSmall(pr.root, composeinfo.EnvFile, composeinfo.MaxEnvBytes)
+	b, err := readSmall(pr, composeinfo.EnvFile, composeinfo.MaxEnvBytes)
+	if errors.Is(err, errNotOwned) {
+		pr.envErr = ".env is " + errNotOwned.Error() + "; HomeControl does not read it"
+		return
+	}
 	if err != nil || composeinfo.Hash(b) != f.SHA256 {
 		pr.envErr = ".env changed while it was read; try again"
 		return
@@ -332,8 +343,18 @@ func (h *Helper) loadEnv(pr *project) {
 	pr.env = composeinfo.ParseEnv(pr.envText)
 }
 
-func readSmall(root *os.Root, rel string, max int64) ([]byte, error) {
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+// ownedByEndpoint reports whether st may be read or replaced for this
+// project (see dockerprobe.TrustedOwner).
+func (p *project) ownedByEndpoint(st os.FileInfo) bool {
+	return dockerprobe.OwnedBy(st, dockerprobe.TrustedOwner(p.ep))
+}
+
+// readSmall reads a project file through dockerprobe.OpenProjectFile: no
+// final symlink, no FIFO or device, and on a rootless endpoint only a file
+// of the endpoint's user (a hard link to someone else's file is not read
+// with root's rights).
+func readSmall(pr *project, rel string, max int64) ([]byte, error) {
+	f, _, err := dockerprobe.OpenProjectFile(pr.root, rel, dockerprobe.TrustedOwner(pr.ep))
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +369,10 @@ func readSmall(root *os.Root, rel string, max int64) ([]byte, error) {
 	return b, nil
 }
 
-var errTooLarge = errors.New("too large")
+var (
+	errTooLarge = errors.New("too large")
+	errNotOwned = dockerprobe.ErrNotOwned
+)
 
 // ---- reads -------------------------------------------------------------------
 
@@ -362,7 +386,10 @@ func (h *Helper) source(pr *project, res *composeinfo.Result) error {
 			src.Env.Exists, src.Env.SHA256 = f.Exists, f.SHA256
 			continue
 		}
-		b, err := readSmall(pr.root, f.Path, composeinfo.MaxReadBytes)
+		b, err := readSmall(pr, f.Path, composeinfo.MaxReadBytes)
+		if errors.Is(err, errNotOwned) {
+			return refuse("%s is %s", f.Path, errNotOwned.Error())
+		}
 		if err != nil && !errors.Is(err, errTooLarge) {
 			return refuse("%s cannot be read", f.Path)
 		}
@@ -692,7 +719,7 @@ func (h *Helper) edit(ctx context.Context, pr *project, req composeinfo.Request,
 		rv.Consequences = []string{"Writes .env with mode 0600 (an existing file keeps its owner). The previous file is kept as a backup readable only by root.",
 			"Running containers keep their old values until the project is brought up again."}
 	} else {
-		old, err := readSmall(pr.root, e.File, composeinfo.MaxReadBytes)
+		old, err := readSmall(pr, e.File, composeinfo.MaxReadBytes)
 		if err != nil || composeinfo.Hash(old) != cur.SHA256 {
 			res.Conflict = true
 			return refuse("%s changed while it was read; reload it", e.File)
@@ -731,7 +758,7 @@ func (h *Helper) edit(ctx context.Context, pr *project, req composeinfo.Request,
 	if err := h.writeFile(pr, e.File, cur.Exists, newText); err != nil {
 		return refuse("%s could not be written (%s); the previous file is unchanged or in the backup %s", e.File, err.Error(), backup)
 	}
-	files, err := dockerprobe.HashProjectFiles(pr.root, pr.compose)
+	files, err := dockerprobe.HashProjectFiles(pr.root, pr.compose, dockerprobe.TrustedOwner(pr.ep))
 	run := &composeinfo.Run{Steps: []composeinfo.Step{}, Backup: backup}
 	if err == nil {
 		run.Files = files

@@ -102,14 +102,43 @@ func (p *Probe) ClassifyDir(dir string, cfg dockerinfo.Config) (string, []string
 // maxHashedFile bounds one hashed project file.
 const maxHashedFile = 1 << 20
 
+// AnyOwner is the owner argument for a rootful endpoint, whose users are
+// root-equivalent: files of any owner may be read.
+const AnyOwner = -1
+
+// TrustedOwner is the UID that must own a project's directory and files
+// before a root process reads them: the endpoint's user on a rootless
+// endpoint (its container labels are written by that unprivileged user),
+// AnyOwner on a rootful one.
+func TrustedOwner(ep dockerinfo.EndpointConfig) int {
+	if ep.Mode == dockerinfo.ModeRootless {
+		return ep.UID
+	}
+	return AnyOwner
+}
+
+// OwnedBy reports whether st belongs to owner (always for AnyOwner).
+func OwnedBy(st os.FileInfo, owner int) bool {
+	if owner == AnyOwner {
+		return true
+	}
+	s, ok := st.Sys().(*syscall.Stat_t)
+	return ok && int(s.Uid) == owner
+}
+
+// ErrNotOwned marks a project file or directory that does not belong to the
+// rootless endpoint's user.
+var ErrNotOwned = errors.New("not owned by the rootless endpoint's user")
+
 // HashProjectFiles hashes the compose files (relative paths) and the .env of
 // a project directory opened as an os.Root, so no path can leave it. Every
-// file must be a regular file (never a symlink) of at most 1 MiB; a missing
-// .env is recorded as absent.
-func HashProjectFiles(root *os.Root, compose []string) ([]composeinfo.FileInfo, error) {
+// file must be a regular file (never a symlink, FIFO or device) of at most
+// 1 MiB owned by owner (see TrustedOwner); a missing .env is recorded as
+// absent.
+func HashProjectFiles(root *os.Root, compose []string, owner int) ([]composeinfo.FileInfo, error) {
 	out := make([]composeinfo.FileInfo, 0, len(compose)+1)
 	for _, rel := range compose {
-		fi, err := hashOne(root, rel, "compose")
+		fi, err := hashOne(root, rel, "compose", owner)
 		if err != nil {
 			return nil, err
 		}
@@ -118,33 +147,55 @@ func HashProjectFiles(root *os.Root, compose []string) ([]composeinfo.FileInfo, 
 		}
 		out = append(out, fi)
 	}
-	env, err := hashOne(root, composeinfo.EnvFile, "env")
+	env, err := hashOne(root, composeinfo.EnvFile, "env", owner)
 	if err != nil {
 		return nil, err
 	}
 	return append(out, env), nil
 }
 
-func hashOne(root *os.Root, rel, kind string) (composeinfo.FileInfo, error) {
+// OpenProjectFile opens rel read-only without following a final symlink and
+// without blocking on a FIFO, then checks the open file itself: it must be a
+// regular file owned by owner. The caller closes it.
+func OpenProjectFile(root *os.Root, rel string, owner int) (*os.File, os.FileInfo, error) {
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	st, err := f.Stat()
+	switch {
+	case err != nil:
+	case !st.Mode().IsRegular():
+		err = errNotRegular
+	case !OwnedBy(st, owner):
+		err = ErrNotOwned
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, st, nil
+}
+
+var errNotRegular = errors.New("not a regular file")
+
+func hashOne(root *os.Root, rel, kind string, owner int) (composeinfo.FileInfo, error) {
 	fi := composeinfo.FileInfo{Path: rel, Kind: kind}
-	st, err := root.Lstat(rel)
-	if errors.Is(err, os.ErrNotExist) {
+	f, st, err := OpenProjectFile(root, rel, owner)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
 		return fi, nil
-	}
-	if err != nil {
-		return fi, errors.New(rel + " cannot be inspected")
-	}
-	if !st.Mode().IsRegular() {
+	case errors.Is(err, syscall.ELOOP), errors.Is(err, errNotRegular):
 		return fi, errors.New(rel + " is not a regular file (symbolic links are not followed)")
-	}
-	if st.Size() > maxHashedFile {
-		return fi, errors.New(rel + " is larger than 1 MiB")
-	}
-	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
-	if err != nil {
+	case errors.Is(err, ErrNotOwned):
+		return fi, errors.New(rel + " is " + ErrNotOwned.Error())
+	case err != nil:
 		return fi, errors.New(rel + " cannot be opened")
 	}
 	defer f.Close()
+	if st.Size() > maxHashedFile {
+		return fi, errors.New(rel + " is larger than 1 MiB")
+	}
 	b, err := io.ReadAll(io.LimitReader(f, maxHashedFile+1))
 	if err != nil || len(b) > maxHashedFile {
 		return fi, errors.New(rel + " cannot be read")
@@ -211,14 +262,14 @@ func (p *Probe) LoadAdoptions() (composeinfo.AdoptionStore, error) {
 
 // markAdoptions sets Adopted and AdoptionChanged on adopted projects and
 // clears AdoptionRequired for those whose files still match the record.
-func (p *Probe) markAdoptions(endpoint string, projects []dockerinfo.Project) {
+func (p *Probe) markAdoptions(ep dockerinfo.EndpointConfig, projects []dockerinfo.Project) {
 	store, err := p.LoadAdoptions()
 	if err != nil || len(store.Projects) == 0 {
 		return
 	}
 	for i := range projects {
 		pr := &projects[i]
-		rec, ok := store.Find(endpoint, pr.Name)
+		rec, ok := store.Find(ep.ID, pr.Name)
 		if !ok || rec.WorkingDir != pr.WorkingDir || pr.Owner == dockerinfo.OwnerHomeControl {
 			continue
 		}
@@ -240,7 +291,13 @@ func (p *Probe) markAdoptions(endpoint string, projects []dockerinfo.Project) {
 		if err != nil {
 			continue
 		}
-		files, err := HashProjectFiles(root, rel)
+		// The recorded directory is re-checked: on a rootless endpoint it
+		// must still belong to the endpoint's user (HC-013).
+		if st, err := root.Lstat("."); err != nil || !OwnedBy(st, TrustedOwner(ep)) {
+			root.Close()
+			continue
+		}
+		files, err := HashProjectFiles(root, rel, TrustedOwner(ep))
 		root.Close()
 		if err == nil && len(rec.Compare(files)) == 0 {
 			pr.AdoptionChanged = false

@@ -41,6 +41,14 @@ UI → hc-api (session, CSRF, scope, body shape, audit "requested")
   it") until adopted. Adoption records the directory and SHA-256 of each compose file and `.env`. When any
   recorded file changes outside HomeControl, writes are refused again ("changed since it was adopted") and the
   inventory shows `adoptionChanged`. HomeControl's own saves update the record.
+- **Rootless directories (HC-013).** A rootless endpoint's container labels are written by an unprivileged user,
+  so the root helpers (`hc-docker-compose` and the adoption check in `hc-docker-probe`) open the directory they name
+  only when the endpoint's user owns the opened directory (checked on the open descriptor, after any symlink in its
+  path). Every project file they read or hash is opened without following a final symlink or blocking on a FIFO,
+  and must be a regular file owned by that user. A label that points at another user's files, at a HomeControl
+  project under `stacksRoot`, or at a symlink to either is refused before anything is read, written or run. A
+  rootless user's project under a root-owned `stacksRoot` directory is refused the same way until that directory
+  belongs to the user. Rootful endpoints are unchanged: their users are root-equivalent.
 - **Concurrency.** The editor sends `base`, the hash it read; a different current hash is a `conflict`. Plan
   digests cover files, owner, adoption and (for destroy) named and anonymous volume identities, so a change between
   review and apply is refused with nothing run.

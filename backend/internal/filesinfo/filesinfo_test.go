@@ -14,6 +14,18 @@ import (
 	"testing"
 )
 
+// file and fileRoot mirror the setting's JSON (package fileroots parses it).
+type file struct {
+	Version int        `json:"version"`
+	Roots   []fileRoot `json:"roots"`
+}
+
+type fileRoot struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Path  string `json:"path"`
+}
+
 func writeSetting(t *testing.T, roots []fileRoot) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "files.json")
