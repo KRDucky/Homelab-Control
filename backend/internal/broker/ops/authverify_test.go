@@ -108,19 +108,32 @@ func TestAuthVerifyRefusals(t *testing.T) {
 // Fail closed: a unix_chkpwd that cannot run, an unreadable account file or
 // a missing root handle is an error, never "accepted".
 func TestAuthVerifyFailsClosed(t *testing.T) {
+	// unix_chkpwd failing to run after the account check: an ordinary
+	// refusal, never accepted, and the same kind of answer as for a name
+	// that is not an administrator (fourth review 1).
 	env, _ := authEnv(t, 0, errors.New("exec failed"))
-	if _, err := verify(t, env, "alice", "correct horse"); code(err) != proto.CodeUnavailable {
-		t.Fatalf("%v", err)
+	if r, err := verify(t, env, "alice", "correct horse"); err != nil || r.Accepted || r.Reason != AuthRefusedCheck {
+		t.Fatalf("admin: %+v %v", r, err)
+	}
+	if r, err := verify(t, env, "bob", "correct horse"); err != nil || r.Accepted || r.Reason != AuthRefusedAccount {
+		t.Fatalf("non-admin: %+v %v", r, err)
 	}
 	env, _ = authEnv(t, 0, nil)
 	env.EtcDir = t.TempDir()
 	if _, err := verify(t, env, "alice", "correct horse"); code(err) != proto.CodeUnavailable {
 		t.Fatalf("%v", err)
 	}
-	env, _ = authEnv(t, 0, nil)
+	// No way to check passwords at all: "unavailable" for every name alike,
+	// decided before the account check.
+	env, calls := authEnv(t, 0, nil)
 	env.Chkpwd = nil
-	if _, err := verify(t, env, "alice", "correct horse"); code(err) != proto.CodeUnavailable {
-		t.Fatalf("%v", err)
+	for _, user := range []string{"alice", "bob", "nobody", "root"} {
+		if _, err := verify(t, env, user, "correct horse"); code(err) != proto.CodeUnavailable {
+			t.Fatalf("%s: %v", user, err)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatal("ran without a handle")
 	}
 	for _, raw := range []string{`{}`, `{"username":"alice"}`, `{"username":"alice","password":"x","extra":1}`,
 		`{"username":"alice","password":"` + strings.Repeat("x", 513) + `"}`} {

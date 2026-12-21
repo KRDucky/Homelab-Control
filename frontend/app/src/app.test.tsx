@@ -160,6 +160,7 @@ describe('App', () => {
   it('tells an unchecked password and an expired password apart from a wrong one', async () => {
     for (const [status, error, text] of [
       [503, 'auth_unavailable', /could not be checked right now/],
+      [503, 'service_busy', /could not be checked right now/],
       [401, 'password_expired', /has expired or must be changed/],
     ] as const) {
       mockFetch({

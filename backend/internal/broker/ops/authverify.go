@@ -39,10 +39,11 @@ const (
 	AuthRefusedPassword = "password" // wrong password
 	AuthRefusedExpired  = "expired"  // locked, expired or must change password
 	AuthRefusedLimited  = "rate-limited"
-	// AuthRefusedCheck: the password was correct but the lock and expiry
-	// check could not run. An ordinary refusal: answering "unavailable" here
-	// would tell the caller the password was right.
-	AuthRefusedCheck = "expiry-check-failed"
+	// AuthRefusedCheck: unix_chkpwd could not run after the account check
+	// (the password check, or the lock and expiry check after a correct
+	// password). An ordinary refusal: "unavailable" here would tell
+	// administrator names apart, or confirm a correct password.
+	AuthRefusedCheck = "check-failed"
 )
 
 // authMinDuration is the least time every auth.verify answer takes, so an
@@ -170,6 +171,17 @@ func authVerify(ctx context.Context, env *Env, raw json.RawMessage) (any, error)
 	if err := dec.Decode(&a); err != nil || a.Password == "" || len(a.Password) > 511 || strings.IndexByte(a.Password, 0) >= 0 {
 		return nil, &proto.Error{Code: proto.CodeBadRequest, Message: "a username and password are required"}
 	}
+	// Whether passwords can be checked at all is decided before the account
+	// check, so "unavailable" is the same answer for every name (fourth
+	// review). After the account check, a failed run is a counted refusal.
+	if env.Chkpwd == nil {
+		if err := env.RootExec.Available(runner.RootUnixChkpwdVerify); err != nil {
+			return nil, &proto.Error{Code: proto.CodeUnavailable, Message: "password checking is not available (unix_chkpwd)"}
+		}
+		if err := env.RootExec.Available(runner.RootUnixChkpwdExpiry); err != nil {
+			return nil, &proto.Error{Code: proto.CodeUnavailable, Message: "password checking is not available (unix_chkpwd)"}
+		}
+	}
 	etc := env.EtcDir
 	if etc == "" {
 		etc = "/etc"
@@ -189,9 +201,6 @@ func authVerify(ctx context.Context, env *Env, raw json.RawMessage) (any, error)
 	}
 	run := env.Chkpwd
 	if run == nil {
-		if env.RootExec == nil {
-			return nil, &proto.Error{Code: proto.CodeUnavailable, Message: "password checking is not available"}
-		}
 		run = func(ctx context.Context, t runner.RootTemplate, password []byte, user string) (int, error) {
 			var res runner.Result
 			var err error
@@ -207,7 +216,9 @@ func authVerify(ctx context.Context, env *Env, raw json.RawMessage) (any, error)
 	defer clear(pw)
 	code, err := run(ctx, runner.RootUnixChkpwdVerify, pw, a.Username)
 	if err != nil {
-		return nil, &proto.Error{Code: proto.CodeUnavailable, Message: "the password could not be checked (unix_chkpwd)"}
+		// Only administrator names get here: an uncounted "unavailable"
+		// would tell them apart. An ordinary refusal instead.
+		return AuthVerifyResult{Reason: AuthRefusedCheck}, nil
 	}
 	if code != 0 {
 		return AuthVerifyResult{Reason: AuthRefusedPassword}, nil

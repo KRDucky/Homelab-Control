@@ -681,8 +681,8 @@ func (s *Server) admitLogin(w http.ResponseWriter) (func(), bool) {
 	}
 }
 
-// refuseUnchecked answers 503 when the password was never checked (broker
-// unavailable, busy or rate-limited): not a wrong password, so the caller
+// refuseUnchecked answers 503 when the password was never checked (the broker
+// was unreachable, busy or timed out): not a wrong password, so the caller
 // does not count it against the person (ADR 0018).
 func refuseUnchecked(w http.ResponseWriter, reason string) bool {
 	if !auth.NotChecked(reason) {

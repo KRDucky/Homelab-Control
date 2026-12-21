@@ -68,7 +68,8 @@ window and rules; only the password check changes.
   the request frame and reaches `unix_chkpwd` on stdin. It is never in argv, environment, logs, audit
   records, the operation journal or error messages. ADR 0011 §3's "the password never leaves hc-api"
   is amended accordingly.
-- `auth.verify` takes no plan token and writes nothing. Its broker audit record names the user only.
+- `auth.verify` takes no plan token and writes nothing. Its broker audit record names the user and the outcome class
+  (`result=accepted`, `result=password`…), never the password.
 
 ## Limits
 - Accounts from LDAP/SSSD or other NSS sources are not supported: only `/etc/passwd`, `/etc/group`
@@ -103,9 +104,10 @@ window and rules; only the password check changes.
 - **Expired-password hint:** `password_expired` is answered only after the correct password, so it
   confirms that password for an expired account. Accepted: the attempt is still counted, and the
   person needs the hint to recover.
-- **Unchecked answers:** only an unreachable, busy or timed-out broker answers 503 uncounted. Any
-  other broker error, the broker's own rate limit, and a lock/expiry check that fails after a
-  correct password are ordinary counted refusals with the wrong-password answer. Only administrator
+- **Unchecked answers:** only an unreachable, busy or timed-out broker answers 503 uncounted, and a
+  broker that cannot run `unix_chkpwd` at all says so before the account check, for every name
+  alike. Any other broker error, the broker's own rate limit, and a `unix_chkpwd` run that fails
+  after the account check are ordinary counted refusals with the wrong-password answer. Only administrator
   names reach the broker's limits, so a distinct answer there would tell them apart (third review).
   During a guessing attack a real administrator may therefore see "invalid username or password"
   until the limit window passes.

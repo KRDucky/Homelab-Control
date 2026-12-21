@@ -962,3 +962,31 @@ func TestRestrictedRootHandle(t *testing.T) {
 		t.Fatal("nil handle became usable")
 	}
 }
+
+// Available checks the handle and the binary without running anything; a
+// binary removed after start-up is reported at call time (fourth review 1).
+func TestRootAvailable(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "unix_chkpwd")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := testRunner(t)
+	r.skipOwnerCheck = true
+	r.paths["unix_chkpwd"] = fake
+	x := r.RootExec().Restrict(RootUnixChkpwdVerify)
+	if err := x.Available(RootUnixChkpwdVerify); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.Available(RootUnixChkpwdExpiry); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("undeclared: %v", err)
+	}
+	os.Remove(fake)
+	if err := x.Available(RootUnixChkpwdVerify); err == nil {
+		t.Fatal("removed binary reported available")
+	}
+	var nilRoot *Root
+	if err := nilRoot.Available(RootUnixChkpwdVerify); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("nil: %v", err)
+	}
+}

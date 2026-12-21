@@ -320,7 +320,7 @@ func TestRootSignInIsFlagged(t *testing.T) {
 	}
 }
 
-// A password that was never checked (broker unavailable, busy or limited) is
+// A password that was never checked (broker unreachable, busy or timed out) is
 // 503 and does not count toward the lockout; an expired password gets its own
 // hint, given only after the correct password (ADR 0018).
 func TestLoginRefusalsThatAreNotWrongPasswords(t *testing.T) {

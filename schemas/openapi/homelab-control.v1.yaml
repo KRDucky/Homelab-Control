@@ -3147,10 +3147,11 @@ paths:
       responses:
         '200': { description: Session created; cookie set, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
         '400': { description: Malformed body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '401': { description: Invalid credentials, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: 'invalid_credentials (also for an account that may not sign in, a broker rate limit or a failed check), or password_expired after the correct password of an expired account', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not JSON, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { description: Throttled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'auth_unavailable (the broker could not be reached or answer; not counted toward the lockout) or service_busy (2 checks already running); Retry-After is set', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /auth/logout:
     post:
       parameters:
@@ -3528,8 +3529,12 @@ paths:
         content: { application/json: { schema: { type: object, additionalProperties: false, required: [password], properties: { password: { type: string, maxLength: 511, description: 'At most 511 bytes in UTF-8 (the server counts bytes)' } } } } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, required: [step_up_until], properties: { step_up_until: { type: string, format: date-time } } } } } }
-        '403': { description: 'invalid_credentials, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: Malformed body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'invalid_credentials, password_expired (correct but expired password), or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: Body too large, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not JSON, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { description: Throttled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'auth_unavailable or service_busy, as for login; Retry-After is set', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /operations:
     get:
       summary: 'The 100 most recent privileged operations from the broker operation journal (op operations.journal.list), newest first, including interrupted ones'

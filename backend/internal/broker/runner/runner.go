@@ -917,7 +917,8 @@ func (x *Root) RunStdin(ctx context.Context, t RootTemplate, stdin []byte, targe
 	if _, ok := rootTemplates[t]; !ok {
 		return Result{}, fmt.Errorf("%q: %w", t, ErrUnknownTemplate)
 	}
-	if !templateFlagsByID[t].readsStdin {
+	// A password template goes only through RunPassword and its checks.
+	if f := templateFlagsByID[t]; !f.readsStdin || f.readsPassword {
 		return Result{}, ErrBadArg
 	}
 	if stdin == nil {
@@ -950,6 +951,24 @@ func (x *Root) RunPassword(ctx context.Context, t RootTemplate, password []byte,
 	copy(stdin, password)
 	defer clear(stdin)
 	return x.run(ctx, t, stdin, user)
+}
+
+// Available reports whether template t could run now through this handle:
+// the handle allows it and its binary resolves and passes the ownership and
+// permission checks (read at call time). It runs nothing.
+func (x *Root) Available(t RootTemplate) error {
+	if x == nil || x.r == nil || (x.allowed != nil && !x.allowed[t]) {
+		return ErrNotAllowed
+	}
+	tpl, ok := rootTemplates[t]
+	if !ok {
+		return fmt.Errorf("%q: %w", t, ErrUnknownTemplate)
+	}
+	path, ok := x.r.paths[tpl.binary]
+	if !ok {
+		return fmt.Errorf("%s: %w", tpl.binary, os.ErrNotExist)
+	}
+	return checkBinary(path, x.r.skipOwnerCheck)
 }
 
 func (x *Root) run(ctx context.Context, t RootTemplate, stdin []byte, targets ...string) (Result, error) {
