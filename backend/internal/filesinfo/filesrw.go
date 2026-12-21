@@ -73,7 +73,7 @@ func splitRel(rel string) (string, string) {
 
 // openJail opens a confined root directory with O_NOFOLLOW|O_DIRECTORY.
 func (s Set) openJail(id string) (*os.File, error) {
-	r, ok := s.root(id)
+	r, ok := s.Resolve(id)
 	if !ok {
 		if !s.BrowseAvailable() {
 			return nil, ErrUnavailable

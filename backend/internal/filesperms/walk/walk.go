@@ -19,11 +19,34 @@ import (
 	"path"
 	"strconv"
 	"strings"
-
-	"golang.org/x/sys/unix"
+	"syscall"
 
 	"homelab-control/backend/internal/filesperms"
 )
+
+// The helper runs as root, so it links the standard library only (ADR 0006).
+// These Linux values are not exported by package syscall; they are the uapi
+// values on amd64 and arm64.
+const (
+	oPath       = 0x200000 // O_PATH
+	atEmptyPath = 0x1000   // AT_EMPTY_PATH
+)
+
+// lstatAt stats name in dirfd without following a final symlink, through an
+// O_PATH descriptor (package syscall exports no fstatat on every
+// architecture). An O_PATH|O_NOFOLLOW open of a symlink yields the link.
+func lstatAt(dirfd int, name string, st *syscall.Stat_t) error {
+	fd, err := syscall.Openat(dirfd, name, oPath|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	defer syscall.Close(fd)
+	return syscall.Fstat(fd, st)
+}
+
+// major and minor split a Linux dev_t (glibc's encoding).
+func major(d uint64) uint32 { return uint32((d&0x00000000000fff00)>>8 | (d&0xfffff00000000000)>>32) }
+func minor(d uint64) uint32 { return uint32(d&0x00000000000000ff | (d&0x00000ffffff00000)>>12) }
 
 // Resolver maps a root id to its canonical host directory (the helper uses
 // the file manager's configured roots).
@@ -48,7 +71,7 @@ func New(resolve Resolver) *Engine {
 // fchmod does not accept O_PATH descriptors; the /proc/self/fd magic link
 // names exactly that inode and is not resolved any further.
 func chmodPathFD(fd int, mode uint32) error {
-	return unix.Chmod("/proc/self/fd/"+strconv.Itoa(fd), mode)
+	return syscall.Chmod("/proc/self/fd/"+strconv.Itoa(fd), mode)
 }
 
 // Run executes one validated request.
@@ -86,13 +109,13 @@ func openBeneath(rootFD int, rel string) (int, string, error) {
 		return -1, ".", nil
 	}
 	comps := strings.Split(rel, "/")
-	cur, err := unix.Dup(rootFD)
+	cur, err := syscall.Dup(rootFD)
 	if err != nil {
 		return -1, "", err
 	}
 	for _, c := range comps[:len(comps)-1] {
-		next, err := unix.Openat(cur, c, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		_ = unix.Close(cur)
+		next, err := syscall.Openat(cur, c, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+		_ = syscall.Close(cur)
 		if err != nil {
 			return -1, "", err
 		}
@@ -102,16 +125,16 @@ func openBeneath(rootFD int, rel string) (int, string, error) {
 }
 
 func openRoot(dir string) (int, error) {
-	return unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	return syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 }
 
 func refusalFor(err error) string {
 	switch {
-	case errors.Is(err, unix.ENOENT):
+	case errors.Is(err, syscall.ENOENT):
 		return filesperms.RefuseNotFound
-	case errors.Is(err, unix.ELOOP):
+	case errors.Is(err, syscall.ELOOP):
 		return filesperms.RefuseSymlink
-	case errors.Is(err, unix.ENOTDIR):
+	case errors.Is(err, syscall.ENOTDIR):
 		// A component that is a symlink to a directory fails O_DIRECTORY|
 		// O_NOFOLLOW with ENOTDIR on Linux; a plain file does too.
 		return filesperms.RefuseSymlink
@@ -120,14 +143,14 @@ func refusalFor(err error) string {
 	}
 }
 
-func topState(st *unix.Stat_t) string {
+func topState(st *syscall.Stat_t) string {
 	h := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%d:%d:%o", st.Dev, st.Ino, st.Uid, st.Gid, st.Mode)))
 	return hex.EncodeToString(h[:16])
 }
 
 func modeString(m uint32) string { return fmt.Sprintf("%04o", m&0o7777) }
 
-func devString(d uint64) string { return fmt.Sprintf("%d:%d", unix.Major(d), unix.Minor(d)) }
+func devString(d uint64) string { return fmt.Sprintf("%d:%d", major(d), minor(d)) }
 
 // target scans or applies one target.
 func (e *Engine) target(t filesperms.Target, apply bool, budget *int) filesperms.TargetReport {
@@ -148,24 +171,24 @@ func (e *Engine) target(t filesperms.Target, apply bool, budget *int) filesperms
 		rep.Refused = filesperms.RefuseUnreadable
 		return rep
 	}
-	defer unix.Close(rootFD)
+	defer syscall.Close(rootFD)
 	parent, name, err := openBeneath(rootFD, rel)
 	if err != nil {
 		rep.Refused = refusalFor(err)
 		return rep
 	}
 	if parent >= 0 {
-		defer unix.Close(parent)
+		defer syscall.Close(parent)
 	}
-	var st unix.Stat_t
+	var st syscall.Stat_t
 	var fd int
 	if parent < 0 {
-		fd, err = unix.Dup(rootFD)
+		fd, err = syscall.Dup(rootFD)
 		if err == nil {
-			err = unix.Fstat(fd, &st)
+			err = syscall.Fstat(fd, &st)
 		}
 	} else {
-		if err = unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err == nil {
+		if err = lstatAt(parent, name, &st); err == nil {
 			fd, err = openEntry(parent, name, &st)
 		}
 	}
@@ -173,14 +196,14 @@ func (e *Engine) target(t filesperms.Target, apply bool, budget *int) filesperms
 		rep.Refused = refusalFor(err)
 		return rep
 	}
-	defer unix.Close(fd)
-	switch st.Mode & unix.S_IFMT {
-	case unix.S_IFLNK:
+	defer syscall.Close(fd)
+	switch st.Mode & syscall.S_IFMT {
+	case syscall.S_IFLNK:
 		rep.Refused = filesperms.RefuseSymlink
 		return rep
-	case unix.S_IFDIR:
+	case syscall.S_IFDIR:
 		rep.Kind = "directory"
-	case unix.S_IFREG:
+	case syscall.S_IFREG:
 		rep.Kind = "file"
 		if st.Nlink != 1 {
 			rep.Refused = filesperms.RefuseHardlink
@@ -221,22 +244,22 @@ func (e *Engine) target(t filesperms.Target, apply bool, budget *int) filesperms
 // be listed and fchmod'ed), everything else as O_PATH. The descriptor's
 // device and inode must equal the stat taken just before, or the entry was
 // swapped and is refused.
-func openEntry(parent int, name string, st *unix.Stat_t) (int, error) {
-	if st.Mode&unix.S_IFMT == unix.S_IFLNK {
-		return unix.Openat(parent, name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+func openEntry(parent int, name string, st *syscall.Stat_t) (int, error) {
+	if st.Mode&syscall.S_IFMT == syscall.S_IFLNK {
+		return syscall.Openat(parent, name, oPath|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 	}
-	flags := unix.O_PATH | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-		flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	flags := oPath | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
+	if st.Mode&syscall.S_IFMT == syscall.S_IFDIR {
+		flags = syscall.O_RDONLY | syscall.O_DIRECTORY | syscall.O_NOFOLLOW | syscall.O_CLOEXEC
 	}
-	fd, err := unix.Openat(parent, name, flags, 0)
+	fd, err := syscall.Openat(parent, name, flags, 0)
 	if err != nil {
 		return -1, err
 	}
-	var now unix.Stat_t
-	if err := unix.Fstat(fd, &now); err != nil || now.Dev != st.Dev || now.Ino != st.Ino {
-		_ = unix.Close(fd)
-		return -1, unix.ESTALE
+	var now syscall.Stat_t
+	if err := syscall.Fstat(fd, &now); err != nil || now.Dev != st.Dev || now.Ino != st.Ino {
+		_ = syscall.Close(fd)
+		return -1, syscall.ESTALE
 	}
 	*st = now
 	return fd, nil
@@ -254,7 +277,7 @@ type walker struct {
 	group   int // index into rep.Groups, -1 when outside a group
 }
 
-func (w *walker) want(st *unix.Stat_t) (uid, gid int, mode uint32, modeSet bool) {
+func (w *walker) want(st *syscall.Stat_t) (uid, gid int, mode uint32, modeSet bool) {
 	uid, gid = -1, -1
 	if w.t.UID != nil && st.Uid != *w.t.UID {
 		uid = int(*w.t.UID)
@@ -263,12 +286,12 @@ func (w *walker) want(st *unix.Stat_t) (uid, gid int, mode uint32, modeSet bool)
 		gid = int(*w.t.GID)
 	}
 	cur := uint32(st.Mode) & 0o7777
-	switch st.Mode & unix.S_IFMT {
-	case unix.S_IFDIR:
+	switch st.Mode & syscall.S_IFMT {
+	case syscall.S_IFDIR:
 		if w.t.DirMode != nil {
 			mode, modeSet = uint32(*w.t.DirMode), true
 		}
-	case unix.S_IFREG:
+	case syscall.S_IFREG:
 		if w.t.FileMode != nil {
 			mode, modeSet = filesperms.FileModeFor(*w.t.FileMode, cur), true
 		}
@@ -299,14 +322,14 @@ func (w *walker) skip(reason string) {
 }
 
 // entry counts one entry and, when applying, changes it through fd.
-func (w *walker) entry(fd int, st *unix.Stat_t, rel, _ string, top bool) {
+func (w *walker) entry(fd int, st *syscall.Stat_t, rel, _ string, top bool) {
 	if *w.budget <= 0 {
 		w.stop = true
 		return
 	}
 	*w.budget--
 	w.rep.Entries++
-	if st.Mode&unix.S_IFMT == unix.S_IFREG {
+	if st.Mode&syscall.S_IFMT == syscall.S_IFREG {
 		// A second name may be outside the authorized tree. Use the
 		// descriptor stat, including when the link appeared after planning.
 		if st.Nlink != 1 {
@@ -340,13 +363,13 @@ func (w *walker) entry(fd int, st *unix.Stat_t, rel, _ string, top bool) {
 	w.rep.Changed++
 }
 
-func (w *walker) change(fd int, st *unix.Stat_t, uid, gid int, mode uint32, modeSet bool) error {
+func (w *walker) change(fd int, st *syscall.Stat_t, uid, gid int, mode uint32, modeSet bool) error {
 	if uid >= 0 || gid >= 0 {
 		// chown clears set-group-ID on non-directories; the mode is set after.
-		if err := unix.Fchownat(fd, "", uid, gid, unix.AT_EMPTY_PATH); err != nil {
+		if err := syscall.Fchownat(fd, "", uid, gid, atEmptyPath); err != nil {
 			return err
 		}
-		if !modeSet && st.Mode&unix.S_IFMT == unix.S_IFREG {
+		if !modeSet && st.Mode&syscall.S_IFMT == syscall.S_IFREG {
 			// Re-apply the old mode bits a chown may have cleared.
 			if cur := uint32(st.Mode) & 0o7777; cur&0o6000 != 0 {
 				mode, modeSet = cur&^0o4000, true
@@ -356,8 +379,8 @@ func (w *walker) change(fd int, st *unix.Stat_t, uid, gid int, mode uint32, mode
 	if !modeSet {
 		return nil
 	}
-	if st.Mode&unix.S_IFMT == unix.S_IFDIR {
-		return unix.Fchmod(fd, mode)
+	if st.Mode&syscall.S_IFMT == syscall.S_IFDIR {
+		return syscall.Fchmod(fd, mode)
 	}
 	return w.e.chmodFD(fd, mode)
 }
@@ -368,7 +391,7 @@ func (w *walker) walk(dirFD int, rel string, depth int, _ string) {
 		w.skip(filesperms.SkipTooDeep)
 		return
 	}
-	dup, err := unix.Dup(dirFD)
+	dup, err := syscall.Dup(dirFD)
 	if err != nil {
 		w.rep.Failed++
 		return
@@ -401,23 +424,23 @@ func (w *walker) member(dirFD int, rel, name string, depth int) {
 	if depth == 0 {
 		w.group = -1
 	}
-	var st unix.Stat_t
-	if err := unix.Fstatat(dirFD, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+	var st syscall.Stat_t
+	if err := lstatAt(dirFD, name, &st); err != nil {
 		w.rep.Failed++
 		return
 	}
-	isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
+	isDir := st.Mode&syscall.S_IFMT == syscall.S_IFDIR
 	if depth == 0 && isDir && len(w.rep.Groups) < filesperms.MaxGroups {
 		w.rep.Groups = append(w.rep.Groups, filesperms.Group{Name: name, Owner: filesperms.FormatOwner(st.Uid, st.Gid)})
 		w.group = len(w.rep.Groups) - 1
 	}
-	switch st.Mode & unix.S_IFMT {
-	case unix.S_IFLNK:
+	switch st.Mode & syscall.S_IFMT {
+	case syscall.S_IFLNK:
 		*w.budget--
 		w.rep.Entries++
 		w.skip(filesperms.SkipSymlink)
 		return
-	case unix.S_IFDIR, unix.S_IFREG:
+	case syscall.S_IFDIR, syscall.S_IFREG:
 	default:
 		*w.budget--
 		w.rep.Entries++
@@ -466,7 +489,7 @@ func (w *walker) member(dirFD int, rel, name string, depth int) {
 		w.countGroup(false, true)
 		return
 	}
-	defer unix.Close(fd)
+	defer syscall.Close(fd)
 	w.entry(fd, &st, childRel, name, false)
 	if isDir && !w.stop {
 		g := w.group
@@ -495,20 +518,20 @@ func (e *Engine) dir(d filesperms.DirSpec, create bool) filesperms.DirReport {
 		rep.Refused = filesperms.RefuseUnreadable
 		return rep
 	}
-	defer func() { _ = unix.Close(cur) }()
+	defer func() { _ = syscall.Close(cur) }()
 	var comps []string
 	if rel != "." {
 		comps = strings.Split(rel, "/")
 	}
-	var st unix.Stat_t
-	if err := unix.Fstat(cur, &st); err != nil {
+	var st syscall.Stat_t
+	if err := syscall.Fstat(cur, &st); err != nil {
 		rep.Refused = filesperms.RefuseUnreadable
 		return rep
 	}
 	for i, c := range comps {
-		var cst unix.Stat_t
-		err := unix.Fstatat(cur, c, &cst, unix.AT_SYMLINK_NOFOLLOW)
-		if errors.Is(err, unix.ENOENT) {
+		var cst syscall.Stat_t
+		err := lstatAt(cur, c, &cst)
+		if errors.Is(err, syscall.ENOENT) {
 			rep.Missing = len(comps) - i
 			rep.Device = devString(st.Dev)
 			if !create {
@@ -520,11 +543,11 @@ func (e *Engine) dir(d filesperms.DirSpec, create bool) filesperms.DirReport {
 			rep.Refused = filesperms.RefuseUnreadable
 			return rep
 		}
-		switch cst.Mode & unix.S_IFMT {
-		case unix.S_IFLNK:
+		switch cst.Mode & syscall.S_IFMT {
+		case syscall.S_IFLNK:
 			rep.Refused = filesperms.RefuseSymlink
 			return rep
-		case unix.S_IFDIR:
+		case syscall.S_IFDIR:
 		default:
 			rep.Refused = filesperms.RefuseNotDirectory
 			return rep
@@ -534,7 +557,7 @@ func (e *Engine) dir(d filesperms.DirSpec, create bool) filesperms.DirReport {
 			rep.Refused = refusalFor(err)
 			return rep
 		}
-		_ = unix.Close(cur)
+		_ = syscall.Close(cur)
 		cur, st = next, cst
 	}
 	rep.Exists = true
@@ -545,39 +568,39 @@ func (e *Engine) dir(d filesperms.DirSpec, create bool) filesperms.DirReport {
 }
 
 func (e *Engine) create(rep filesperms.DirReport, parent int, comps []string, d filesperms.DirSpec) filesperms.DirReport {
-	cur, err := unix.Dup(parent)
+	cur, err := syscall.Dup(parent)
 	if err != nil {
 		rep.Failed = true
 		return rep
 	}
-	defer func() { _ = unix.Close(cur) }()
+	defer func() { _ = syscall.Close(cur) }()
 	for _, c := range comps {
-		if err := unix.Mkdirat(cur, c, 0o700); err != nil {
+		if err := syscall.Mkdirat(cur, c, 0o700); err != nil {
 			// Created by someone else since the scan: not ours to change.
 			rep.Failed = true
 			return rep
 		}
-		fd, err := unix.Openat(cur, c, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		fd, err := syscall.Openat(cur, c, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
 		if err != nil {
 			rep.Failed = true
 			return rep
 		}
 		rep.Created++
-		if err := unix.Fchown(fd, int(d.UID), int(d.GID)); err != nil {
-			_ = unix.Close(fd)
+		if err := syscall.Fchown(fd, int(d.UID), int(d.GID)); err != nil {
+			_ = syscall.Close(fd)
 			rep.Failed = true
 			return rep
 		}
-		if err := unix.Fchmod(fd, uint32(d.Mode)); err != nil {
-			_ = unix.Close(fd)
+		if err := syscall.Fchmod(fd, uint32(d.Mode)); err != nil {
+			_ = syscall.Close(fd)
 			rep.Failed = true
 			return rep
 		}
-		_ = unix.Close(cur)
+		_ = syscall.Close(cur)
 		cur = fd
 	}
-	var st unix.Stat_t
-	if err := unix.Fstat(cur, &st); err != nil {
+	var st syscall.Stat_t
+	if err := syscall.Fstat(cur, &st); err != nil {
 		rep.Failed = true
 		return rep
 	}

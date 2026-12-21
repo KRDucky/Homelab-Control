@@ -322,3 +322,31 @@ func TestHardLinkAfterReview(t *testing.T) {
 		t.Fatal("changed file outside root")
 	}
 }
+
+// HC-013 F-1: the walker uses package syscall only (the helper runs as root,
+// ADR 0006). Its local O_PATH stat must not follow a final symlink, and the
+// dev_t split must match the kernel's (/dev/null is 1:3).
+func TestStdlibSyscallShims(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink("/nonexistent-target", filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	dfd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_DIRECTORY|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(dfd)
+	var st syscall.Stat_t
+	if err := lstatAt(dfd, "link", &st); err != nil || st.Mode&syscall.S_IFMT != syscall.S_IFLNK {
+		t.Fatalf("lstatAt followed or failed on a symlink: mode %o, %v", st.Mode, err)
+	}
+	if err := lstatAt(dfd, "missing", &st); err != syscall.ENOENT {
+		t.Fatalf("lstatAt missing: %v", err)
+	}
+	if err := syscall.Stat("/dev/null", &st); err != nil {
+		t.Skip("no /dev/null:", err)
+	}
+	if got := devString(uint64(st.Rdev)); got != "1:3" {
+		t.Fatalf("devString(/dev/null) = %s, want 1:3", got)
+	}
+}

@@ -20,7 +20,7 @@ import (
 	"io"
 	"os"
 
-	"homelab-control/backend/internal/filesinfo"
+	"homelab-control/backend/internal/fileroots"
 	"homelab-control/backend/internal/filesperms"
 	"homelab-control/backend/internal/filesperms/walk"
 )
@@ -28,7 +28,7 @@ import (
 const maxRequestBytes = 64 << 10
 
 func main() {
-	set, err := filesinfo.Load(filesinfo.DefaultPath, true)
+	set, err := fileroots.Load(fileroots.DefaultPath, true)
 	if err != nil {
 		// No usable roots: every selection is refused as unknown_root.
 		fmt.Fprintln(os.Stderr, "hc-files-perms: file roots:", err)
@@ -39,7 +39,7 @@ func main() {
 	}
 }
 
-func resolver(set filesinfo.Set) walk.Resolver {
+func resolver(set fileroots.Set) walk.Resolver {
 	return func(id string) (string, bool) {
 		r, ok := set.Resolve(id)
 		return r.Path, ok

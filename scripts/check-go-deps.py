@@ -12,9 +12,11 @@ Fails unless:
   * each module's go.sum h1 hash equals the reviewed one;
   * the modules linked into hc-api, hlctl and hc-broker (go list -deps, linux/amd64,
     CGO disabled) are exactly the allow-list entries marked linked=true;
-  * hc-broker links no third-party module at all (the root process stays stdlib-only).
+  * no binary except the unprivileged hc-api and hlctl links a third-party module:
+    hc-broker and every hc-* helper run as root and stay stdlib-only.
 """
 import json
+import glob
 import os
 import re
 import subprocess
@@ -54,13 +56,17 @@ def main():
         problems.append(f"{p} {v} is linked into a binary but not reviewed as linked")
     for p, v in sorted(want_link - link):
         problems.append(f"{p} {v} is marked linked but no binary links it")
-    broker = linked(["./cmd/hc-broker"])
-    if broker:
-        problems.append("hc-broker (root) links third-party modules: " + ", ".join(sorted(p for p, _ in broker)))
+    unprivileged = {"hc-api", "hlctl"}
+    rooted = sorted(os.path.basename(d) for d in glob.glob(os.path.join(BACKEND, "cmd", "*")) if os.path.basename(d) not in unprivileged)
+    for name in rooted:
+        mods = linked(["./cmd/" + name])
+        if mods:
+            problems.append(f"{name} (root) links third-party modules: " + ", ".join(sorted(p for p, _ in mods)))
     if problems:
         print("\n".join(problems))
         sys.exit(1)
-    print(f"OK: {len(allow)} reviewed modules, {len(link)} linked into hc-api/hlctl; hc-broker links the standard library only")
+    print(f"OK: {len(allow)} reviewed modules, {len(link)} linked into hc-api/hlctl; "
+          f"{len(rooted)} root binaries ({', '.join(rooted)}) link the standard library only")
 
 
 if __name__ == "__main__":
