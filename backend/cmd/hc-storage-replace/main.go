@@ -138,6 +138,13 @@ func handle(ctx context.Context, req replaceexec.Request, d deps) replaceexec.Re
 	case err != nil:
 		return refuse("this plan has a step the helper does not run (copying a partition table); do that step by hand first")
 	}
+	// The apply needs the new disk's own serial typed in. A disk without one
+	// (an NVMe namespace shows only its controller's serial, shared by every
+	// namespace) can never be confirmed, so it is refused at review, before
+	// a token is issued, instead of at apply with a misleading message.
+	if res.Report.New == nil || res.Report.New.Serial == "" {
+		return refuse("the new disk reports no serial of its own (an NVMe namespace shows only its controller's), so the typed label-serial confirmation cannot be done here; nothing was run")
+	}
 	res.Commands = cmds
 	res.Digest = replaceexec.Digest(req.Plan, res.Report, cmds)
 	if req.Mode == replaceexec.ModeReview {

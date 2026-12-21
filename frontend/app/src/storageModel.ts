@@ -212,45 +212,25 @@ export interface StorageInventory {
     notes: string[];
   };
 }
-export type DriveLabelPreference = 'serial-id' | 'wwn';
-export const DRIVE_LABEL_KEY = 'hc.storage.drive-label.v1';
-
-// Identifier kinds in display order. Only "wwn" (NAA/EUI designators) is a
-// world-wide name; vendor-derived wwid forms are shown only as fallbacks.
-const LABEL_ORDER: Record<DriveLabelPreference, { primary: string[]; order: string[] }> = {
-  'serial-id': {
-    primary: ['serial', 'controller-serial', 'by-id'],
-    order: [
-      'serial',
-      'controller-serial',
-      'by-id',
-      'wwn',
-      'nvme-uuid',
-      't10-vendor-id',
-      'nvme-vendor-id',
-      'wwid-unclassified',
-      'partuuid',
-      'dm-uuid',
-      'md-uuid',
-    ],
-  },
-  wwn: {
-    primary: ['wwn'],
-    order: [
-      'wwn',
-      'nvme-uuid',
-      'serial',
-      'controller-serial',
-      'by-id',
-      't10-vendor-id',
-      'nvme-vendor-id',
-      'wwid-unclassified',
-      'partuuid',
-      'dm-uuid',
-      'md-uuid',
-    ],
-  },
-};
+// Identifier kinds in display order. A disk is named to a person by the serial
+// printed on its label (owner decision 2026-12-21: "The Disk identity should
+// always be shown as the Serial number to the user"): the device serial, the
+// NVMe controller serial, then the by-id name (which carries the serial).
+// World-wide names and vendor-derived wwid forms are shown only as fallbacks.
+const LABEL_PRIMARY = ['serial', 'controller-serial', 'by-id'];
+const LABEL_ORDER = [
+  'serial',
+  'controller-serial',
+  'by-id',
+  'wwn',
+  'nvme-uuid',
+  't10-vendor-id',
+  'nvme-vendor-id',
+  'wwid-unclassified',
+  'partuuid',
+  'dm-uuid',
+  'md-uuid',
+];
 
 /**
  * The serial printed on the drive's label: how a disk is named to a person
@@ -265,9 +245,10 @@ export function labelSerial(node: StorageNode): string {
 }
 
 /** Display choice only: persistent associations never depend on this label. */
-export function driveLabel(node: StorageNode, preference: DriveLabelPreference) {
+export function driveLabel(node: StorageNode) {
   if (!node.device_number) return { value: node.name, kind: node.kind, warning: '' };
-  const { primary, order } = LABEL_ORDER[preference];
+  const primary = LABEL_PRIMARY;
+  const order = LABEL_ORDER;
   const identifiers = node.identifiers ?? [];
   const duplicate = identifiers.some((id) => primary.includes(id.kind) && id.ambiguous);
   for (const kind of order) {
@@ -289,12 +270,4 @@ export function driveLabel(node: StorageNode, preference: DriveLabelPreference) 
     kind: 'volatile name',
     warning: 'No unique persistent identifier. Do not use this name for drive mapping.',
   };
-}
-
-export function savedDriveLabel(): DriveLabelPreference {
-  try {
-    return localStorage.getItem(DRIVE_LABEL_KEY) === 'wwn' ? 'wwn' : 'serial-id';
-  } catch {
-    return 'serial-id';
-  }
 }

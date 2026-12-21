@@ -127,7 +127,7 @@ var migrations = []migration{
 		// assigned, so a missing drive is still named by what a person can
 		// read on it. Display only: assignments stay keyed by identity.
 		// Existing rows keep an empty serial.
-		`ALTER TABLE layout_assignments ADD COLUMN serial TEXT NOT NULL DEFAULT '' CHECK(length(serial) <= 128)`,
+		`ALTER TABLE layout_assignments ADD COLUMN serial TEXT NOT NULL DEFAULT '' CHECK(length(serial) <= 256)`,
 	}},
 }
 

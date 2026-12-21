@@ -633,5 +633,6 @@ Recorded here:
   serial. Bay assignments record that serial when a drive is assigned (state migration 5), so a missing drive is
   still named by it; replacement plans and the guided drive swap name disks by it.
 - An NVMe controller serial is shown but never confirms a write: every namespace of a controller shares it.
-- Not changed: the Storage page's existing Serial/ID ↔ WWN display preference (default Serial/ID,
-  `M2-4-STORAGE-SCOPE.md`) is kept as a per-browser choice.
+- The Storage page's former Serial/ID ↔ WWN display choice was removed at the owner's request (2026-12-21, "yes"
+  to removing it): drives are always shown by serial; the WWN remains listed among the corroborating identifiers.
+  A browser's old `hc.storage.drive-label.v1` value is ignored.

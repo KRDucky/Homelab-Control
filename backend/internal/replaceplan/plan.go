@@ -189,7 +189,8 @@ func labelOf(d *Disk) string {
 
 // persistKey parses "tier:value" for an assignable tier (wwn, nvme-uuid,
 // serial) and returns its storagecap comparison key, so every accepted
-// spelling of one disk compares equal.
+// spelling of one disk compares equal. A WWN compares by its digits, so
+// "wwn:eui.X" and "wwn:naa.X" name the same disk; no disk reports both.
 func persistKey(id string) (string, bool) {
 	tier, value, ok := strings.Cut(id, ":")
 	k := storagecap.IdentityKind(tier)
@@ -221,6 +222,9 @@ func (p *planner) candidate(byID string) *storageinfo.Node {
 		p.check("new-identity", "fail", "%s has no persistent identity (WWN or serial); it cannot be confirmed by its label", byID)
 	} else {
 		p.check("new-identity", "pass", "%s is %s", byID, labelOf(p.rep.New))
+		if p.rep.New.Serial == "" {
+			p.check("new-serial", "warn", "%s reports no serial of its own, so HomeControl cannot run this replacement (it needs the label serial typed in); run the steps by hand after checking the label", byID)
+		}
 	}
 	var used []string
 	for _, e := range p.graph.Edges {

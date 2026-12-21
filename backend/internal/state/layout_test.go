@@ -239,13 +239,20 @@ func TestAssignRecordsLabelSerial(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Assign(ctx, id, 0, 0, "wwn:naa.5000000000000f01", "ZL0ABC12", "admin", 1, now); err != nil {
+	// The inventory accepts serials up to 256 characters; so does the bay.
+	if err := l.Assign(ctx, id, 0, 0, "wwn:naa.5000000000000f01", strings.Repeat("S", 256), "admin", 1, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.Assign(ctx, id, 0, 1, "serial:OTHER", strings.Repeat("x", 129), "admin", 2, now); !errors.Is(err, ErrLayoutInvalid) {
+	if err := l.Unassign(ctx, id, 0, 0, 2, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Assign(ctx, id, 0, 0, "wwn:naa.5000000000000f01", "ZL0ABC12", "admin", 3, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Assign(ctx, id, 0, 1, "serial:OTHER", strings.Repeat("x", 257), "admin", 4, now); !errors.Is(err, ErrLayoutInvalid) {
 		t.Fatal("an unbounded serial was stored:", err)
 	}
-	if err := l.Assign(ctx, id, 0, 1, "serial:OTHER", "bad\x00serial", "admin", 2, now); !errors.Is(err, ErrLayoutInvalid) {
+	if err := l.Assign(ctx, id, 0, 1, "serial:OTHER", "bad\x00serial", "admin", 4, now); !errors.Is(err, ErrLayoutInvalid) {
 		t.Fatal("a non-printable serial was stored:", err)
 	}
 	list, err := l.List(ctx)

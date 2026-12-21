@@ -222,3 +222,26 @@ func TestProbeWaitsOutTheInProcessRateLimit(t *testing.T) {
 		t.Fatalf("second probe was not retried after the interval: %+v calls=%d", r, calls)
 	}
 }
+
+// HC-016 review: a new disk without a serial of its own (an NVMe namespace)
+// can never pass the typed confirmation, so review refuses it before a
+// token is issued instead of failing at apply with "wrong serial".
+func TestReviewRefusesANewDiskWithoutItsOwnSerial(t *testing.T) {
+	w := newWorld()
+	d := w.deps(t)
+	graph := d.graph
+	d.graph = func(ctx context.Context) (storageinfo.Graph, error) {
+		g, err := graph(ctx)
+		for i := range g.Nodes {
+			if g.Nodes[i].Name == "vdx" {
+				g.Nodes[i].PersistentID = "nvme-uuid:uuid.12345678-1234-1234-1234-123456789abc"
+				g.Nodes[i].Identifiers = []storageinfo.Identifier{{Kind: storageinfo.KindControllerSerial, Value: "CTRL1"}, {Kind: "by-id", Value: "virtio-NEW1"}}
+			}
+		}
+		return g, err
+	}
+	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, d)
+	if !strings.Contains(res.Refused, "no serial of its own") || res.Digest != "" || len(w.ran) != 0 {
+		t.Fatalf("%+v", res)
+	}
+}

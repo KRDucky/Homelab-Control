@@ -422,7 +422,7 @@ func (l *LayoutStore) Delete(ctx context.Context, id int64, expectedVersion int6
 // cell or an identity already assigned elsewhere is a conflict: nothing is
 // overwritten or moved. serial is the drive's label serial, display only.
 func (l *LayoutStore) Assign(ctx context.Context, id int64, row, col int, identity, serial, by string, expectedVersion int64, at time.Time) error {
-	if !ValidAssignableIdentity(identity) || by == "" || len(serial) > 128 || !printable(serial, 128) {
+	if !ValidAssignableIdentity(identity) || by == "" || !printable(serial, 256) {
 		return ErrLayoutInvalid
 	}
 	tx, err := l.db.sql.BeginTx(ctx, nil)

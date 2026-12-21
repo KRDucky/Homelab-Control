@@ -173,7 +173,7 @@ components:
         technology: { type: string, enum: [zfs, md, btrfs] }
         target: { type: string }
         member: { type: string }
-        new: { type: string, description: "The replacement disk's /dev/disk/by-id name, or its persistent identity (serial:... or wwn:...)." }
+        new: { type: string, description: "The replacement disk's /dev/disk/by-id name, or its persistent identity (wwn:..., nvme-uuid:... or serial:..., as the inventory shows it)." }
         token: { type: string }
         confirm_serial: { type: string }
     ReplaceReview:
@@ -467,7 +467,7 @@ components:
         confidence: { type: string, enum: [unverified] }
         assigned_by: { type: string }
         assigned_at: { type: string, format: date-time }
-        serial: { type: string, maxLength: 128, description: "Label serial recorded at assignment (HC-016), how the drive is named to a person; display only, absent for older assignments; redacted without storage.read" }
+        serial: { type: string, maxLength: 256, description: "Label serial recorded at assignment (HC-016), how the drive is named to a person; display only, absent for older assignments; redacted without storage.read" }
     LayoutCell:
       type: object
       required: [row, col, kind, label]
@@ -5404,7 +5404,7 @@ paths:
                 technology: { type: string, enum: [zfs, md, btrfs] }
                 target: { type: string, description: 'Pool name (zfs), array device such as /dev/md127 (md), or filesystem UUID (btrfs).' }
                 member: { type: string, description: 'The member as the tool reports it (zpool status vdev name, mdadm member device, btrfs device path).' }
-                new: { type: string, description: "The replacement disk's /dev/disk/by-id name, without the directory, or its persistent identity as the storage inventory shows it (serial:... or wwn:...), which the plan resolves to a by-id name." }
+                new: { type: string, description: "The replacement disk's /dev/disk/by-id name, without the directory, or its persistent identity as the storage inventory shows it (wwn:..., nvme-uuid:... or serial:..., as the inventory shows it), which the plan resolves to a by-id name." }
       responses:
         '200':
           description: The plan. A refused plan is HTTP 200 with ok false.

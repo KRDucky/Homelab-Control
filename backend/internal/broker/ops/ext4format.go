@@ -149,7 +149,12 @@ func ext4IdentityAgrees(kind storagecap.IdentityKind, value, byID string) error 
 	var ok bool
 	switch {
 	case strings.HasPrefix(base, "wwn-0x"):
-		ok = kind == storagecap.IdentityWWN && storagecap.WWNHex(value) == strings.ToLower(strings.TrimPrefix(base, "wwn-0x"))
+		// udev's wwn-0x names come from NAA designators (ATA IDENTIFY WWN,
+		// SCSI VPD 0x83 NAA). Only a valid NAA identity names such a path,
+		// so a locally assigned (type 3) value read as EUI, or an explicit
+		// eui. spelling, is refused (HC-016 review).
+		ok = kind == storagecap.IdentityWWN && strings.HasPrefix(value, "naa.") &&
+			storagecap.WWNHex(value) == strings.ToLower(strings.TrimPrefix(base, "wwn-0x"))
 	case strings.HasPrefix(base, "nvme-eui."):
 		ok = kind == storagecap.IdentityWWN && value == "eui."+strings.ToLower(strings.TrimPrefix(base, "nvme-eui."))
 	case strings.HasPrefix(base, "nvme-uuid."):

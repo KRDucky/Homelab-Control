@@ -6,6 +6,7 @@ package ops
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"homelab-control/backend/internal/broker/proto"
@@ -36,6 +37,13 @@ func TestExt4FormatRefusesPlaceholderDesignators(t *testing.T) {
 		{"/dev/disk/by-id/wwn-0x0000000000000000", "wwn", "0x0000000000000000"},
 		{"/dev/disk/by-id/wwn-0x0000000000000000", "wwn", "naa.0000000000000000"},
 		{"/dev/disk/by-id/wwn-0x3000cca252c8d2a1", "wwn", "naa.3000cca252c8d2a1"},
+		// Review finding 1: the bare and 0x spellings of a type-3 value
+		// must not slip through as an EUI on an NAA (wwn-0x) path.
+		{"/dev/disk/by-id/wwn-0x3000cca252c8d2a1", "wwn", "0x3000cca252c8d2a1"},
+		{"/dev/disk/by-id/wwn-0x3000cca252c8d2a1", "wwn", "3000cca252c8d2a1"},
+		// Review finding 3: an explicit eui. spelling does not name a wwn-0x
+		// path, so one disk never gets two journal targets.
+		{ext4TestByID, "wwn", "eui.5000cca252c8d2a1"},
 		{"/dev/disk/by-id/nvme-uuid.00000000-0000-0000-0000-000000000000", "nvme-uuid", "00000000-0000-0000-0000-000000000000"},
 	} {
 		if _, err := ext4FormatPlan(context.Background(), e.env, ext4Raw(c.byID, c.kind, c.value)); code(err) != proto.CodeBadRequest {
@@ -62,5 +70,32 @@ func TestExt4FormatAcceptsInventorySpellings(t *testing.T) {
 	}
 	if _, err := ext4FormatPlan(context.Background(), e.env, ext4Raw("/dev/disk/by-id/nvme-eui.5000cca252c8d2a1", "wwn", "naa.5000cca252c8d2a1")); code(err) != proto.CodeBadRequest {
 		t.Fatalf("an NVMe EUI path accepted an NAA identity: %v", err)
+	}
+}
+
+// HC-016: partition.apply shares the identity rules: a plan made in one
+// spelling applies with another, and placeholder designators are refused.
+func TestPartitionIdentitySpellings(t *testing.T) {
+	env := newPartEnv(t)
+	raw := func(byID, value string) json.RawMessage {
+		b, _ := json.Marshal(partApplyArgs{ByID: byID, IdentityKind: "wwn", IdentityValue: value,
+			Confirm: []string{"partition"}, DiskBytes: 8 << 20, Parts: partSlice()})
+		return b
+	}
+	for _, c := range []struct{ byID, value string }{
+		{"/dev/disk/by-id/wwn-0x0000000000000000", "0x0000000000000000"},
+		{"/dev/disk/by-id/wwn-0x3000cca252c8d2a1", "0x3000cca252c8d2a1"},
+		{ext4TestByID, "eui.5000cca252c8d2a1"},
+	} {
+		if _, err := partApplyPlan(context.Background(), env, raw(c.byID, c.value)); code(err) != proto.CodeBadRequest {
+			t.Fatalf("%s accepted: %v", c.value, err)
+		}
+	}
+	plan, err := partApplyPlan(context.Background(), env, raw(ext4TestByID, "0x5000CCA252C8D2A1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.(PartitionWritePlan).IdentityKind != "wwn" {
+		t.Fatalf("%+v", plan)
 	}
 }

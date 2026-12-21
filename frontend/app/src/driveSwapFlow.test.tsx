@@ -181,6 +181,22 @@ describe('guided drive swap', () => {
     );
   });
 
+  // HC-016 (owner 2026-12-21): a drive that disappears is named by its label
+  // serial, also when it is keyed by WWN.
+  it('names a disappeared WWN-keyed drive by its label serial', async () => {
+    const world = host();
+    const wwnMate = { ...mate, persistent_id: 'wwn:naa.5000cca252c8d2a1' };
+    world.disks = [old, wwnMate];
+    render(swap());
+    fireEvent.click(screen.getByRole('button', { name: 'Start the guided swap' }));
+    expect(await screen.findByText(/Insert the new drive now/)).toBeTruthy();
+    world.disks = [old];
+    fireEvent.click(await screen.findByRole('button', { name: 'Check now' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/disappeared \(MATE\)/);
+    expect(alert.textContent).not.toMatch(/naa\./);
+  });
+
   it('resumes the rebuild step after the page is reopened', async () => {
     host();
     localStorage.setItem(

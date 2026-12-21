@@ -28,13 +28,7 @@ import {
   unassignedDrives,
 } from '../bayModel';
 import { formatBytes } from '../format';
-import {
-  driveLabel,
-  labelSerial,
-  type DriveLabelPreference,
-  type StorageHardware,
-  type StorageNode,
-} from '../storageModel';
+import { driveLabel, labelSerial, type StorageHardware, type StorageNode } from '../storageModel';
 import { Section } from '../ui';
 import { explain, useData } from '../useData';
 
@@ -71,7 +65,6 @@ export function DriveBays({
   csrf,
   nodes,
   canManage,
-  preference,
   onUnauthorized,
   hardware,
   onLayout,
@@ -79,7 +72,6 @@ export function DriveBays({
   csrf: string;
   nodes: StorageNode[] | undefined;
   canManage: boolean;
-  preference: DriveLabelPreference;
   onUnauthorized: () => void;
   /** Stage B: read-only enclosure evidence shown next to a present bay. */
   hardware?: StorageHardware | undefined;
@@ -432,7 +424,7 @@ export function DriveBays({
               <>
                 <div>
                   <dt>Drive</dt>
-                  <dd className="mono">{driveLabel(current.node, preference).value}</dd>
+                  <dd className="mono">{driveLabel(current.node).value}</dd>
                 </div>
                 <div>
                   <dt>Kernel name (volatile, not an identity)</dt>
@@ -554,7 +546,7 @@ export function DriveBays({
                       <select value={drive} onChange={(e) => setDrive(e.target.value)}>
                         <option value="">Choose a drive…</option>
                         {free.eligible.map((node) => {
-                          const label = driveLabel(node, preference);
+                          const label = driveLabel(node);
                           return (
                             <option key={node.persistent_id} value={node.persistent_id}>
                               {label.value} ({label.kind}
@@ -599,13 +591,13 @@ export function DriveBays({
                 e.dataTransfer.effectAllowed = 'move';
               }}
             >
-              {driveLabel(node, preference).value}
+              {driveLabel(node).value}
             </li>
           ))}
           {free.ineligible.map((node) => (
             <li key={node.id}>
-              <span className="mono">{driveLabel(node, preference).value}</span> — cannot be assigned: no
-              unique WWN, NVMe UUID or serial identity observed
+              <span className="mono">{driveLabel(node).value}</span> — cannot be assigned: no unique WWN, NVMe
+              UUID or serial identity observed
             </li>
           ))}
           {free.eligible.length + free.ineligible.length === 0 && <li>None observed.</li>}
