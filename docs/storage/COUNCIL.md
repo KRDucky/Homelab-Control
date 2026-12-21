@@ -64,6 +64,7 @@ current step-up and picks up the sudo prompt when #233 merges), HC-016 PR #232 (
 - 2026-12-21 23:28 UTC. Read this file on main at 6b080baf539893fb1a68ea19562a50dd769f6093 (PR #234). `feat/storage-completion` is gone. That pull request was a squash, so cd5835fa is not the base.
 - The note on `docs/storage-council-foreman` (96fd16e) is withdrawn. C-1 and C-2 were never messaged. Those worktrees were removed.
 - C-3 is with Grok (SENTINEL). Branch `docs/storage-C-3-adr0019`, worktree `/var/lib/openbot/OpenBot/Shared/worktrees/storage-C-3`, base 6b080ba. Deliverable `docs/storage/council/grok-C-3.md` only. No grade. Inspector will not grade this Grok review.
-- C-4 is with Codex (QUARTERMASTER). Branch `docs/storage-C-4-plan`, worktree `/var/lib/openbot/OpenBot/Shared/worktrees/storage-C-4`, base 6b080ba. Deliverable `docs/storage/council/quartermaster-C-4.md` only. Plan against ADR 0019. Do not implement. Quartermaster will not review Codex product code.
-- C-1 and C-2 wait. Two workers are already in use. C-5 waits for a batch pull request.
+- C-4 plan is committed at 16cdf73126cadd6a667687602cf2c3d0940619c6 on `docs/storage-C-4-plan` (pushed, not merged). One file: `docs/storage/council/quartermaster-C-4.md`. No package was built. Packaging has AppArmor profiles for probe, mergerfs, and apt, and none for `hc-storage-replace`. Reconcile profile need, mount visibility, atomic fstab updates, and eject after S1, on disposable guests only.
+- C-1 is with Codex (FORGE). Branch `feat/storage-C-1-lvm-capacity`, worktree `/var/lib/openbot/OpenBot/Shared/worktrees/storage-C-1`, base 6b080ba. New `backend/internal/capacity/lvm*.go` only. No I/O. No push.
+- C-2 waits. C-3 is still the other active worker. C-5 waits for a batch pull request.
 - No push to main, no merge, no stable release, and no tests on host disks or the tank pool.
