@@ -844,7 +844,7 @@ describe('MergerFS read-only page', () => {
     expect(await screen.findByText('/usr/bin/snapraid sync')).toBeTruthy();
     expect(planMergerFS).toHaveBeenCalledWith('maintain', { action: 'sync' }, csrf);
     expect(applyMergerFS).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secret' } });
+    fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'secret' } });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm reviewed action' }));
     await waitFor(() => expect(applyMergerFS).toHaveBeenCalledTimes(1));
     expect(stepUp).toHaveBeenCalledWith('secret', csrf);

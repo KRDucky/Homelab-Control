@@ -5,6 +5,14 @@ for newer work. In particular, the [packaged storage probe](../packaging/common/
 now grants `CAP_SYS_ADMIN` and `CAP_SYS_RAWIO` to the helper. The NVMe limitation below describes
 the earlier test configuration. A host can still refuse the SMART request.
 
+# Auth module PR 1: system-account sign-in (2026-12-21; not accepted)
+
+Owner direction (ADR 0018): sign in with the host's sudo-capable accounts, a sudo password prompt for
+disruptive changes, no app accounts and no OIDC. Branch `feat/auth-system-accounts` adds the broker op
+`auth.verify` (`unix_chkpwd`), removes `users.json`, `hlctl user`, OIDC and its three Go modules, and moves the
+tests to system accounts. Status: implementation and local checks; independent review and disposable-VM
+validation on Debian 13 and Ubuntu 26.04 are open. Not accepted.
+
 # M5 storage tools checkpoint (2026-11-25; not M5 acceptance)
 
 The read-only storage helper is active and runs the standard tools: `lsblk`, `smartctl` (SATA/SAS SMART;

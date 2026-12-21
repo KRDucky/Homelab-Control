@@ -297,7 +297,7 @@ export function DeleteConfirmDialog({
               }}
             >
               <label className="field" htmlFor={pwId}>
-                Password (re-enter to confirm)
+                Your sudo password
                 <input
                   id={pwId}
                   type="password"

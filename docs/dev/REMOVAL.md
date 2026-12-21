@@ -8,7 +8,7 @@ systemd units that are not enabled by default.
 ```bash
 sudo systemctl disable --now homelab-control.service homelab-control-broker.socket homelab-control-broker.service
 sudo apt remove homelab-control        # Debian/Ubuntu; keeps /etc/homelab-control/hc-api.env
-sudo apt purge homelab-control         # also removes users.json; audit logs are kept
+sudo apt purge homelab-control         # also removes a users.json left by releases before ADR 0018; audit logs are kept
 # Fedora/openSUSE: sudo dnf remove homelab-control / sudo zypper rm homelab-control
 # Arch:            sudo pacman -Rns homelab-control
 sudo rm -rf /var/log/homelab-control /var/log/homelab-control-broker   # optional, after review

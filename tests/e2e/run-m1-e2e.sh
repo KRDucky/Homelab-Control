@@ -29,9 +29,10 @@ pw="e2e-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 docker exec -e PW="$pw" "$name" bash -euc '
   touch /etc/hc-disposable
   dpkg -i /opt/hc/pkg.deb >/dev/null
-  printf "%s\n" "$PW" | hlctl user add --file /etc/homelab-control/users.json --username admin \
-    --scopes system.read,services.read,services.logs,hardware.read,audit.read >/dev/null
-  chown homelab-control:homelab-control /etc/homelab-control/users.json
+  # ADR 0018: a system account in the sudo group (no user-private group).
+  id -u admin >/dev/null 2>&1 || useradd -m -N -g users -s /bin/bash admin
+  usermod -aG sudo admin
+  printf "admin:%s\n" "$PW" | chpasswd
   # Browser test over loopback without a TLS proxy: dev mode (loopback only).
   sed -i "s|^HC_API_ARGS=.*|HC_API_ARGS=-listen 127.0.0.1:9180 -dev-insecure-http|" /etc/homelab-control/hc-api.env
   systemctl enable --now homelab-control-broker.socket homelab-control.service >/dev/null 2>&1

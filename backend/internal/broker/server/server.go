@@ -60,6 +60,7 @@ func New(env *ops.Env, al *audit.Logger, allowed ...uint32) *Server {
 			ops.AdmissionPackages:     1,
 			ops.AdmissionProbe:        1,
 			ops.AdmissionInfo:         1,
+			ops.AdmissionAuth:         2,
 		},
 	}
 	s.sem = make(chan struct{}, s.MaxInFlight)

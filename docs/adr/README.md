@@ -20,6 +20,7 @@
 | [0015](0015-package-source-trust.md) | Package source and signing trust | **Proposed** 2026-11-23; no sources enrolled or trusted for writes |
 | [0016](0016-independent-project-webmin-removed.md) | Independent project; Webmin removed | **Accepted** 2026-11-25 (owner) |
 | [0017](0017-compose-manager-and-app-catalog.md) | Compose manager, Docker endpoints and container app catalog (M12) | **Proposed** 2026-12-18; owner direction decided, no Docker write authorized; M12-1 read-only views implemented, awaiting acceptance |
+| [0018](0018-system-account-login.md) | System-account login and sudo-password step-up; app accounts and OIDC removed | **Accepted** 2026-12-21 (owner direction); new root-exec op `auth.verify` (`unix_chkpwd`); implementation awaiting review and VM acceptance |
 
 Spec 02 also lists ADRs belonging to later milestones: storage resource identifiers (M5)
 and UI theming architecture (M3). Package-source trust (M4) is separately proposed

@@ -25,7 +25,6 @@ import (
 
 	"homelab-control/backend/internal/api"
 	"homelab-control/backend/internal/audit"
-	"homelab-control/backend/internal/auth"
 	"homelab-control/backend/internal/broker/proto"
 	"homelab-control/backend/internal/brokerclient"
 	"homelab-control/backend/internal/composediscovery"
@@ -36,7 +35,6 @@ import (
 	"homelab-control/backend/internal/hwinfo"
 	"homelab-control/backend/internal/mergerfsinfo"
 	"homelab-control/backend/internal/modules"
-	"homelab-control/backend/internal/oidclogin"
 	"homelab-control/backend/internal/platform"
 	"homelab-control/backend/internal/platform/composeadapter"
 	"homelab-control/backend/internal/platform/kubernetes"
@@ -48,7 +46,6 @@ import (
 
 func main() {
 	listen := flag.String("listen", "127.0.0.1:9180", "listen address")
-	usersFile := flag.String("users-file", "/etc/homelab-control/users.json", "local account store (mode 0600)")
 	auditFile := flag.String("audit-log", "/var/log/homelab-control/audit.jsonl", "audit log path (JSON Lines); only used with -state-db=\"\"")
 	stateDB := flag.String("state-db", "/var/lib/homelab-control/state.db", "state database (sessions, audit trail); empty = in-memory sessions and the -audit-log file")
 	tlsCert := flag.String("tls-cert", "", "TLS certificate (PEM)")
@@ -62,18 +59,18 @@ func main() {
 	platformFixtures := flag.Bool("platform-fixtures", false, "development-only labeled Podman and K3s demonstration platforms; no runtime access")
 	identityConfig := flag.String("container-identity-config", "", "optional private JSON with per-platform container identity defaults, ID maps, group tables and roles")
 	devHTTP := flag.Bool("dev-insecure-http", false, "allow plain HTTP; only permitted on loopback addresses")
+	devEtc := flag.String("dev-etc-dir", "", "test only: read passwd and group from this directory for the administrator re-check (needs -dev-insecure-http on loopback)")
 	origins := flag.String("allowed-origins", "", "comma-separated extra origins allowed for unsafe requests")
 	// The Legacy Webmin link was removed. The flag is still accepted, so an
 	// existing /etc/default/hc-api that sets it does not stop hc-api starting.
 	legacyURL := flag.String("legacy-url", "", "ignored; the Legacy Webmin link was removed")
 	rateLimitBurst := flag.Int("rate-limit-burst", 30, "authenticated per-user token-bucket burst (requests allowed in a burst)")
 	rateLimitRefill := flag.Duration("rate-limit-refill", 5*time.Second, "authenticated per-user token-bucket refill interval (one token per interval)")
-	brokerSocket := flag.String("broker-socket", proto.DefaultSocket, "privileged broker socket (empty disables broker features)")
+	brokerSocket := flag.String("broker-socket", proto.DefaultSocket, "privileged broker socket (required: sign-in is checked by the broker)")
 	allowRoot := flag.Bool("i-understand-running-as-root-is-unsupported", false, "permit running as root (development containers only)")
 	modulesFile := flag.String("modules-config", modules.DefaultPath, "administrator's module setting (root-owned; missing = all modules enabled)")
 	filesFile := flag.String("files-config", filesinfo.DefaultPath, "allow-listed file-manager roots (root-owned; missing/empty = no browse)")
 	snapraidConfig := flag.String("snapraid-config", mergerfsinfo.DefaultSnapRAIDPath, "snapraid.conf path for the read-only MergerFS page (missing = SnapRAID not present)")
-	oidcConfig := flag.String("oidc-config", "", "single sign-on provider setting (mode 0600, may hold the client secret); empty disables OIDC")
 	traefikOrigin := flag.String("traefik-helper-origin", "", "fixed private Traefik extension origin; empty disables integration")
 	traefikTokenFile := flag.String("traefik-helper-token-file", "", "private extension token file; never returned to browser")
 	traefikDynamicDir := flag.String("traefik-dynamic-dir", "", "administrator Traefik file-provider directory for CORE-generated YAML; empty disables file apply")
@@ -116,17 +113,16 @@ func main() {
 	if *rateLimitRefill <= 0 {
 		log.Fatal("-rate-limit-refill must be positive")
 	}
-	uf, err := auth.LoadUsersFile(*usersFile)
-	if err != nil {
-		log.Fatalf("users file: %v (create one with `hlctl user add`)", err)
+	if *brokerSocket == "" {
+		// ADR 0018: passwords are checked only by the broker.
+		log.Fatal("-broker-socket is required: sign-in uses system accounts checked by the broker")
 	}
-	if len(uf.Users) == 0 {
-		log.Fatal("users file contains no accounts")
-	}
+	brokerClient := brokerclient.New(*brokerSocket)
 	var (
 		al     *audit.Logger
 		db     *state.DB
 		logRef string
+		err    error
 	)
 	if *stateDB != "" {
 		db, err = state.Open(*stateDB)
@@ -165,26 +161,20 @@ func main() {
 			extra = append(extra, o)
 		}
 	}
-	users := auth.NewStore(uf)
+	etcDir := "/etc"
+	if *devEtc != "" {
+		if !*devHTTP || !isLoopback(*listen) {
+			log.Fatal("-dev-etc-dir requires loopback development HTTP mode")
+		}
+		etcDir = *devEtc
+	}
+	users := api.NewSystemAccounts(brokerClient, etcDir)
 	srv := api.New(api.Config{SecureCookies: useTLS || *behindTLSProxy, AllowedOrigins: extra,
 		RateLimitBurst: *rateLimitBurst, RateLimitRefill: *rateLimitRefill},
 		users, al, hostinfo.NewCollector(), webui.FS()).
 		WithHardware(hwinfo.New())
 	if db != nil {
 		srv.WithSessionStore(db.Sessions()).WithAuditPager(db.Audit()).WithStorageSnapshots(db.StorageSnapshots()).WithLayouts(db.Layouts()).WithPresets(db.Settings())
-	}
-	if *oidcConfig != "" {
-		oc, err := oidclogin.LoadConfig(*oidcConfig)
-		if err != nil {
-			log.Fatalf("oidc config: %v", err)
-		}
-		for _, b := range oc.Accounts {
-			if u, ok := users.Lookup(b.Username); !ok || u.Disabled {
-				log.Printf("warning: oidc subject %q is bound to %q, which is not an enabled local account; that login will be refused", b.Subject, b.Username)
-			}
-		}
-		srv.WithOIDC(oidclogin.New(*oc, nil))
-		log.Printf("oidc single sign-on enabled for issuer %s (%d bound accounts)", oc.Issuer, len(oc.Accounts))
 	}
 	if *traefikOrigin != "" || *traefikTokenFile != "" {
 		if *traefikOrigin == "" || *traefikTokenFile == "" {
@@ -306,9 +296,7 @@ func main() {
 	} else if *identityConfig != "" {
 		log.Fatal("container identity configuration requires a registered container platform")
 	}
-	if *brokerSocket != "" {
-		srv.WithBroker(brokerclient.New(*brokerSocket))
-	}
+	srv.WithBroker(brokerClient)
 	// Module registry (M2-3): an invalid setting disables every optional module.
 	// Outside development the file must be root-owned (hc-api cannot change it).
 	mods := modules.LoadOrFailClosed(*modulesFile, !*devHTTP)

@@ -21,6 +21,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/hostinfo"
 	"homelab-control/backend/internal/state"
 	"homelab-control/backend/internal/storageinfo"
@@ -132,13 +133,10 @@ func TestStorageBrowserFixture(t *testing.T) {
 		t.Fatal(e)
 	}
 	password := hex.EncodeToString(nonce)
-	hash, e := auth.HashPassword(password, auth.MinIterations)
-	if e != nil {
-		t.Fatal(e)
-	}
-	users := &auth.UsersFile{Version: 1, Users: []auth.User{{Username: "browser", PasswordHash: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeStorageRead}}, {Username: "limited", PasswordHash: hash, Scopes: []string{auth.ScopeSystemRead}}, {Username: "bays", PasswordHash: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeStorageRead, auth.ScopeLayoutManage}}}}
+	hash := password
+	users := &authtest.Users{Users: []authtest.User{{Username: "browser", Password: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeStorageRead}}, {Username: "limited", Password: hash, Scopes: []string{auth.ScopeSystemRead}}, {Username: "bays", Password: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeStorageRead, auth.ScopeLayoutManage}}}}
 	collector := &hostinfo.Collector{Roots: hostinfo.Roots{Proc: filepath.Join(fixture, "proc"), Sys: filepath.Join(fixture, "sys"), Etc: filepath.Join(fixture, "etc")}}
-	server := New(Config{}, auth.NewStore(users), al, collector, os.DirFS(uiPath)).WithSessionStore(db.Sessions()).WithStorageSnapshots(db.StorageSnapshots()).WithLayouts(db.Layouts())
+	server := New(Config{}, authtest.New(users), al, collector, os.DirFS(uiPath)).WithSessionStore(db.Sessions()).WithStorageSnapshots(db.StorageSnapshots()).WithLayouts(db.Layouts())
 	server.storageCollect = func(ctx context.Context) (storageinfo.Graph, error) {
 		graph, e := storageinfo.Collect(ctx, fixture)
 		if e != nil {

@@ -58,18 +58,20 @@ type stepUpResponse struct {
 	StepUpUntil time.Time `json:"step_up_until"`
 }
 
-// handleStepUp re-verifies the session user's password (D-3). Failures count
-// toward the same throttle as logins. The password never leaves hc-api: the
-// broker only receives the time of the re-entry.
+// handleStepUp is the sudo-password prompt (D-3, ADR 0018): it re-checks the
+// session user's system password through the broker's auth.verify, which
+// also requires the account to still be an administrator. Failures count
+// toward the same throttle as logins. Privileged ops receive only the time
+// of the re-entry, never the password.
 func (s *Server) handleStepUp(w http.ResponseWriter, r *http.Request, sess *auth.Session, _ string) {
 	var req stepUpRequest
 	if !decodeStrict(w, r, &req) {
 		return
 	}
 	ip := remoteIP(r)
-	if req.Password == "" || len(req.Password) > 1024 {
+	if req.Password == "" || len(req.Password) > maxPasswordBytes {
 		s.auditLog("auth.step_up", sess.Username, r, "failure", "malformed")
-		writeError(w, http.StatusForbidden, "invalid_credentials", "The password is not correct.")
+		writeError(w, http.StatusForbidden, "invalid_credentials", "The sudo password is not correct.")
 		return
 	}
 	if !s.throttle.Allowed(sess.Username, ip) {
@@ -82,10 +84,10 @@ func (s *Server) handleStepUp(w http.ResponseWriter, r *http.Request, sess *auth
 		return
 	}
 	defer release()
-	if _, ok := s.users.Authenticate(sess.Username, req.Password); !ok {
+	if _, reason, ok := s.users.Authenticate(r.Context(), sess.Username, req.Password); !ok {
 		s.throttle.Fail(sess.Username, ip)
-		s.auditLog("auth.step_up", sess.Username, r, "failure", "")
-		writeError(w, http.StatusForbidden, "invalid_credentials", "The password is not correct.")
+		s.auditLog("auth.step_up", sess.Username, r, "failure", reason)
+		writeError(w, http.StatusForbidden, "invalid_credentials", "The sudo password is not correct.")
 		return
 	}
 	s.throttle.Succeed(sess.Username, ip)

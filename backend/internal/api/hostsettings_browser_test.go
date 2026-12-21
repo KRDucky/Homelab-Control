@@ -21,6 +21,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/broker/proto"
 	"homelab-control/backend/internal/brokerclient"
 	"homelab-control/backend/internal/hostinfo"
@@ -87,14 +88,11 @@ func TestHostSettingsBrowserFixture(t *testing.T) {
 		t.Fatal(e)
 	}
 	password := hex.EncodeToString(nonce)
-	hash, e := auth.HashPassword(password, auth.MinIterations)
-	if e != nil {
-		t.Fatal(e)
-	}
-	users := &auth.UsersFile{Version: 1, Users: []auth.User{
-		{Username: "preview", PasswordHash: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeHostSettingsPreview}},
-		{Username: "limited", PasswordHash: hash, Scopes: []string{auth.ScopeSystemRead}},
-		{Username: "apply", PasswordHash: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeHostSettingsPreview, auth.ScopeHostSettingsApply}},
+	hash := password
+	users := &authtest.Users{Users: []authtest.User{
+		{Username: "preview", Password: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeHostSettingsPreview}},
+		{Username: "limited", Password: hash, Scopes: []string{auth.ScopeSystemRead}},
+		{Username: "apply", Password: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeHostSettingsPreview, auth.ScopeHostSettingsApply}},
 	}}
 	collector := &hostinfo.Collector{Roots: hostinfo.Roots{
 		Proc: filepath.Join(metadata, "proc"),
@@ -108,7 +106,7 @@ func TestHostSettingsBrowserFixture(t *testing.T) {
 	}
 
 	broker := &browserBroker{}
-	server := New(Config{}, auth.NewStore(users), al, collector, os.DirFS(uiPath)).
+	server := New(Config{}, authtest.New(users), al, collector, os.DirFS(uiPath)).
 		WithBroker(broker).
 		WithSessionStore(db.Sessions())
 	listener, e := net.Listen("tcp", "127.0.0.1:0")

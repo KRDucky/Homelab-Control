@@ -71,6 +71,11 @@ type Env struct {
 	Units UnitController
 	// Enablement overrides the unit-file controller (tests); nil = systemctl.
 	Enablement EnablementController
+	// EtcDir is where auth.verify reads passwd and group ("" = /etc; tests).
+	EtcDir string
+	// Chkpwd overrides the unix_chkpwd root templates in tests (password is
+	// nil for the expiry check). Production leaves it nil.
+	Chkpwd func(ctx context.Context, t runner.RootTemplate, password []byte, user string) (exitCode int, err error)
 	// RootExec is the root-exec handle. The server sets it in the per-call copy of
 	// Env ONLY for ops whose Privilege is PrivRootExec; it is nil otherwise.
 	RootExec *runner.Root
@@ -164,6 +169,9 @@ type Op struct {
 	AuditArgs func(args json.RawMessage) string
 	// Write is set for write ops only.
 	Write *WriteSpec
+	// RootTemplates declares the root templates of a root-exec op that is
+	// not a write (auth.verify); write ops declare them in Write.Templates.
+	RootTemplates []runner.RootTemplate
 	// Admission selects the broker's admission-control bucket. Every op has a
 	// known non-empty class (see the constants below); the registry test pins
 	// the exact set and the server refuses an unclassified op.
@@ -192,11 +200,20 @@ const (
 	// AdmissionInfo covers broker.info (a tiny dedicated slot so it stays
 	// available under read-class saturation).
 	AdmissionInfo AdmissionClass = "info"
+	// AdmissionAuth covers auth.verify (login and sudo-password step-up), so
+	// sign-in never waits behind reads or applies.
+	AdmissionAuth AdmissionClass = "auth"
 )
 
 // Registry returns the compiled-in operation table.
 func Registry() map[string]Op {
 	ops := []Op{
+		// ADR 0018: system-account password check for login and step-up. No
+		// scope: it runs before there is a session. Root-exec for unix_chkpwd.
+		{Name: "auth.verify", Scope: "", Privilege: PrivRootExec, Timeout: 10 * time.Second, Admission: AdmissionAuth,
+			Description: "Check a system administrator account's password with unix_chkpwd (login and sudo-password step-up)",
+			Handle:      authVerify, AuditArgs: authVerifyAuditArgs,
+			RootTemplates: []runner.RootTemplate{runner.RootUnixChkpwdVerify, runner.RootUnixChkpwdExpiry}},
 		{Name: "broker.info", Scope: "", Privilege: PrivNone, Timeout: time.Second, Admission: AdmissionInfo,
 			Description: "Broker version and the list of registered operations", Handle: brokerInfo},
 		{Name: "hardware.dmi.identity", Scope: "hardware.read", Privilege: PrivRootRead, Timeout: 2 * time.Second, Admission: AdmissionSystemRead,

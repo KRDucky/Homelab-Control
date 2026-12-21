@@ -150,6 +150,8 @@ func TestAllowListedBinariesAreClosed(t *testing.T) {
 		// M4-1b (ADR 0008 Amendment 5, Proposed): read-only package managers.
 		"dpkg-query": true, "apt-cache": true, "apt": true, "apt-get": true, "apt-config": true, "rpm": true, "dnf": true, "zypper": true, "pacman": true,
 		"mkfs.ext4": true, "sfdisk": true,
+		// ADR 0018: auth.verify only, through the unix_chkpwd.* root templates.
+		"unix_chkpwd": true,
 	}
 	if len(allowlist) != len(want) {
 		t.Fatalf("allow-list changed (%d entries); new binaries need security review", len(allowlist))
@@ -224,6 +226,8 @@ func TestRootTemplatesAreClosed(t *testing.T) {
 		RootSystemctlAddWants:        {"systemctl --no-ask-password --no-reload add-wants -- multi-user.target demo.service", []string{"multi-user.target", "demo.service"}},
 		RootSystemctlAddRequires:     {"systemctl --no-ask-password --no-reload add-requires -- multi-user.target demo.service", []string{"multi-user.target", "demo.service"}},
 		RootSystemctlEdit:            {"systemctl --no-ask-password --no-reload edit --stdin --drop-in=override.conf -- demo.service", []string{"override.conf", "demo.service"}},
+		RootUnixChkpwdVerify:         {"unix_chkpwd alice nonull", []string{"alice"}},
+		RootUnixChkpwdExpiry:         {"unix_chkpwd alice chkexpiry", []string{"alice"}},
 	}
 	if len(rootTemplates) != len(want) {
 		t.Fatalf("%d root templates, want %d — new root templates need review", len(rootTemplates), len(want))
@@ -870,5 +874,36 @@ func TestRunAptConfigDumpExecutesOnlyDump(t *testing.T) {
 	res, err := r.RunAptConfigDump(context.Background())
 	if err != nil || strings.TrimSpace(string(res.Stdout)) != "dump" {
 		t.Fatalf("argv = %q, %v", res.Stdout, err)
+	}
+}
+
+// ADR 0018: the account name is the only argument, the mode word is fixed
+// after it, and the password reaches unix_chkpwd only through RunPassword.
+func TestUnixChkpwdTemplates(t *testing.T) {
+	for _, bad := range []string{"-x", "root:", "Alice", "a b", "--", "nonull", ""} {
+		if bad == "nonull" {
+			continue // a valid account name; the mode word still follows it
+		}
+		if _, err := RootArgv(RootUnixChkpwdVerify, bad); !errors.Is(err, ErrBadArg) {
+			t.Errorf("verify accepted %q", bad)
+		}
+	}
+	if _, err := RootArgv(RootUnixChkpwdVerify, "alice", "bob"); !errors.Is(err, ErrBadArg) {
+		t.Error("two accounts accepted")
+	}
+	var x *Root
+	if _, err := x.RunStdin(context.Background(), RootUnixChkpwdVerify, []byte("pw"), "alice"); !errors.Is(err, ErrBadArg) {
+		t.Errorf("RunStdin on the password template: %v", err)
+	}
+	for _, pw := range [][]byte{nil, {}, []byte("a\x00b"), make([]byte, 513)} {
+		if _, err := x.RunPassword(context.Background(), RootUnixChkpwdVerify, pw, "alice"); !errors.Is(err, ErrBadArg) {
+			t.Errorf("password %q accepted: %v", pw, err)
+		}
+	}
+	if _, err := x.RunPassword(context.Background(), RootUnixChkpwdExpiry, []byte("pw"), "alice"); !errors.Is(err, ErrBadArg) {
+		t.Error("RunPassword on the expiry template")
+	}
+	if _, err := x.Run(context.Background(), RootUnixChkpwdVerify, "alice"); err == nil {
+		t.Error("verify ran without a password")
 	}
 }

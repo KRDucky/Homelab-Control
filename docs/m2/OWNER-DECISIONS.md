@@ -622,3 +622,20 @@ Recorded here:
 - Not decided here: which sources are enabled first; each is enabled in the pull request that adds its translator,
   after its license is re-checked. Design: `docs/m12/APP-STORE-AND-COMPOSE-MANAGER.md` and proposed ADR 0017. This entry does not
   authorize any Docker write; each write keeps its ADR 0011 review.
+
+## Authentication: system accounts only (2026-12-21)
+
+Owner, verbatim:
+- "For authentication stuff.... don't make new accounts just for the control UI. Rely on the accounts already
+  on the system. The only account creation should be for making new system users/groups and assigning groups to
+  them. Basic stuff. nothing fancy like how Cockpit and Webmin do it."
+- "no OIDC etc."
+- "build in a sudo password prompt to run the task", then the option "Full auth rework (Recommended)".
+- "to get this app finished (to a usable state, additional polishing can come after), we are going to tackle this
+  one module at a time. Complete one entire module, then the next etc."
+
+Recorded as [ADR 0018](../adr/0018-system-account-login.md). The auth module comes in two pull requests:
+1. sign-in with sudo-capable system accounts, the sudo password prompt for disruptive changes, removal of the
+   app accounts (`users.json`, `hlctl user`) and of OIDC;
+2. basic creation of system users and groups and group membership, through plan → confirm → execute with the
+   sudo password prompt (each write keeps its own ADR 0011 review).

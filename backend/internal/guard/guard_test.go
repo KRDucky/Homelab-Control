@@ -277,6 +277,7 @@ var rootExecFiles = map[string]bool{
 	"internal/broker/ops/systemctl.go":          true, // services.systemctl apply (owner 2026-11-21)
 	"internal/broker/ops/ext4format.go":         true, // ext4.format.apply calls RootMkfsExt4
 	"internal/broker/ops/partapply.go":          true, // storage.partition.apply calls RootSfdiskGPT
+	"internal/broker/ops/authverify.go":         true, // auth.verify calls unix_chkpwd (ADR 0018)
 	"internal/broker/server/server.go":          true, // passes the handle to root-exec ops only
 	"cmd/hc-broker/main.go":                     true, // creates the single handle
 }

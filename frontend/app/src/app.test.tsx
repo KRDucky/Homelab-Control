@@ -187,28 +187,15 @@ describe('App', () => {
     fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'admin' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/don’t match an account/);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/don’t match an administrator account/);
   });
 
-  it('offers single sign-on as a plain link only when the server enables it', async () => {
-    mockFetch({
-      'GET /api/v1/auth/session': { status: 401, body: {} },
-      'GET /api/v1/auth/oidc': { status: 200, body: { enabled: true } },
-    });
-    render(<App />);
-    const link = await screen.findByRole('link', { name: 'Sign in with single sign-on' });
-    expect(link.getAttribute('href')).toBe('/api/v1/auth/oidc/start');
-    expect(screen.getByLabelText('Password')).toBeTruthy(); // local login stays available
-  });
-
-  it('hides single sign-on when it is not configured', async () => {
-    mockFetch({
-      'GET /api/v1/auth/session': { status: 401, body: {} },
-      'GET /api/v1/auth/oidc': { status: 200, body: { enabled: false } },
-    });
+  it('has no single sign-on (ADR 0018: system accounts only)', async () => {
+    mockFetch({ 'GET /api/v1/auth/session': { status: 401, body: {} } });
     render(<App />);
     await screen.findByLabelText('Username');
-    expect(screen.queryByRole('link', { name: 'Sign in with single sign-on' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /single sign-on/i })).toBeNull();
+    expect(screen.getByText(/allowed to use sudo/)).toBeTruthy();
   });
 
   it('sends the CSRF token on sign-out', async () => {

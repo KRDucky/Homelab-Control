@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"homelab-control/backend/internal/hostinfo"
+	"homelab-control/backend/internal/sysaccount"
 )
 
 // Binary names the runner may execute, with candidate absolute paths.
@@ -59,6 +60,9 @@ var allowlist = map[string][]string{
 	"mkfs.ext4": {"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"},
 	// storage.partition.apply is the only caller. GPT script on stdin.
 	"sfdisk": {"/usr/sbin/sfdisk", "/usr/bin/sfdisk", "/sbin/sfdisk"},
+	// auth.verify (ADR 0018): the distribution's PAM password helper, run
+	// as root through the two unix_chkpwd.* root templates only.
+	"unix_chkpwd": {"/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd"},
 }
 
 // argRE limits fixed arguments to a conservative character set; arguments
@@ -122,6 +126,14 @@ const (
 const (
 	RootSfdiskGPT  RootTemplate = "sfdisk.gpt"
 	RootSfdiskJSON RootTemplate = "sfdisk.json"
+)
+
+// auth.verify (ADR 0018). unix_chkpwd takes "<user> <mode>" and no "--".
+// unix_chkpwd.verify reads the NUL-terminated password on stdin (RunPassword
+// only); unix_chkpwd.expiry checks lock and expiry and reads nothing.
+const (
+	RootUnixChkpwdVerify RootTemplate = "unix_chkpwd.verify"
+	RootUnixChkpwdExpiry RootTemplate = "unix_chkpwd.expiry"
 )
 
 // Closed systemctl templates for services.systemctl (owner 2026-11-21).
@@ -220,6 +232,10 @@ type templateFlags struct {
 	// exact requires len(targets) == maxTargets. The default allows 1..max
 	// so systemctl.show can take up to 32 units.
 	exact bool
+	// trailing follows the targets (unix_chkpwd "<user> <mode>").
+	trailing []string
+	// readsPassword is set only for unix_chkpwd.verify (RunPassword).
+	readsPassword bool
 }
 
 // systemctlShowProperties is the fixed property list of every `systemctl
@@ -289,6 +305,10 @@ var rootTemplates = map[RootTemplate]rootTemplate{
 	RootSfdiskGPT: {"sfdisk", []string{"--wipe=always", "--wipe-partitions=always", "--"}, validWholeDiskByID, 1},
 	// Read-only: prints the partition table as JSON. Read-back after sfdisk.gpt.
 	RootSfdiskJSON: {"sfdisk", []string{"--json", "--"}, validWholeDiskByID, 1},
+	// auth.verify only. The target is the account name; no "--" because
+	// unix_chkpwd reads exactly two positional arguments.
+	RootUnixChkpwdVerify: {"unix_chkpwd", nil, sysaccount.ValidName, 1},
+	RootUnixChkpwdExpiry: {"unix_chkpwd", nil, sysaccount.ValidName, 1},
 	// services.systemctl. Job-mode verbs queue one job and fail if another is
 	// already queued. File-level verbs pass --no-reload so they do not reload
 	// PID 1; daemon-reload is its own template. No --now, --force, --runtime,
@@ -334,6 +354,8 @@ var templateFlagsByID = map[RootTemplate]templateFlags{
 	RootSystemctlAddRequires: {exact: true},
 	RootSystemctlEdit:        {leadPrefix: "--drop-in=", leadValid: validDropInName, readsStdin: true, exact: true},
 	RootSfdiskGPT:            {readsStdin: true, exact: true},
+	RootUnixChkpwdVerify:     {exact: true, trailing: []string{"nonull"}, readsPassword: true},
+	RootUnixChkpwdExpiry:     {exact: true, trailing: []string{"chkexpiry"}},
 	RootSfdiskJSON:           {exact: true},
 }
 
@@ -857,7 +879,8 @@ func RootArgv(t RootTemplate, targets ...string) ([]string, error) {
 			return nil, fmt.Errorf("target %q: %w", target, ErrBadArg)
 		}
 	}
-	return append(append([]string{}, tpl.argv...), targets...), nil
+	argv := append(append([]string{}, tpl.argv...), targets...)
+	return append(argv, flags.trailing...), nil
 }
 
 // maxDropInBytes is the largest body systemctl.edit will read.
@@ -889,6 +912,25 @@ func (x *Root) RunStdin(ctx context.Context, t RootTemplate, stdin []byte, targe
 	return x.run(ctx, t, stdin, targets...)
 }
 
+// maxPasswordBytes is PAM_MAX_RESP_SIZE, the most unix_chkpwd reads.
+const maxPasswordBytes = 512
+
+// RunPassword runs unix_chkpwd.verify for user with password on stdin,
+// NUL-terminated as unix_chkpwd requires. The password is never an
+// argument; the stdin copy is zeroed after the child exits.
+func (x *Root) RunPassword(ctx context.Context, t RootTemplate, password []byte, user string) (Result, error) {
+	if !templateFlagsByID[t].readsPassword {
+		return Result{}, ErrBadArg
+	}
+	if len(password) == 0 || len(password) > maxPasswordBytes || bytes.IndexByte(password, 0) >= 0 {
+		return Result{}, ErrBadArg
+	}
+	stdin := make([]byte, len(password)+1)
+	copy(stdin, password)
+	defer clear(stdin)
+	return x.run(ctx, t, stdin, user)
+}
+
 func (x *Root) run(ctx context.Context, t RootTemplate, stdin []byte, targets ...string) (Result, error) {
 	if x == nil || x.r == nil {
 		return Result{}, ErrNotAllowed
@@ -897,7 +939,7 @@ func (x *Root) run(ctx context.Context, t RootTemplate, stdin []byte, targets ..
 	if !ok {
 		return Result{}, fmt.Errorf("%q: %w", t, ErrUnknownTemplate)
 	}
-	if templateFlagsByID[t].readsStdin != (stdin != nil) {
+	if f := templateFlagsByID[t]; (f.readsStdin || f.readsPassword) != (stdin != nil) {
 		return Result{}, ErrBadArg
 	}
 	argv, err := RootArgv(t, targets...)

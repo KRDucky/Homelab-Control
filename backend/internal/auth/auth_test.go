@@ -5,124 +5,26 @@
 package auth
 
 import (
-	"errors"
-	"os"
-	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestHashAndVerify(t *testing.T) {
-	h, err := HashPassword("correct horse battery", MinIterations)
-	if err != nil {
-		t.Fatal(err)
+// ADR 0018: an administrator holds every known scope.
+func TestAllScopes(t *testing.T) {
+	all := AllScopes()
+	if len(all) != len(KnownScopes) || !slices.IsSorted(all) {
+		t.Fatalf("%v", all)
 	}
-	if !strings.HasPrefix(h, "pbkdf2-sha256$210000$") {
-		t.Fatalf("unexpected encoding %s", h)
-	}
-	if ok, _ := VerifyPassword("correct horse battery", h); !ok {
-		t.Fatal("correct password rejected")
-	}
-	if ok, _ := VerifyPassword("wrong", h); ok {
-		t.Fatal("wrong password accepted")
-	}
-	h2, _ := HashPassword("correct horse battery", MinIterations)
-	if h == h2 {
-		t.Fatal("salt not random")
-	}
-}
-
-func TestRejectWeakOrMalformedHashes(t *testing.T) {
-	if _, err := HashPassword("x", 1000); err == nil {
-		t.Fatal("low iteration count accepted")
-	}
-	for _, bad := range []string{"", "plain", "pbkdf2-sha256$1000$AAAAAAAAAAA$AAAA", "md5$1$a$b", "pbkdf2-sha256$600000$!!$!!"} {
-		if _, err := VerifyPassword("x", bad); !errors.Is(err, ErrMalformedHash) {
-			t.Errorf("%q: expected ErrMalformedHash, got %v", bad, err)
+	for _, sc := range all {
+		if !KnownScopes[sc] {
+			t.Fatalf("unknown %q", sc)
 		}
 	}
-}
-
-func writeUsers(t *testing.T, mode os.FileMode, f *UsersFile) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "users.json")
-	if err := SaveUsersFile(p, f); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(p, mode); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
-func sampleUsers(t *testing.T) *UsersFile {
-	h, err := HashPassword("a-long-test-password", MinIterations)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return &UsersFile{Version: 1, Users: []User{{Username: "admin", PasswordHash: h, Scopes: []string{ScopeSystemRead}}}}
-}
-
-func TestUsersFilePermissions(t *testing.T) {
-	p := writeUsers(t, 0o600, sampleUsers(t))
-	if _, err := LoadUsersFile(p); err != nil {
-		t.Fatalf("0600 rejected: %v", err)
-	}
-	for _, m := range []os.FileMode{0o644, 0o640, 0o602} {
-		p := writeUsers(t, m, sampleUsers(t))
-		if _, err := LoadUsersFile(p); !errors.Is(err, ErrInsecurePermissions) {
-			t.Errorf("mode %#o: expected ErrInsecurePermissions, got %v", m, err)
-		}
-	}
-}
-
-func TestUsersFileRejectsSymlink(t *testing.T) {
-	p := writeUsers(t, 0o600, sampleUsers(t))
-	link := filepath.Join(t.TempDir(), "link.json")
-	if err := os.Symlink(p, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := LoadUsersFile(link); err == nil {
-		t.Fatal("symlinked users file accepted")
-	}
-}
-
-func TestUsersFileValidation(t *testing.T) {
-	f := sampleUsers(t)
-	f.Users[0].Scopes = []string{"root.everything"}
-	if err := f.Validate(); err == nil {
-		t.Fatal("unknown scope accepted")
-	}
-	f = sampleUsers(t)
-	f.Users = append(f.Users, f.Users[0])
-	if err := f.Validate(); err == nil {
-		t.Fatal("duplicate user accepted")
-	}
-	for _, bad := range []string{"Root", "a b", "../x", "", strings.Repeat("a", 40), "x\n"} {
-		if ValidateUsername(bad) == nil {
-			t.Errorf("username %q accepted", bad)
-		}
-	}
-}
-
-func TestAuthenticate(t *testing.T) {
-	f := sampleUsers(t)
-	h, _ := HashPassword("another-long-password", MinIterations)
-	f.Users = append(f.Users, User{Username: "off", PasswordHash: h, Disabled: true})
-	s := NewStore(f)
-	if _, ok := s.Authenticate("admin", "a-long-test-password"); !ok {
-		t.Fatal("valid login rejected")
-	}
-	if _, ok := s.Authenticate("admin", "nope"); ok {
-		t.Fatal("bad password accepted")
-	}
-	if _, ok := s.Authenticate("ghost", "a-long-test-password"); ok {
-		t.Fatal("unknown user accepted")
-	}
-	if _, ok := s.Authenticate("off", "another-long-password"); ok {
-		t.Fatal("disabled user accepted")
+	if ValidateUsername("alice") != nil || ValidateUsername("Alice") == nil || ValidateUsername("a:b") == nil {
+		t.Fatal("username policy")
 	}
 }
 

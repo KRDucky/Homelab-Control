@@ -1,6 +1,10 @@
 # ADR-0002: API authentication, session and CSRF model
 
 **Status:** Accepted for M0 (implemented). PAM integration **deferred** (owner, 2026-10-16) — see `docs/security/PAM-AUTH-DEFERRED.md`.
+**Amended 2026-12-21 by [ADR 0018](0018-system-account-login.md):** the "Accounts" decision below is
+superseded. Sign-in uses the host's sudo-capable system accounts, checked by the broker; `users.json`,
+the PBKDF2 store, `hlctl user` and OIDC (action item 4) are removed. Sessions, CSRF, throttling and
+transport below are unchanged.
 **Date:** 2026-10-15
 **Deciders:** Project owner
 

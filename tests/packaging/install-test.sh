@@ -86,8 +86,10 @@ else
 fi
 
 pw="ci-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-printf '%s\n' "$pw" | hlctl user add --file /etc/homelab-control/users.json --username admin >/dev/null
-chown homelab-control:homelab-control /etc/homelab-control/users.json
+# ADR 0018: sign-in uses system accounts checked by the broker (unix_chkpwd).
+here=$(cd "$(dirname "$0")" && pwd)
+HC_SMOKE_PW="$pw" "$here/../systemd/smoke-user.sh"
+HC_SMOKE_USER=hcplain HC_SMOKE_ADMIN=0 HC_SMOKE_PW="$pw" "$here/../systemd/smoke-user.sh"
 install -d -m 0755 /run/homelab-control
 install -d -m 0700 -o homelab-control -g homelab-control /var/log/homelab-control
 # What StateDirectory= does under systemd (this test runs without systemd as PID 1).
@@ -97,12 +99,15 @@ bpid=$!
 for _ in $(seq 50); do [ -S /run/homelab-control/broker.sock ] && break; sleep 0.1; done
 check "dev socket owner/mode" "660 root:homelab-control" "$(stat -c '%a %U:%G' /run/homelab-control/broker.sock)"
 runuser -u homelab-control -- hc-api -listen 127.0.0.1:9180 -dev-insecure-http \
-  -users-file /etc/homelab-control/users.json -state-db /var/lib/homelab-control/state.db >/tmp/api.log 2>&1 &
+  -state-db /var/lib/homelab-control/state.db >/tmp/api.log 2>&1 &
 apid=$!
 trap 'kill $apid $bpid 2>/dev/null || true; on_exit' EXIT
 for _ in $(seq 50); do curl -fsS http://127.0.0.1:9180/api/v1/health >/dev/null 2>&1 && break; sleep 0.1; done
 b=http://127.0.0.1:9180; jar=$(mktemp)
 check "health" 200 "$(code $b/api/v1/health)"
+check "login with a wrong password refused" 401 "$(code -H "Origin: $b" -H 'Content-Type: application/json' -d '{"username":"admin","password":"not-the-password"}' $b/api/v1/auth/login)"
+check "login of a non-sudo account refused" 401 "$(code -H "Origin: $b" -H 'Content-Type: application/json' -d "{\"username\":\"hcplain\",\"password\":\"$pw\"}" $b/api/v1/auth/login)"
+check "login of root refused" 401 "$(code -H "Origin: $b" -H 'Content-Type: application/json' -d "{\"username\":\"root\",\"password\":\"$pw\"}" $b/api/v1/auth/login)"
 check "login" 200 "$(code -c "$jar" -H "Origin: $b" -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$pw\"}" $b/api/v1/auth/login)"
 check "overview" 200 "$(code -b "$jar" $b/api/v1/host/overview)"
 caps=$(curl -s -b "$jar" $b/api/v1/capabilities || true)
@@ -111,6 +116,7 @@ check "services reported unsupported without systemd" 1 "$(grep -c '"id":"servic
 check "hardware endpoint" 200 "$(code -b "$jar" $b/api/v1/hardware)"
 check "hardware identity via broker" 1 "$( (curl -s -b "$jar" $b/api/v1/hardware || true) | grep -c '"identity":{"status":"ok"' || true)"
 check "broker audit written" 1 "$([ -s /tmp/broker-audit.jsonl ] && echo 1 || echo 0)"
+check "broker audit records auth.verify without the password" "1 0" "$(grep -c '"op":"auth.verify"' /tmp/broker-audit.jsonl | head -c1) $(grep -c -- "$pw" /tmp/broker-audit.jsonl || true)"
 check "sessions endpoint (persistent)" 1 "$( (curl -s -b "$jar" $b/api/v1/auth/sessions || true) | grep -c '"persistent":true' || true)"
 check "state database private to the service user" "600 homelab-control" "$(stat -c '%a %U' /var/lib/homelab-control/state.db)"
 kill $apid $bpid 2>/dev/null || true; wait 2>/dev/null || true

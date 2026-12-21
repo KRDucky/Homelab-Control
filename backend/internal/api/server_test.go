@@ -16,6 +16,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/hostinfo"
 )
 
@@ -25,25 +26,25 @@ type harness struct {
 	t      *testing.T
 	srv    *Server
 	audit  *bytes.Buffer
-	users  *auth.UsersFile
+	users  *authtest.Users
 	cookie *http.Cookie
 	csrf   string
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h1, _ := auth.HashPassword("reader-password-123", auth.MinIterations)
-	h2, _ := auth.HashPassword("noscope-password-123", auth.MinIterations)
-	uf := &auth.UsersFile{Version: 1, Users: []auth.User{
-		{Username: "reader", PasswordHash: h1, Scopes: []string{auth.ScopeSystemRead}},
-		{Username: "noscope", PasswordHash: h2, Scopes: nil},
+	h1 := "reader-password-123"
+	h2 := "noscope-password-123"
+	uf := &authtest.Users{Users: []authtest.User{
+		{Username: "reader", Password: h1, Scopes: []string{auth.ScopeSystemRead}},
+		{Username: "noscope", Password: h2, Scopes: nil},
 	}}
 	root, _ := filepath.Abs("../hostinfo/testdata/host")
 	col := &hostinfo.Collector{Roots: hostinfo.Roots{Proc: root + "/proc", Sys: root + "/sys", Etc: root + "/etc"},
 		Statfs: func(string) (uint64, uint64, uint64, error) { return 10, 5, 5, nil }}
 	buf := &bytes.Buffer{}
 	ui := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>hc</title>")}, "assets/app.js": {Data: []byte("console.log(1)")}}
-	return &harness{t: t, srv: New(Config{}, auth.NewStore(uf), audit.New(buf), col, ui), audit: buf, users: uf}
+	return &harness{t: t, srv: New(Config{}, authtest.New(uf), audit.New(buf), col, ui), audit: buf, users: uf}
 }
 
 func (h *harness) do(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -209,7 +210,7 @@ func TestDisabledAccountLosesSession(t *testing.T) {
 	h := newHarness(t)
 	h.login("reader", "reader-password-123")
 	h.users.Users[0].Disabled = true
-	h.srv.users = auth.NewStore(h.users)
+	h.srv.users = authtest.New(h.users)
 	if rr := h.do("GET", "/api/v1/host/overview", "", nil); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("disabled user kept access: %d", rr.Code)
 	}

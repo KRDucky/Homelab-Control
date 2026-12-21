@@ -260,7 +260,7 @@ export function ServiceActionDialog({
     setPwError('');
     if (plan.step_up_required && !stepUpValid) {
       if (!password) {
-        setPwError('Enter your password to confirm this disruptive operation.');
+        setPwError('Enter your sudo password to confirm this disruptive operation.');
         pwRef.current?.focus();
         return;
       }
@@ -272,7 +272,7 @@ export function ServiceActionDialog({
         setPwError(
           err instanceof ApiError && err.status === 429
             ? 'Too many failed attempts; try again later.'
-            : 'The password is not correct.',
+            : 'The sudo password is not correct.',
         );
         pwRef.current?.focus();
         return;
@@ -292,7 +292,7 @@ export function ServiceActionDialog({
       const e = err instanceof ApiError ? err : null;
       if (e?.code === 'step_up_required') {
         onStepUp(new Date(0).toISOString());
-        setPwError('Your password confirmation has expired. Enter it again.');
+        setPwError('Your sudo password confirmation has expired. Enter it again.');
         setStage({ kind: 'preview', plan });
         return;
       }
@@ -433,9 +433,7 @@ export function ServiceActionDialog({
         )}
         {needPw && !running && (
           <div className="field">
-            <label htmlFor={pwId}>
-              Re-enter your password to confirm (required for disruptive operations)
-            </label>
+            <label htmlFor={pwId}>Your sudo password (required for disruptive operations)</label>
             <input
               ref={pwRef}
               id={pwId}
@@ -457,7 +455,7 @@ export function ServiceActionDialog({
           </p>
         )}
         {plan.step_up_required && stepUpValid && !running && (
-          <p className="footnote">Your password was confirmed in the last five minutes.</p>
+          <p className="footnote">Your sudo password was confirmed in the last five minutes.</p>
         )}
         <p className="footnote" aria-live="off">
           {expired

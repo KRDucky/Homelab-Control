@@ -46,7 +46,6 @@ import (
 	"homelab-control/backend/internal/mergerfsinfo"
 	"homelab-control/backend/internal/modules"
 	"homelab-control/backend/internal/netinfo"
-	"homelab-control/backend/internal/oidclogin"
 	"homelab-control/backend/internal/platform"
 	"homelab-control/backend/internal/ratelimit"
 	"homelab-control/backend/internal/storageinfo"
@@ -114,7 +113,7 @@ type Server struct {
 	snapraidConfig    string
 	layouts           LayoutStore
 	cfg               Config
-	users             *auth.Store
+	users             auth.Accounts
 	sessions          *auth.SessionManager
 	throttle          *auth.Throttle
 	userLimit         *ratelimit.TokenBucket
@@ -126,10 +125,6 @@ type Server struct {
 	collector         *hostinfo.Collector
 	ui                fs.FS
 	loginSem          chan struct{}
-	// oidcSem bounds concurrent OIDC start/callback work (token exchange and
-	// crypto). Like loginSem it is small; unlike login, saturation fails fast
-	// instead of blocking, because OIDC is a browser redirect flow.
-	oidcSem chan struct{}
 	// globalSem bounds the number of concurrently running authenticated
 	// handlers (and therefore broker calls and data collection): a process-
 	// wide safety net against unbounded goroutine growth under a request
@@ -157,8 +152,6 @@ type Server struct {
 	// presets is the state database's settings store (M12-2 Docker presets);
 	// nil answers 503 on the onboarding and preset routes.
 	presets PresetStore
-	// oidc is the optional single sign-on provider (nil = disabled).
-	oidc *oidclogin.Flow
 }
 
 type overviewCache struct {
@@ -168,7 +161,7 @@ type overviewCache struct {
 }
 
 // New constructs a Server. ui may be nil (API only).
-func New(cfg Config, users *auth.Store, audit *audit.Logger, collector *hostinfo.Collector, ui fs.FS) *Server {
+func New(cfg Config, users auth.Accounts, audit *audit.Logger, collector *hostinfo.Collector, ui fs.FS) *Server {
 	burst := cfg.RateLimitBurst
 	if burst <= 0 {
 		burst = 30
@@ -180,7 +173,6 @@ func New(cfg Config, users *auth.Store, audit *audit.Logger, collector *hostinfo
 	s := &Server{
 		cfg: cfg, users: users, sessions: auth.NewSessionManager(), throttle: auth.NewThrottle(),
 		audit: audit, collector: collector, ui: ui, loginSem: make(chan struct{}, 4), mux: http.NewServeMux(),
-		oidcSem:      make(chan struct{}, 4),
 		stepups:      auth.NewStepUps(),
 		userLimit:    ratelimit.NewTokenBucket(burst, refill),
 		preauthLimit: ratelimit.NewPreauth(10*time.Second, 10*time.Second, time.Minute),
@@ -270,9 +262,6 @@ func (s *Server) routes() {
 	s.handle("POST /api/v1/containers/identity/preview", auth.ScopePlatformsRead, s.handleIdentityPreview)
 	s.handle("GET /api/v1/health", scopePublic, s.handleHealth)
 	s.handle("POST /api/v1/auth/login", scopePublic, s.handleLogin)
-	s.handle("GET /api/v1/auth/oidc", scopePublic, s.handleOIDCStatus)
-	s.handle("GET /api/v1/auth/oidc/start", scopePublic, s.handleOIDCStart)
-	s.handle("GET /api/v1/auth/oidc/callback", scopePublic, s.handleOIDCCallback)
 	s.handle("POST /api/v1/auth/logout", sessionOnly, s.handleLogout)
 	s.handle("GET /api/v1/auth/session", sessionOnly, s.handleSession)
 	s.handle("GET /api/v1/auth/sessions", sessionOnly, s.handleListSessions)
@@ -460,9 +449,10 @@ func (s *Server) handleRoute(pattern, scope string, h ctxHandler, csrfRead bool)
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "session expired or invalid")
 			return
 		}
-		// Re-check the account on every request so disabling a user takes effect.
+		// Re-check the account on every request (ADR 0018: still a system
+		// administrator) so removing it from the sudo group takes effect.
 		u, ok := s.users.Lookup(sess.Username)
-		if !ok || u.Disabled {
+		if !ok {
 			s.sessions.Destroy(c.Value)
 			s.stepups.ClearUser(sess.Username)
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "account unavailable")
@@ -621,9 +611,8 @@ func (s *Server) auditLog(event, user string, r *http.Request, outcome, detail s
 	if s.audit == nil {
 		return nil
 	}
-	if s.preauthLimit != nil && (user == "" || (outcome != "success" && (event == "auth.login" || event == "auth.oidc.login"))) {
-		// Unauthenticated events (failed or throttled password and OIDC
-		// logins, CSRF origin rejections) are capped per source IP and
+	if s.preauthLimit != nil && (user == "" || (outcome != "success" && event == "auth.login")) {
+		// Unauthenticated events (failed or throttled logins, CSRF origin rejections) are capped per source IP and
 		// globally; suppressed events are aggregated into one audit.suppressed
 		// summary at most once per minute. A successful login is not
 		// suppressed.
@@ -700,7 +689,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Ses
 		return
 	}
 	ip := remoteIP(r)
-	if auth.ValidateUsername(req.Username) != nil || req.Password == "" || len(req.Password) > 1024 {
+	if auth.ValidateUsername(req.Username) != nil || req.Password == "" || len(req.Password) > maxPasswordBytes {
 		s.auditLog("auth.login", "", r, "failure", "malformed credentials")
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
 		return
@@ -715,10 +704,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ *auth.Ses
 		return
 	}
 	defer release()
-	u, ok := s.users.Authenticate(req.Username, req.Password)
+	u, reason, ok := s.users.Authenticate(r.Context(), req.Username, req.Password)
 	if !ok {
 		s.throttle.Fail(req.Username, ip)
-		s.auditLog("auth.login", req.Username, r, "failure", "")
+		s.auditLog("auth.login", req.Username, r, "failure", reason)
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
 		return
 	}

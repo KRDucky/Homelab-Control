@@ -266,28 +266,10 @@ def main():
     setup()
     snap = ssh_snapshot()
     atexit.register(cleanup, snap)
-    # 0. The default account has no services.operate: refused, no controls.
-    st, sess = call("GET", "/api/v1/auth/session")
-    scopes = sess.get("scopes") or []
-    check("default account lacks services.operate", False, "services.operate" in scopes)
-    st, e = plan("hc-test-dummy.service", "start", sess.get("csrf_token"))
-    check("plan without services.operate: 403 forbidden", (403, "forbidden"), (st, e.get("error")))
-    st, svc = call("GET", "/api/v1/services")
-    check("services: operate unavailable, reason given", (False, True),
-          (svc.get("operate", {}).get("available"), "services.operate" in svc.get("operate", {}).get("reason", "")))
-    # Grant it explicitly (D-7: never granted by default), restart, sign in again.
-    grant = ",".join(sorted(set(scopes) | {"services.operate", "audit.read"}))
-    subprocess.run(["hlctl", "user", "scopes", "--file", "/etc/homelab-control/users.json",
-                    "--username", "admin", "--scopes", grant], check=True, capture_output=True)
-    subprocess.run(["chown", "homelab-control:homelab-control", "/etc/homelab-control/users.json"], check=True)
-    subprocess.run(["systemctl", "restart", "homelab-control.service"], check=True)
-    wait_health()
-    st, e = plan("hc-test-dummy.service", "start", sess.get("csrf_token"))
-    check("old session does not gain the new scope", 403, st)
-    SID = login()
+    # 0. ADR 0018: the signed-in system administrator holds every scope.
     st, sess = call("GET", "/api/v1/auth/session")
     csrf = sess.get("csrf_token")
-    check("new session has services.operate", True, "services.operate" in (sess.get("scopes") or []))
+    check("administrator session has services.operate", True, "services.operate" in (sess.get("scopes") or []))
 
     # hc-api caches broker state for 5 s; wait for it rather than assume it.
     available = False
