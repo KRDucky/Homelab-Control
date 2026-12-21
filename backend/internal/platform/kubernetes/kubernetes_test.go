@@ -13,8 +13,6 @@ import (
 	"homelab-control/backend/internal/traefikclient"
 )
 
-func all(string) bool { return true }
-
 func fixtureInventory(t *testing.T) (*Adapter, platform.Inventory) {
 	t.Helper()
 	a, err := NewFixture()

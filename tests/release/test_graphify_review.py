@@ -5,10 +5,15 @@
 """scripts/graphify_review.py: the Graphify impact logic used for the review that
 docs/project/08-TESTING-AND-ACCEPTANCE.md requires. Standard library only."""
 
+import contextlib
 import importlib.util
+import json
 import os
+import subprocess
 import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -24,6 +29,33 @@ review = load("scripts/graphify_review.py", "graphify_review")
 
 
 class Impact(unittest.TestCase):
+    @mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, clear=True)
+    def test_tracked_compat_source_reaches_diff_and_archive(self):
+        def git(*args):
+            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                            "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", *args],
+                           check=True, capture_output=True)
+
+        path = Path("compat/reader.go")
+
+        def extract(src, out, commit):
+            self.assertTrue((src / path).is_file())
+            return [{"id": "reader", "source_file": str(path)}], [], {"nodes": 1, "edges": 0, "files": 1}, "fixture"
+
+        with tempfile.TemporaryDirectory(dir=".") as tmp, contextlib.chdir(tmp):
+            git("init", "-q")
+            Path("README").touch()
+            git("add", "-f", "README")
+            git("commit", "-qm", "base")
+            path.parent.mkdir()
+            path.write_text("package fixture\nfunc Read() {}\n", encoding="utf-8")
+            git("add", "-f", str(path))
+            git("commit", "-qm", "reader")
+            with mock.patch.object(review, "build_graph", extract):
+                self.assertEqual(review.main(["--base", "HEAD^", "--out", "report"]), 0)
+            report = json.loads(Path("report/impact.json").read_text(encoding="utf-8"))
+            self.assertEqual([f["path"] for f in report["files"]], [str(path)])
+
     NODES = [
         {"id": "a_run", "label": "Run", "source_file": "backend/a/a.go"},
         {"id": "a_test", "label": "TestRun", "source_file": "backend/a/a_test.go"},
