@@ -3,10 +3,12 @@
 
 # M12-2 part 2: Compose lifecycle, adoption and the YAML/ENV editor
 
-**Status:** implemented for isolated testing (owner authorization 2026-12-18). Not accepted, not merged, not
-activated in production. Decisions: ADR 0017 item 1, ADR 0011, ADR 0008 Amendment 23 (all Proposed).
-Evidence: [`../evidence/m12/M12-2-COMPOSE-LIFECYCLE.md`](../evidence/m12/M12-2-COMPOSE-LIFECYCLE.md).
-M12-2 part 1 (onboarding apply, Fix permissions) and M12-2a (Docker install) are separate branches.
+**Status** — Compose lifecycle merged in #218 (`74f9fe9e`), onboarding and permissions in
+#217 (`9859cf4d`), followed by #220 and #221. The [Compose](../evidence/m12/M12-2-COMPOSE-LIFECYCLE.md)
+and [onboarding](../evidence/m12/M12-2-ONBOARDING-PERMISSIONS.md) checkpoints cover disposable
+containers. They do not establish installed VM acceptance or production activation. Docker
+installation (M12-2a) is a separate work item. The original design references ADR 0017 item 1,
+ADR 0011 and ADR 0008 Amendment 23.
 
 ## What it does
 

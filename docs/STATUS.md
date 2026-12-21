@@ -1,3 +1,10 @@
+# Reading the dated checkpoints
+
+These entries describe the revisions tested at the time. See the [source overview](../README.md#current-status)
+for newer work. In particular, the [packaged storage probe](../packaging/common/homelab-control-storage-probe@.service)
+now grants `CAP_SYS_ADMIN` and `CAP_SYS_RAWIO` to the helper. The NVMe limitation below describes
+the earlier test configuration. A host can still refuse the SMART request.
+
 # M5 storage tools checkpoint (2026-11-25; not M5 acceptance)
 
 The read-only storage helper is active and runs the standard tools: `lsblk`, `smartctl` (SATA/SAS SMART;

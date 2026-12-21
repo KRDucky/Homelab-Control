@@ -5,23 +5,23 @@ NAS machines. It is built from its own components:
 
 - **`hc-api`**: an unprivileged Go web service with local accounts, persistent sessions, role-scoped
   access, CSRF and Origin checks, and a versioned OpenAPI contract. It embeds the web UI.
-- **`hc-broker`**: a small, separate privileged Go broker. It exposes a closed list of typed
-  operations: read-only, except for starting, stopping and restarting systemd `.service` units. It has no shell, no generic command execution and no pass-through to any other
-  system ([ADR 0001](docs/adr/0001-privilege-boundary.md), [ADR 0008](docs/adr/0008-broker-design.md)).
+- **`hc-broker`** authenticates local callers and exposes a closed set of typed reads and
+  changes. It has no general shell or arbitrary command interface
+  ([ADR 0001](docs/adr/0001-privilege-boundary.md), [ADR 0008](docs/adr/0008-broker-design.md)).
 - **A React/TypeScript web UI** that talks only to the `hc-api` API.
 - **`hlctl`**: a command-line tool for local user management and audit-log verification.
 
 The direction is a modular, safety-first homelab manager: storage, software, networking, containers and
 more, each as an independent module behind the same typed, audited privilege boundary. The roadmap is in
 [`docs/project/04-ROADMAP.md`](docs/project/04-ROADMAP.md) and [`docs/m2/M2-ROADMAP.md`](docs/m2/M2-ROADMAP.md).
-**Almost all of that is still planned.** See "Current status" below for what actually exists.
+See [Current status](#current-status) for the difference between source, releases and acceptance.
 
 Homelab Control is an independent project. It is not a fork of Webmin, contains no Webmin code, and is
 not affiliated with or endorsed by the Webmin project.
 
 ![Homelab Control dashboard: host, processor, memory, storage, network and module status from a test VM](docs/screenshots/overview-desktop.png)
 
-<sub>The dashboard of the current build, signed in with a read-only test account on a disposable Ubuntu 26.04
+<sub>The dashboard at capture time, signed in with a read-only test account on a disposable Ubuntu 26.04
 VM. More screenshots: [Web UI screenshots](#web-ui-screenshots).</sub>
 
 ## Current web interface
@@ -39,11 +39,11 @@ The current UI source contains these module groups:
 | Administration | Audit; session management is available from the account menu |
 | Appearance | Built-in themes and Theme Studio |
 
-Not all modules or operations are available on every installation. A module's availability and permitted actions depend on the host, broker, installed dependencies, and account scopes. Showing a module in the frontend source does **not** imply that all its backend operations are production-ready; consult [current status](docs/STATUS.md) and the milestone acceptance records.
+Not all modules or operations are available on every installation. A module's availability and permitted actions depend on the host, broker, installed dependencies, and account scopes. Showing a module in the frontend source does **not** imply that all its backend operations are production-ready; consult [current status](#current-status) and the milestone acceptance records.
 
 ## Web UI screenshots
 
-Real screenshots of the current build (`f8a259b`), taken with Playwright (Chromium, 1440 × 900; phones
+Screenshots of revision `f8a259b`, taken with Playwright (Chromium, 1440 × 900; phones
 390 × 844) on a **disposable Ubuntu 26.04.1 VM** with the privileged broker and the read-only storage
 helper enabled, signed in with a **read-only test account**. The storage shown is **test data on blank
 virtual disks** created for the capture: an LVM volume group on a virtual SATA disk, a ZFS mirror, a
@@ -67,7 +67,7 @@ emulated drives. Nothing here is a production system. Procedure and checks:
 | ![Services](docs/screenshots/services-desktop.png) **Services**: systemd units with state; start, stop, restart, enable and the closed systemctl verbs are plan → confirm → apply (not used by this read-only account). | ![Hardware](docs/screenshots/hardware-desktop.png) **Hardware**: DMI identity and drives with stable identifiers and confidence labels. |
 | ![Software](docs/screenshots/software-desktop.png) **Software**: installed packages, update preview, sources, APT preview, APT settings and mirrors (Debian/Ubuntu). | ![Files](docs/screenshots/files-desktop.png) **Files**: browsing of administrator-allowed roots (here a test share). |
 | ![ZFS](docs/screenshots/zfs-desktop.png) **ZFS**: kernel module, tooling and mounted datasets (read-only; pool topology and health are not shown yet). | ![MergerFS](docs/screenshots/mergerfs-desktop.png) **MergerFS / SnapRAID**: pools with per-branch capacity, configured mounts and SnapRAID configuration checks. |
-| ![LVM](docs/screenshots/lvm-desktop.png) **LVM**: device-mapper volumes from sysfs (read-only; the full LVM inventory is on the Storage page after a probe). | ![Btrfs](docs/screenshots/btrfs-desktop.png) **Btrfs**: kernel support, tooling and mounted filesystems (read-only). |
+| ![LVM](docs/screenshots/lvm-desktop.png) **LVM** shows read-only inventory. The current page uses the storage helper for volume groups, logical volumes and physical volumes. | ![Btrfs](docs/screenshots/btrfs-desktop.png) **Btrfs**: kernel support, tooling and mounted filesystems (read-only). |
 | ![Ports](docs/screenshots/network-ports-desktop.png) **Port use**: listening sockets with their process, systemd socket or account, and bind scope (firewall rules are not applied here). | ![Firewall](docs/screenshots/network-firewall-desktop.png) **Firewall**: the active backend and its saved configuration (read-only; the live kernel ruleset is not read). |
 | ![Bonds](docs/screenshots/network-bonds-desktop.png) **Bonds / LACP**: kernel bonding inventory. Shown as *Limited*: the test VM has no bond. | ![Theme Studio](docs/screenshots/theme-studio-desktop.png) **Themes & Theme Studio**: built-in themes and browser-local theme editing. |
 
@@ -90,108 +90,91 @@ emulated drives. Nothing here is a production system. Procedure and checks:
 VM does not have; its honest unavailable state is in [`traefik-desktop.png`](docs/screenshots/traefik-desktop.png).
 ext4, XFS, f2fs and Software RAID pages exist but are not pictured; f2fs is *Limited* on this VM (no
 `dump.f2fs`). Screenshots show the interface, not production acceptance of a module; see
-[current status](docs/STATUS.md).
+[current status](#current-status).
 
 ## Current status
 
-Homelab Control is early-stage software. **Its privileged broker writes are typed systemctl
-operations, not a shell.** New accounts are granted `services.operate` (start, stop and restart of
-`.service` units), `services.configure` (boot-time enable and disable), `services.logs`,
-`services.files`, and `services.systemctl` (the closed systemctl verbs: mask, unmask, drop-in edit,
-daemon-reload, host power, and the other templates registered on that operation). An existing
-`users.json` is not rewritten. Every other broker operation stays read-only. `audit.read` stays off
-the default grant.
-Homelab Control also keeps its own state database, audit logs and operation journal. Owner 2026-11-21:
-these service operations are production. Browser validation item E2 was not re-run and is not a
-deployment gate ([results](docs/m2/M2-2-ACCEPTANCE.md)).
+This overview describes the source tree. Availability depends on enabled modules, account scopes,
+installed helpers and host support. A merged change alone does not establish installed-system
+validation, owner acceptance or activation.
+
+### Default account scopes
+
+`system.read, services.read, hardware.read, services.operate, services.configure, services.logs, services.files, services.systemctl`
+
+**New local accounts can manage services by default.** Omitting `--scopes` from `hlctl user add`
+grants the list above, including access to journal entries, unit contents and selected host power
+operations. Specify a smaller list for a reader. Upgrades preserve existing account scopes.
+The Audit page requires a separate `audit.read` grant.
+See [service management](docs/user/SERVICE-MANAGEMENT.md) and the
+[scope definitions](backend/internal/auth/users.go).
 
 ### Published release
 The only published release is the **unsigned development prerelease
 [`v0.1.0-dev.1`](https://github.com/KRDucky/Homelab-Control/releases/tag/v0.1.0-dev.1)**
 (Debian/Ubuntu `.deb`, and, in that prerelease only, a Fedora/openSUSE `.rpm` and an Arch `.pkg.tar.zst`,
-plus binaries, source archive, SBOM and `SHA256SUMS`). The first Home Control release is Debian and Ubuntu
-only. It is not signed, there are no stable releases and no package repositories
+plus binaries, source archive, SBOM and `SHA256SUMS`). The current release targets are Debian and Ubuntu.
+See the release process and signing policy
 ([`docs/release/RELEASING.md`](docs/release/RELEASING.md), [ADR 0009](docs/adr/0009-release-pipeline-and-signing.md)).
-It was built before the "merged to `main`" items below.
+Do not use the source inventory below as a feature list for that prerelease.
 
-### Implemented and merged
-| Area | What exists | Notes |
-|---|---|---|
-| Authentication | Local accounts (`hlctl user ...`), PBKDF2-SHA256 password hashing, `__Host-` session cookie, CSRF token and Origin checks on every request | No PAM, no MFA/TOTP ([`docs/security/PAM-AUTH-DEFERRED.md`](docs/security/PAM-AUTH-DEFERRED.md)) |
-| Authorization | Server-side scopes on every route: `system.read`, `services.read`, `hardware.read`, `services.operate`, `services.configure`, `services.logs` and `services.files` by default for a new account; `audit.read` only when granted explicitly. An existing account is not changed | |
-| Host overview | CPU, memory, uptime, host filesystems and network from unprivileged reads | |
-| Services | systemd unit list through the broker | Read-only list |
-| Service operations | Start, stop and restart of `.service` units, boot enable/disable, and closed systemctl verbs (mask, drop-in, daemon-reload, host power, other unit types) through plan, token, protected-unit policy and password re-entry ([user guide](docs/user/SERVICE-MANAGEMENT.md)) | `services.operate`, `services.configure` and `services.systemctl`. E2 is not a deployment gate. No free-form shell |
-| Service logs | Recent journal entries for one unit | Merged to `main` after the prerelease; needs `services.logs` |
-| Hardware | DMI identity and drive inventory with stable identifiers and confidence labels | Read-only inventory; no bay map, SMART or storage management |
-| Persistent state | SQLite state database for sessions and the audit trail | Merged to `main` after the prerelease |
-| Sessions and audit | Session list and revoke for your own sessions; hash-chained, tamper-evident audit logs and `hlctl audit verify` | Merged to `main` after the prerelease; no retention or rotation yet ([`docs/security/AUDIT-LOG.md`](docs/security/AUDIT-LOG.md)) |
-| Web UI | Overview, Services and Hardware pages with capability-aware navigation; Sessions and Audit pages and the HCIS colour tokens and bundled Inter and JetBrains Mono fonts were merged to `main` after the prerelease | The rest of the HCIS design system is a design direction, not shipped UI ([`docs/ui/hcis/README.md`](docs/ui/hcis/README.md)) |
-| Packaging and releases | Debian/Ubuntu `.deb`, hardened systemd units, reproducible builds, SBOM, and a manual draft-only release workflow. Fedora and Arch scripts stay in the tree for later | Unsigned development builds |
+### Implementation in the source tree
 
-### Not implemented
-None of the following exists yet. Documents in `docs/` describe plans and designs, not shipped features.
-- Any privileged write other than starting, stopping and restarting systemd `.service` units or
-  boot-time enable/disable: no masking or unit-file editing, and no management of packages, users,
-  networking, files or storage. Every other broker operation is read-only.
-- Disk, partition, filesystem, ZFS, mdraid, Btrfs, mergerfs, SnapRAID or LVM management; SMART data;
-  drive-bay mapping; drive replacement.
-- Software Center and package management; reverse proxy, ACME/TLS and DDNS management; Tailscale;
-  cooling and UPS control; file sharing; containers and virtual machines; backups; alerts.
-- A plugin system, first-party plugins, server-wide theme installation and persistence, and theme packs.
-  `plugins/` and `themes/` are placeholders. (A browser-local Theme Studio and the Theme Development Kit in
-  `sdk/theme/` are implemented: see "Create your own theme" below.)
-- PAM or MFA login, remote or multi-host management, and an admin view of other users' sessions.
+| Area | Examples and limits |
+|---|---|
+| Authentication | Local accounts, persistent sessions and session revocation. [OIDC](docs/security/OIDC-SSO.md) is a development slice. [PAM is deferred](docs/security/PAM-AUTH-DEFERRED.md). |
+| Services | Unit inventory, logs, unit contents, lifecycle, enablement and closed systemctl operations. The November 2026 [owner decision](docs/STATUS.md#production-service-management-2026-11-21) covers service management. |
+| Hardware and storage | DMI, drive identity, manual bay layouts and optional SMART and LVM probes. Partition, ext4 format and drive replacement workflows have separate permissions and prerequisites. |
+| Software and files | Package inventory, previews, APT configuration and mirrors. File operations are confined to configured roots. |
+| Network and applications | Network inventory, Traefik integration and [Docker inventory](docs/m12/M12-1-READ-ONLY-DOCKER.md). [Compose lifecycle evidence](docs/evidence/m12/M12-2-COMPOSE-LIFECYCLE.md) is partial. |
+| Audit | SQLite API trail, broker log, operation journal and a Rust retention worker for the API trail. See [retention and verification](docs/security/AUDIT-LOG.md). |
+| Extensions | Browser-local Theme Studio, [theme SDK](sdk/theme/) and [declarative plugin SDK](sdk/plugin/). Manifest validation alone does not install a plugin. |
 
 ### Verification
-Continuous integration runs on every change. It covers lint, Go and frontend tests, a security gate,
-reproducible builds, package install tests in Debian and Ubuntu containers,
-real-systemd tests on Ubuntu 24.04 and 26.04, and browser tests. Evidence for the published M1
-functionality is in [`docs/evidence/m1/README.md`](docs/evidence/m1/README.md). Current status and
-known limits: [`docs/STATUS.md`](docs/STATUS.md). A distribution counts as supported only when it
-has actually been tested.
+The [CI workflow](.github/workflows/ci.yml) defines automated checks.
+[Milestone evidence](docs/evidence/) and [dated status reports](docs/STATUS.md) describe specific
+revisions and environments. Check the revision, distribution and tested operations before relying
+on a result.
 
 ## Quick start (development)
-Requires Go ≥ 1.26 (CI and releases use the exact version in
-[`packaging/release/toolchain.env`](packaging/release/toolchain.env)), Node ≥ 22, make and git.
+Use the [development prerequisites](docs/dev/DEVELOPMENT.md#requirements), including the
+Rust target and C compiler for the retention worker. This loopback example creates a reader
+in a private development directory and disables the broker connection.
+
 ```bash
 make build
 mkdir -p .dev && chmod 700 .dev
-read -rs PW && printf '%s\n' "$PW" | build/hlctl user add --file .dev/users.json --username admin; unset PW
-build/hc-api -dev-insecure-http -listen 127.0.0.1:9180 -users-file .dev/users.json -state-db .dev/state.db
+read -rs PW && printf '%s\n' "$PW" | build/hlctl user add --file .dev/users.json --username reader --scopes system.read; unset PW
+build/hc-api -dev-insecure-http -listen 127.0.0.1:9180 -broker-socket="" -users-file .dev/users.json -state-db .dev/state.db
 # open http://127.0.0.1:9180/
 ```
-Without a running broker, the Services page shows as unavailable and Hardware as limited, by design.
+This account can read the host overview. It has no service or hardware scopes.
 Run the broker only on a disposable machine. See [`docs/dev/DEVELOPMENT.md`](docs/dev/DEVELOPMENT.md).
 Tests: `make check`. Building from a release source archive: [`BUILDING.md`](BUILDING.md).
 
 ## Repository map
 | Path | What it is |
 |---|---|
-| `backend/` | Go module: `hc-api` (API server), `hc-broker` (privileged broker), `hlctl` (CLI) |
+| `backend/` | Go API, broker, CLI and helpers, plus the Rust audit retention worker |
 | `frontend/` | React/TypeScript UI (`app/`) and design tokens (`design-system/`) |
 | `schemas/` | OpenAPI contract and JSON schemas |
-| `sdk/`, `plugins/`, `themes/` | `sdk/theme/` is the Theme Development Kit (MIT); `plugins/` and `themes/` are placeholders for planned plugins and theme packs |
+| `sdk/` | Theme and plugin development kits |
 | `packaging/` | systemd units, the Debian/Ubuntu package, later Fedora and Arch scripts, release pins |
 | `tests/`, `dev/` | Integration, end-to-end, security and packaging tests; disposable container and VM setup |
 | `docs/` | Specifications, ADRs, threat model, compliance records, plans and test evidence |
 
 ## Security model
-`hc-api` runs as an unprivileged user and cannot spawn processes (enforced by tests). It checks the
-session, scope, Origin and CSRF token on every request. Privileged data comes only from `hc-broker`,
-which accepts a closed list of typed operations, authenticates its caller by peer UID, and runs
-the programs it needs through a single reviewed runner, normally under a dedicated service account.
-Privileged writes are the typed service operations: start, stop and restart (`services.operate`),
-boot-time enable/disable (`services.configure`), and the closed systemctl templates
-(`services.systemctl`: mask, unmask, drop-in edit, daemon-reload, host power, and the other verbs
-in that operation). New accounts get those scopes. Each change is previewed, confirmed with a
-single-use broker-issued plan token, re-checked against a built-in protected-unit policy, requires
-a password re-entry, and is journaled
-([ADR 0011](docs/adr/0011-write-operation-authorization.md),
-[user guide](docs/user/SERVICE-MANAGEMENT.md)). Owner 2026-11-21: this is production. E2 is not a
-deployment gate ([results](docs/m2/M2-2-ACCEPTANCE.md)). There is no endpoint that runs arbitrary
-commands or arbitrary root code. `systemctl link`, `set-property`, a chosen kill signal, and
-`switch-root` are not templates.
+The unprivileged `hc-api` cannot spawn processes. Health, login and OIDC routes are public.
+Other routes require a session and enforce any required scopes. Non-GET requests require an
+allowed Origin. Login creates the session. Other non-GET requests and selected sensitive reads
+also require the session CSRF token.
+
+The broker checks the calling UID on its Unix socket. Its [operation registry](backend/internal/broker/ops/)
+includes changes to services, host settings, APT configuration and storage. Dedicated helpers
+have their own restrictions. Review the [write authorization design](docs/adr/0011-write-operation-authorization.md)
+and [broker checklist](docs/dev/BROKER-WRITE-OPERATIONS.md) for plan tokens, target revalidation
+and journaling. An account's service scopes do not authorize unrelated storage or package changes.
+
 Threat model: [`docs/security/THREAT-MODEL.md`](docs/security/THREAT-MODEL.md).
 
 ## License
