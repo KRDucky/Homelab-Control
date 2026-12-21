@@ -3,6 +3,14 @@
 Scope: `hc-api` + web UI as built in M0. Revisit at every
 milestone that adds a write path, the broker, plugins or remote access.
 
+## Current scope defaults
+
+The milestone tables below cover individual changes. For the current grants, see
+[DefaultScopes](../../backend/internal/auth/users.go). A new local account created without
+`--scopes` can operate and configure services, read logs and unit contents, and use closed
+systemctl templates including host power actions. Explicitly restrict reader accounts.
+Existing accounts gain no scopes on upgrade.
+
 ## Assets
 Host integrity (root), data on disks, admin credentials and sessions, future secrets (DNS tokens, ACME
 and TLS keys), audit trail integrity, availability of remote management (lockout).
@@ -29,7 +37,7 @@ build/CI ↔ release artifacts.
 | Tampering | CSRF on state-changing routes | Exact Origin match + per-session token + SameSite=Strict + JSON-only bodies | Implemented, tested |
 | Tampering | Clickjacking | `frame-ancestors 'none'`, `X-Frame-Options: DENY` | Implemented, tested |
 | Tampering | Log forging via username | Control characters stripped, JSON encoding | Implemented, tested |
-| Repudiation | Admin denies action | Audit log of auth/authz events (0600); write actions audited from M2 | Implemented for the M2-2 service operations (API audit plus the broker's hash-chained operation journal; see the M2-2 section); VM validation (E2) outstanding; no other write ops exist |
+| Repudiation | Admin denies action | Audit log of auth/authz events (0600); write actions audited from M2 | Implemented for the M2-2 service operations (API audit plus the broker's hash-chained operation journal; see the M2-2 section); E2 was waived as a deployment gate by the owner on 2026-11-21. Later write operations have separate reviews |
 | Information disclosure | Unauthenticated host data | Every route except `/health` requires a session; `/health` returns no host data | Implemented, tested |
 | Information disclosure | Secrets in logs | No secrets reach the audit writer; test asserts password/CSRF/cookie absent | Implemented, tested |
 | Information disclosure | Users file readable | Server refuses group/other-readable or symlinked users file | Implemented, tested |
@@ -79,7 +87,7 @@ the full systemd unit list (scope
 |---|---|---|---|
 | Elevation of privilege | Option or argument injection through a unit name (`--output=…`, `$(id)`, `../`) | Grammar validated in `hc-api` and in the broker; the unit must be listed by systemd; values only inside `--unit=`/`--lines=`; strict argument decoding; fuzzed (`FuzzLogsArgs`) | Implemented, tested |
 | Elevation of privilege | journal reader runs with more privilege than needed | `journalctl` as `homelab-control` plus `systemd-journal` only; gid 0 refused; binary allow-listed | Implemented, tested (unit); verified under real systemd in CI |
-| Information disclosure | Journal entries contain secrets printed by services | Separate `services.logs` scope, not granted by default or on upgrade; capped output; the content is never written to audit logs | Implemented, tested |
+| Information disclosure | Journal entries contain secrets printed by services | Separate `services.logs` scope, granted by default to new accounts only; capped output; the content is never written to audit logs | Implemented, tested |
 | Information disclosure / XSS | Log messages containing HTML or terminal escapes | Control characters stripped server-side; rendered as React text, never as markup (Vitest asserts no element is created) | Implemented, tested |
 | Denial of service | Huge or numerous log requests | ≤500 lines, 4 KiB per message, 1 MiB total, 15 s op timeout, broker concurrency limit | Implemented, tested |
 | Repudiation / tampering | Audit records edited, reordered, deleted or truncated | SHA-256 hash chain with sequence numbers; checkpoints in journald; `hlctl audit verify`; fail-closed audit for broker results and log reads | Implemented, tested. **Tamper-evident only**: see the limits in `docs/security/AUDIT-LOG.md` (root can rewrite both the file and the journal) |
@@ -124,9 +132,9 @@ allows, for any user name, and can claim a step-up; tokens bind requests but do 
 user to the broker. The protected-unit policy and the narrow op set carry that risk.
 
 **Not covered in M2-2 (see ADR 0011, Known limitations):** operating on units outside `.service`;
-enable/disable, mask, unit-file changes and daemon-reload (not implemented); services that are harmful
-to stop but not on the built-in list (the operator decides with `services.operate`, never granted by
-default); mutual exclusion between operations on *related* units; a protected dependent activated in
+enable/disable, mask, unit-file changes and daemon-reload (added after M2-2); services that are harmful
+to stop but not on the built-in list (the operator decides with `services.operate`, included in new account defaults);
+mutual exclusion between operations on *related* units; a protected dependent activated in
 the moment between revalidation and execution.
 
 ## M2-3 additions: boot-time enable/disable, unit views, module registry (proposed; ADR 0008 Amendment 3, ADR 0011 extension)
@@ -151,13 +159,13 @@ Status below is "implemented, tested" only where tests exist on this branch; own
 | Denial of service (lock-out after reboot, current state) | Enabling a unit whose dependency is running now (so not re-checked), whose socket activates a conflicting service, or which conflicts with a unit stopped now but started at boot: the protected unit does not run after the reboot (reproduced on 249/255/259, final review) | Enable boot mode: prune only by the persistent boot graph; follow `Triggers=`; stop-check every conflict that may run at the next boot | Implemented, tested (unit, container with reboot; `f8d3af2e`, `eb2fc2d4`: also hidden persistent relations of unwalked units); udev/D-Bus/kernel-command-line boot starts not modelled (design review §11) |
 | Denial of service (affected links) | `disable` removes links `[Install]` does not describe (other targets, `.requires/`, manual aliases, any depth; probe 7) | Bounded scan of `/etc/systemd/system`; any undescribed, runtime or foreign-target link refuses the change; read-back rescans | Implemented, tested (unit, container) |
 | Tampering (integrity of results) | UI reports a change that only partly happened | Read-back by root `is-enabled` and the broker's own `lstat` of each expected link; partial = `failed` with the observed links; no rollback claim | Implemented, tested (unit) |
-| Information disclosure | Secrets in unit files (`Environment=`, credentials, `--password=` arguments, URLs, continuation lines) | Contents need `services.files` (separate, never default, implied by no other scope; API and broker check it), are read by `systemctl cat` as `homelab-control` (root-only files never shown), redacted heuristically per logical line, capped, audited fail-closed without content; detail requests no `Environment=`/`Exec*`/credential properties | Implemented, tested (unit); redaction is heuristic and not a secrecy guarantee (positional secrets, quoted headers, query strings are missed); dedicated scope proposed (O-2) |
+| Information disclosure | Secrets in unit files (`Environment=`, credentials, `--password=` arguments, URLs, continuation lines) | Contents need `services.files` (separate, granted by default to new accounts, implied by no other scope; API and broker check it), are read by `systemctl cat` as `homelab-control` (root-only files never shown), redacted heuristically per logical line, capped, audited fail-closed without content; detail requests no `Environment=`/`Exec*`/credential properties | Implemented, tested (unit); redaction is heuristic and not a secrecy guarantee (positional secrets, quoted headers, query strings are missed); dedicated scope proposed (O-2) |
 | Information disclosure | Probing for disabled module routes | Disabled module routes answer exactly like unknown routes, before authentication | Implemented, tested |
 | Tampering (configuration) | A compromised hc-api enables a disabled module | The setting is a root-owned file read by the broker itself; the broker refuses the module's ops whatever hc-api does; invalid file disables every module | Implemented, tested |
 
 **Limitations:** no manager reload, so the setting can take effect before a reboot (any later reload, or the first
 load of a target) and `systemctl status` on the host shows the old enablement until then; boot-time conditions are not simulated; services harmful to disable but not on the list are
-the operator's decision (`services.configure`, never granted by default); redaction can miss secrets in
+the operator's decision (`services.configure`, included in new account defaults); redaction can miss secrets in
 unusual syntax; the ADR 0011 limit for a compromised `hc-api` applies unchanged.
 
 ## M2-6 additions: hostname and timezone apply (proposed; ADR 0008 Amendment 4, ADR 0011 extension)
