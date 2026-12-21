@@ -1,0 +1,22 @@
+device.mfr: Synthetic Power
+ups.model: Fixture 1500
+ups.serial: TEST-001
+driver.name: dummy-ups
+driver.version: 2.8.1
+driver.state: quiet
+battery.charge: 94.5
+battery.runtime: 1810
+battery.voltage: 27.3
+input.voltage: 229.1
+output.voltage: 230.0
+input.frequency: 50.0
+output.frequency: 49.9
+ups.load: 40
+ups.realpower: 360
+ups.power: 600
+ups.realpower.nominal: 900
+ups.power.nominal: 1500
+ups.temperature: 28.2
+ups.test.result: Done and passed
+ups.status: OL CHRG
+vendor.extra: ignored
