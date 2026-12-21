@@ -424,7 +424,7 @@ export function DriveBays({
               <>
                 <div>
                   <dt>Drive</dt>
-                  <dd className="mono">{driveLabel(current.node).value}</dd>
+                  <dd className="mono">{driveLabel(current.node, hardware).value}</dd>
                 </div>
                 <div>
                   <dt>Kernel name (volatile, not an identity)</dt>
@@ -546,7 +546,7 @@ export function DriveBays({
                       <select value={drive} onChange={(e) => setDrive(e.target.value)}>
                         <option value="">Choose a drive…</option>
                         {free.eligible.map((node) => {
-                          const label = driveLabel(node);
+                          const label = driveLabel(node, hardware);
                           return (
                             <option key={node.persistent_id} value={node.persistent_id}>
                               {label.value} ({label.kind}
@@ -591,13 +591,13 @@ export function DriveBays({
                 e.dataTransfer.effectAllowed = 'move';
               }}
             >
-              {driveLabel(node).value}
+              {driveLabel(node, hardware).value}
             </li>
           ))}
           {free.ineligible.map((node) => (
             <li key={node.id}>
-              <span className="mono">{driveLabel(node).value}</span> — cannot be assigned: no unique WWN, NVMe
-              UUID or serial identity observed
+              <span className="mono">{driveLabel(node, hardware).value}</span> — cannot be assigned: no unique
+              WWN, NVMe UUID or serial identity observed
             </li>
           ))}
           {free.eligible.length + free.ineligible.length === 0 && <li>None observed.</li>}

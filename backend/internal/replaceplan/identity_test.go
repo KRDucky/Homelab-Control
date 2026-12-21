@@ -35,12 +35,12 @@ func TestTheNewDiskCanBeNamedByEveryAssignableTier(t *testing.T) {
 		if got := commands(r); !slices.Contains(got, "zpool replace tank vdb /dev/disk/by-id/"+c.byID) {
 			t.Fatalf("%s: %q", c.name, got)
 		}
-		if strings.HasPrefix(c.name, "nvme-uuid:") && (r.New.Serial != "" || r.New.ControllerSerial != "S6NVME0001") {
-			t.Fatalf("a controller serial is shown but never confirms a replacement: %+v", r.New)
+		// A controller serial no other disk shares confirms the replacement;
+		// Serial stays the device's own.
+		if r.New.ConfirmWith != c.serial || (strings.HasPrefix(c.name, "nvme-uuid:") && (r.New.Serial != "" || r.New.ControllerSerial != "S6NVME0001")) {
+			t.Fatalf("%s: %+v", c.name, r.New)
 		}
-		// A disk without its own serial cannot be confirmed by typing it, so
-		// the plan says so (hc-storage-replace refuses it at review).
-		if want := strings.HasPrefix(c.name, "nvme-uuid:"); (status(r, "new-serial") == "warn") != want {
+		if status(r, "new-serial") != "" {
 			t.Fatalf("%s: new-serial check %q", c.name, status(r, "new-serial"))
 		}
 		for _, chk := range r.Checks {
@@ -48,5 +48,21 @@ func TestTheNewDiskCanBeNamedByEveryAssignableTier(t *testing.T) {
 				t.Fatalf("%s: the check must name the disk by its serial: %q", c.name, chk.Detail)
 			}
 		}
+	}
+}
+
+// A controller serial shared by two namespaces cannot tell them apart: the
+// plan warns and nothing confirms the replacement.
+func TestASharedControllerSerialDoesNotConfirm(t *testing.T) {
+	g := graph()
+	for _, n := range []string{"nvme1n1", "nvme1n2"} {
+		ns := disk(n, "nvme-uuid.12345678-1234-1234-1234-12345678900"+n[len(n)-1:], "", 20*gib)
+		ns.PersistentID = "nvme-uuid:uuid.12345678-1234-1234-1234-12345678900" + n[len(n)-1:]
+		ns.Identifiers = append(ns.Identifiers, storageinfo.Identifier{Kind: storageinfo.KindControllerSerial, Value: "S6NVME0001"})
+		g.Nodes = append(g.Nodes, ns)
+	}
+	r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "nvme-uuid:uuid.12345678-1234-1234-1234-123456789001"}, Facts{ZFS: zfsReport(t), Graph: g})
+	if r.New == nil || r.New.ConfirmWith != "" || r.New.ControllerSerial != "S6NVME0001" || status(r, "new-serial") != "warn" {
+		t.Fatalf("%+v %+v", r.New, r.Checks)
 	}
 }

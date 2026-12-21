@@ -397,6 +397,44 @@ describe('drive label policy', () => {
     source: 'example',
     ambiguous,
   });
+  // Owner 2026-12-21: an NVMe drive is found by make/model and slot, plus the
+  // controller serial U.2/U.3 drives carry; a disk with its own serial keeps it.
+  it('names an NVMe drive by model, slot and controller serial', () => {
+    const nvme = {
+      ...base,
+      id: 'block:nvme',
+      name: 'nvme0n1',
+      persistent_id: 'nvme-uuid:uuid.12345678-1234-1234-1234-123456789abc',
+      identifiers: [
+        id('controller-serial', 'S6NVME0001'),
+        id('nvme-uuid', 'uuid.12345678-1234-1234-1234-123456789abc'),
+      ],
+    };
+    const hardware = (slot?: string) => ({
+      status: 'observed' as const,
+      source: 'example',
+      enclosures: [],
+      notes: [],
+      controllers: [
+        {
+          id: 'pci:0000:3d:00.0',
+          kind: 'nvme' as const,
+          model: 'Example NVMe 1TB',
+          pci_address: '0000:3d:00.0',
+          ...(slot ? { slot } : {}),
+        },
+      ],
+      links: [{ node: 'block:nvme', controller_id: 'pci:0000:3d:00.0', port: 'nvme0' }],
+    });
+    expect(driveLabel(nvme, hardware('U2-Bay3')).value).toBe(
+      'Example NVMe 1TB · slot U2-Bay3 · S/N S6NVME0001',
+    );
+    expect(driveLabel(nvme, hardware()).value).toBe('Example NVMe 1TB · PCI 0000:3d:00.0 · S/N S6NVME0001');
+    expect(driveLabel(nvme).value).toBe('S6NVME0001');
+    const own = { ...nvme, identifiers: [id('serial', 'OWN1'), ...nvme.identifiers] };
+    expect(driveLabel(own, hardware('U2-Bay3')).value).toBe('OWN1');
+  });
+
   // HC-016 review: with no unambiguous serial, the by-id name that carries the
   // serial is shown before a designator-only wwn- name, and the drive-swap
   // label agrees with the Storage label.

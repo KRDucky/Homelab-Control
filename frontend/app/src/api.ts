@@ -745,8 +745,10 @@ export interface ReplaceDisk {
   node: string;
   by_id?: string;
   serial?: string;
-  /** NVMe controller serial printed on the label, when the disk reports no serial of its own (display only). */
+  /** NVMe controller serial printed on the label, when the disk reports no serial of its own. */
   controller_serial?: string;
+  /** The label serial a replacement is confirmed with: the disk's own, else a controller serial no other disk shares. */
+  confirm_with?: string;
   persistent_id?: string;
   size_bytes?: number;
 }

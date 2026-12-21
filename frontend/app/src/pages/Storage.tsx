@@ -109,7 +109,7 @@ export function Storage({
   };
   const nodeLabel = (id: string) => {
     const node = nodes.get(id);
-    return node ? driveLabel(node).value : 'Unobserved resource';
+    return node ? driveLabel(node, hardware).value : 'Unobserved resource';
   };
 
   return (
@@ -181,9 +181,9 @@ export function Storage({
               id: 'identity',
               label: 'Identifier',
               rowHeader: true,
-              sortValue: (node) => driveLabel(node).value,
+              sortValue: (node) => driveLabel(node, hardware).value,
               render: (node) => {
-                const label = driveLabel(node);
+                const label = driveLabel(node, hardware);
                 return (
                   <>
                     <button
@@ -453,7 +453,7 @@ export function Storage({
                 render: (slot) => {
                   const node = slot.node_id ? nodes.get(slot.node_id) : undefined;
                   if (slot.match === 'matched' && node)
-                    return <span className="mono">{driveLabel(node).value}</span>;
+                    return <span className="mono">{driveLabel(node, hardware).value}</span>;
                   return SLOT_MATCH_TEXT[slot.match];
                 },
               },
@@ -485,7 +485,7 @@ export function Storage({
           id="selected-storage-resource"
           meta={{ status: 'ok', sources: current.evidence.map((evidence) => evidence.source) }}
         >
-          <h3 className="subhead mono">{driveLabel(current).value}</h3>
+          <h3 className="subhead mono">{driveLabel(current, hardware).value}</h3>
           {(current.kind === 'block' || current.kind === 'disk') && (
             <PartitionPlan
               key={current.id}

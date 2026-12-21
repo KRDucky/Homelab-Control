@@ -158,6 +158,8 @@ export interface StorageController {
   sas_address?: string;
   model?: string;
   firmware?: string;
+  /** Firmware name of the PCI slot holding an NVMe controller, when reported. */
+  slot?: string;
   hosts?: string[];
 }
 export interface EnclosureSlot {
@@ -258,9 +260,38 @@ export function labelSerial(node: StorageNode): string {
   return labelIdentifier(node)?.value ?? node.persistent_id ?? node.name;
 }
 
+/**
+ * How an NVMe drive without a serial of its own is found (owner 2026-12-21:
+ * "use whatever identifier works. Probably Make and Model and slot"): the
+ * controller's model, the PCI slot (its firmware name, else the PCI
+ * address) and the controller serial, which U.2/U.3 drives carry on their
+ * label. Undefined when the disk has its own serial or no NVMe controller.
+ */
+export function nvmeName(node: StorageNode, hardware?: StorageHardware): string | undefined {
+  if (labelIdentifier(node)?.kind === 'serial') return undefined;
+  const controllerID = hardware?.links.find((l) => l.node === node.id)?.controller_id;
+  const controller = hardware?.controllers.find((c) => c.id === controllerID && c.kind === 'nvme');
+  if (!controller) return undefined;
+  const serial = (node.identifiers ?? []).find(
+    (i) => i.kind === 'controller-serial' && !i.ambiguous && i.value,
+  )?.value;
+  const parts = [
+    controller.model,
+    controller.slot
+      ? `slot ${controller.slot}`
+      : controller.pci_address
+        ? `PCI ${controller.pci_address}`
+        : undefined,
+    serial ? `S/N ${serial}` : undefined,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
 /** Display choice only: persistent associations never depend on this label. */
-export function driveLabel(node: StorageNode) {
+export function driveLabel(node: StorageNode, hardware?: StorageHardware) {
   if (!node.device_number) return { value: node.name, kind: node.kind, warning: '' };
+  const nvme = nvmeName(node, hardware);
+  if (nvme) return { value: nvme, kind: 'nvme-location', warning: '' };
   const primary = LABEL_PRIMARY;
   const identifiers = node.identifiers ?? [];
   const duplicate = identifiers.some((id) => primary.includes(id.kind) && id.ambiguous);

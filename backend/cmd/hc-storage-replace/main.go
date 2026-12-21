@@ -138,12 +138,12 @@ func handle(ctx context.Context, req replaceexec.Request, d deps) replaceexec.Re
 	case err != nil:
 		return refuse("this plan has a step the helper does not run (copying a partition table); do that step by hand first")
 	}
-	// The apply needs the new disk's own serial typed in. A disk without one
-	// (an NVMe namespace shows only its controller's serial, shared by every
-	// namespace) can never be confirmed, so it is refused at review, before
-	// a token is issued, instead of at apply with a misleading message.
-	if res.Report.New == nil || res.Report.New.Serial == "" {
-		return refuse("the new disk reports no serial of its own (an NVMe namespace shows only its controller's), so the typed label-serial confirmation cannot be done here; nothing was run")
+	// The apply needs the new disk's label serial typed in: its own, or an
+	// NVMe controller serial no other disk shares (replaceplan ConfirmWith).
+	// A disk without one can never be confirmed, so it is refused at review,
+	// before a token is issued, instead of at apply with a misleading message.
+	if res.Report.New == nil || res.Report.New.ConfirmWith == "" {
+		return refuse("the new disk has no label serial that tells it apart (an NVMe controller serial shared by several namespaces, or none), so the typed label-serial confirmation cannot be done here; nothing was run")
 	}
 	res.Commands = cmds
 	res.Digest = replaceexec.Digest(req.Plan, res.Report, cmds)
@@ -153,7 +153,7 @@ func handle(ctx context.Context, req replaceexec.Request, d deps) replaceexec.Re
 	if req.Digest == "" || req.Digest != res.Digest {
 		return refuse("the disks or the pool changed since the plan was reviewed; nothing was run")
 	}
-	if res.Report.New == nil || res.Report.New.Serial == "" || req.ConfirmSerial != res.Report.New.Serial {
+	if res.Report.New == nil || res.Report.New.ConfirmWith == "" || req.ConfirmSerial != res.Report.New.ConfirmWith {
 		return refuse("the typed serial is not the new disk's label serial; nothing was run")
 	}
 	for _, argv := range cmds {

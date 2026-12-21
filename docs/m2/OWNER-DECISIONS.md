@@ -632,7 +632,15 @@ Recorded here:
   names a disk to a person shows the serial printed on its label: the device serial, else the NVMe controller
   serial. Bay assignments record that serial when a drive is assigned (state migration 5), so a missing drive is
   still named by it; replacement plans and the guided drive swap name disks by it.
-- An NVMe controller serial is shown but never confirms a write: every namespace of a controller shares it.
+- NVMe drives (owner, 2026-12-21: "for NVMe drives, use whatever identifier works. Probably Make and Model and
+  slot", "unless we are talking about U.2/U.3 drives. those probably do have serials"): an NVMe drive without a
+  serial of its own is shown as controller model · PCI slot (the firmware's slot name from sysfs `bus/pci/slots`,
+  else the PCI address) · controller serial. A replacement is confirmed with the controller serial only when no
+  other disk in the observation shares it (one namespace on the controller); otherwise review refuses before a
+  token is issued. The confirmation value is bound into the review digest.
+- Not in HC-016: a motherboard slot map ("scan the motherboard to determine the number of slots ... display a
+  virtual motherboard"). It needs the SMBIOS System Slots table (type 9), which only root can read, so it is a new
+  read-only broker operation with its own review.
 - The Storage page's former Serial/ID ↔ WWN display choice was removed at the owner's request (2026-12-21, "yes"
   to removing it): drives are always shown by serial; the WWN remains listed among the corroborating identifiers.
   A browser's old `hc.storage.drive-label.v1` value is ignored.

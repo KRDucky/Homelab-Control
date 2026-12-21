@@ -214,7 +214,8 @@ components:
         node: { type: string }
         by_id: { type: string }
         serial: { type: string, description: "The disk's own serial; the typed confirmation of a replacement compares it" }
-        controller_serial: { type: string, description: "NVMe controller serial printed on the label, set only when the disk reports no serial of its own; display only, never a confirmation" }
+        controller_serial: { type: string, description: "NVMe controller serial printed on the label, set only when the disk reports no serial of its own" }
+        confirm_with: { type: string, description: "The label serial a replacement is confirmed with: the disk's own serial, else its NVMe controller serial when no other disk shares it; absent when the label cannot tell the disk apart" }
         persistent_id: { type: string }
         size_bytes: { type: integer }
     PartitionPlanRequest:
@@ -416,6 +417,7 @@ components:
               sas_address: { type: string }
               model: { type: string }
               firmware: { type: string }
+              slot: { type: string, description: "Firmware name of the PCI slot holding an NVMe controller (sysfs bus/pci/slots), when reported" }
               hosts: { type: array, items: { type: string }, description: Snapshot-local SCSI host names }
         enclosures:
           type: array

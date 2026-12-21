@@ -75,10 +75,15 @@ type Disk struct {
 	ByID   string `json:"by_id,omitempty"`
 	Serial string `json:"serial,omitempty"`
 	// ControllerSerial is the NVMe controller serial printed on the label,
-	// set only when the disk reports no serial of its own. Display only.
+	// set only when the disk reports no serial of its own.
 	ControllerSerial string `json:"controller_serial,omitempty"`
-	Persistent       string `json:"persistent_id,omitempty"`
-	SizeBytes        uint64 `json:"size_bytes,omitempty"`
+	// ConfirmWith is the label serial a replacement is confirmed with: the
+	// disk's own serial, else its NVMe controller serial when no other disk
+	// in the observation shares that controller (U.2/U.3 and single-namespace
+	// M.2 drives). Empty when the label cannot tell the disk apart.
+	ConfirmWith string `json:"confirm_with,omitempty"`
+	Persistent  string `json:"persistent_id,omitempty"`
+	SizeBytes   uint64 `json:"size_bytes,omitempty"`
 }
 
 // Report is the plan.
@@ -161,15 +166,32 @@ func (p *planner) disk(n *storageinfo.Node) *Disk {
 			d.ByID = id.Value
 		}
 	}
-	// Serial is the device's own: the typed confirmation of a replacement
-	// (hc-storage-replace) compares it. An NVMe controller serial is shown
-	// but never stands in for it, as every namespace shares it.
+	// Serial is the device's own. An NVMe controller serial is shared by
+	// every namespace of the controller, so it confirms a replacement only
+	// when this observation shows one disk with it.
 	if serial, controller := storageinfo.LabelSerial(*n); controller {
 		d.ControllerSerial = serial
+		if p.labelSerialCount(serial) == 1 {
+			d.ConfirmWith = serial
+		}
 	} else {
-		d.Serial = serial
+		d.Serial, d.ConfirmWith = serial, serial
 	}
 	return d
+}
+
+// labelSerialCount counts the whole disks whose label serial is s.
+func (p *planner) labelSerialCount(s string) int {
+	count := 0
+	for _, n := range p.graph.Nodes {
+		if n.Kind != storageinfo.KindBlock {
+			continue
+		}
+		if serial, _ := storageinfo.LabelSerial(n); serial == s {
+			count++
+		}
+	}
+	return count
 }
 
 // labelOf names a disk for a person: by the serial printed on its label
@@ -222,8 +244,8 @@ func (p *planner) candidate(byID string) *storageinfo.Node {
 		p.check("new-identity", "fail", "%s has no persistent identity (WWN or serial); it cannot be confirmed by its label", byID)
 	} else {
 		p.check("new-identity", "pass", "%s is %s", byID, labelOf(p.rep.New))
-		if p.rep.New.Serial == "" {
-			p.check("new-serial", "warn", "%s reports no serial of its own, so Homelab Control cannot run this replacement (it needs the label serial typed in); run the steps by hand after checking the label", byID)
+		if p.rep.New.ConfirmWith == "" {
+			p.check("new-serial", "warn", "%s has no label serial that tells it apart from other disks (an NVMe controller serial shared by several namespaces, or none), so Homelab Control cannot run this replacement (it needs the label serial typed in); run the steps by hand after checking the label", byID)
 		}
 	}
 	var used []string

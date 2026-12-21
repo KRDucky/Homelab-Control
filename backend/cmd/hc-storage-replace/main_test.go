@@ -223,11 +223,11 @@ func TestProbeWaitsOutTheInProcessRateLimit(t *testing.T) {
 	}
 }
 
-// HC-016 review: a new disk without a serial of its own (an NVMe namespace)
-// can never pass the typed confirmation, so review refuses it before a
-// token is issued instead of failing at apply with "wrong serial".
-func TestReviewRefusesANewDiskWithoutItsOwnSerial(t *testing.T) {
-	w := newWorld()
+// HC-016 (owner 2026-12-21: for NVMe "use whatever identifier works"): an
+// NVMe namespace has no serial of its own. Its controller serial confirms
+// the replacement when no other disk shares it; when another namespace of
+// the same controller does, review refuses before a token is issued.
+func nvmeWorld(t *testing.T, w *world, shared bool) deps {
 	d := w.deps(t)
 	graph := d.graph
 	d.graph = func(ctx context.Context) (storageinfo.Graph, error) {
@@ -238,10 +238,37 @@ func TestReviewRefusesANewDiskWithoutItsOwnSerial(t *testing.T) {
 				g.Nodes[i].Identifiers = []storageinfo.Identifier{{Kind: storageinfo.KindControllerSerial, Value: "CTRL1"}, {Kind: "by-id", Value: "virtio-NEW1"}}
 			}
 		}
+		if shared {
+			g.Nodes = append(g.Nodes, storageinfo.Node{ID: "d:vdy", Kind: storageinfo.KindBlock, Name: "vdy", DeviceNumber: "252:64",
+				PersistentID: "nvme-uuid:uuid.22345678-1234-1234-1234-123456789abc",
+				Identifiers:  []storageinfo.Identifier{{Kind: storageinfo.KindControllerSerial, Value: "CTRL1"}}})
+		}
 		return g, err
 	}
-	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, d)
-	if !strings.Contains(res.Refused, "no serial of its own") || res.Digest != "" || len(w.ran) != 0 {
+	return d
+}
+
+func TestAUniqueControllerSerialConfirmsAnNVMeReplacement(t *testing.T) {
+	w := newWorld()
+	d := nvmeWorld(t, w, false)
+	rev := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, d)
+	if rev.Refused != "" || rev.Digest == "" || rev.Report.New.ConfirmWith != "CTRL1" {
+		t.Fatalf("%+v", rev)
+	}
+	bad := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeApply, Plan: plan, Digest: rev.Digest, ConfirmSerial: "NEW1"}, d)
+	if bad.Refused == "" || len(w.ran) != 0 {
+		t.Fatalf("wrong serial accepted: %+v", bad)
+	}
+	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeApply, Plan: plan, Digest: rev.Digest, ConfirmSerial: "CTRL1"}, d)
+	if res.Refused != "" || len(w.ran) != 1 {
+		t.Fatalf("%+v ran=%q", res, w.ran)
+	}
+}
+
+func TestReviewRefusesASharedControllerSerial(t *testing.T) {
+	w := newWorld()
+	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, nvmeWorld(t, w, true))
+	if !strings.Contains(res.Refused, "no label serial that tells it apart") || res.Digest != "" || len(w.ran) != 0 {
 		t.Fatalf("%+v", res)
 	}
 }
