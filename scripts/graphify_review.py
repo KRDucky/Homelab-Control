@@ -8,7 +8,7 @@
 
     python3 scripts/graphify_review.py --base REV --out DIR [--expect SHA]
 
-Indexes the checked-out commit (HEAD, without compat/) with Graphify's AST extraction, which needs
+Indexes the checked-out commit (HEAD) with Graphify's AST extraction, which needs
 no model and no network, and lists for every file changed since --base the definitions in it, the
 files that use them, the files they use and the linked tests. It is the evidence for the Graphify
 review that docs/project/08-TESTING-AND-ACCEPTANCE.md requires; a person or agent still has to read
@@ -36,7 +36,6 @@ from pathlib import Path
 # with no node means the index does not cover the change, so the review is incomplete.
 PARSED = {".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs"}
 TEST_FILE = re.compile(r"(^|/)tests?/|_test\.go$|\.test\.[cm]?[jt]sx?$|(^|/)test_[^/]*\.py$")
-EXCLUDE = ":(exclude)compat"  # pristine upstream subtree; not reviewed here (CLAUDE.md)
 LIST_CAP = 40  # per list in IMPACT.md; impact.json has everything
 
 
@@ -45,8 +44,8 @@ def git(*args):
 
 
 def changed_files(base):
-    """[(status, path)] from base to HEAD, compat/ excluded, renames as delete + add."""
-    out = git("diff", "--name-status", "--no-renames", base, "HEAD", "--", ".", EXCLUDE)
+    """[(status, path)] from base to HEAD, renames as delete + add."""
+    out = git("diff", "--name-status", "--no-renames", base, "HEAD", "--", ".")
     rows = []
     for line in out.splitlines():
         status, _, path = line.partition("\t")
@@ -130,7 +129,7 @@ def markdown(result):
         f"- Indexed commit: `{r['indexedCommit']}` (tree `{r['indexedTree']}`)",
         f"- Head commit: `{r['headCommit']}`; base: `{r['baseCommit']}`",
         f"- Graphify {r['graphifyVersion']}: {r['graph']['nodes']} nodes, {r['graph']['edges']} edges, "
-        f"{r['graph']['files']} files (AST extraction, compat/ excluded)",
+        f"{r['graph']['files']} files (AST extraction)",
         "",
         "This lists what the change touches. It is not a review verdict: read the source of each",
         "changed definition and its dependents, record findings, and fix the confirmed ones",
@@ -225,8 +224,9 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix=".src-", dir=a.out) as tmp:  # never /tmp (CLAUDE.md)
         src = Path(tmp) / "src"
         src.mkdir()
-        archive = subprocess.Popen(["git", "archive", "--format=tar", commit, "--", ".", EXCLUDE], stdout=subprocess.PIPE)
-        subprocess.run(["tar", "-x", "-C", str(src)], stdin=archive.stdout, check=True)
+        archive = subprocess.Popen(["git", "archive", "--format=tar", commit, "--", "."], stdout=subprocess.PIPE)
+        with archive.stdout:
+            subprocess.run(["tar", "-x", "-C", str(src)], stdin=archive.stdout, check=True)
         if archive.wait() != 0:
             print("graphify_review: git archive failed", file=sys.stderr)
             return 2

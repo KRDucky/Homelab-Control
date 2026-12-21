@@ -145,39 +145,6 @@ func TestClipCapabilityReasonRuneSafe(t *testing.T) {
 	}
 }
 
-func fixtureRoot(t *testing.T) string {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "sys", "block"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "proc"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "proc", "devices"), []byte("253 device-mapper\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
-func writeLV(t *testing.T, root, name, uuid, mapper string) {
-	t.Helper()
-	d := filepath.Join(root, "sys", "block", name, "dm")
-	if err := os.MkdirAll(d, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if uuid != "" {
-		if err := os.WriteFile(filepath.Join(d, "uuid"), []byte(uuid), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if mapper != "" {
-		if err := os.WriteFile(filepath.Join(d, "name"), []byte(mapper), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
 func TestCollect(t *testing.T) {
 	snap, err := Collect(context.Background(), t.TempDir(), "debian")
 	if err != nil || snap.Tooling.Family != "debian" || snap.KernelDM.Present {
