@@ -8,6 +8,11 @@ RefuseManualStart=yes
 
 [Service]
 Type=oneshot
+# LVM RAID and cache need dm-raid and dm-cache; the sandbox cannot load modules
+# (ProtectKernelModules, no CAP_SYS_MODULE), so this fixed command loads these
+# three in-tree modules outside it. "-": a kernel without them fails only the
+# LVM kinds, at lvcreate.
+ExecStartPre=-+/usr/sbin/modprobe -q -a dm-raid dm-cache dm-cache-smq
 # ADR 0019 (owner 2026-12-21: storage writes, gated by the sudo password).
 # One request per connection: re-read the disk (by-id path, device number,
 # mounts, swap, holders, geometry), and on apply run only the reviewed command
@@ -77,6 +82,8 @@ InaccessiblePaths=-/etc/homelab-control -/var/lib/homelab-control -/var/log/home
 UMask=0077
 TimeoutStartSec=20min
 MemoryMax=256M
+# LVM locks its memory during device-mapper suspends (default limit 8M is too small).
+LimitMEMLOCK=128M
 TasksMax=16
 LimitCORE=0
 

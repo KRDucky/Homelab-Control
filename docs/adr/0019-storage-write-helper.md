@@ -313,7 +313,13 @@ data disks with one SSD as a cache.
   A reviewed `lvm.vg.remove` of a tagged group is the planned cleanup path.
 - **Sandbox.** The unit gains `DeviceAllow=block-device-mapper rw`, `/dev/mapper/control rw` and
   `ReadWritePaths=-/run/lvm -/run/lock/lvm -/run/dmeventd-server -/run/dmeventd-client` (guard-pinned).
-  `/etc/lvm` is covered by `/etc`.
+  `/etc/lvm` is covered by `/etc`. The sandbox cannot load kernel modules, and LVM refuses a RAID or cache
+  volume whose device-mapper target is not loaded (VM finding: "raid6: Required device-mapper target(s) not
+  detected"). So the unit's one command outside the sandbox is the fixed
+  `ExecStartPre=-+/usr/sbin/modprobe -q -a dm-raid dm-cache dm-cache-smq` (guard-pinned; a kernel without
+  them fails only the LVM kinds). `LimitMEMLOCK=128M` lets LVM lock its memory while a device is suspended
+  (the 8 MiB default made lvconvert warn `mlock failed`). A failing tool's stderr is written to the journal
+  as one bounded, printable line.
 - **Residuals.** The initial RAID sync runs in the kernel after lvcreate returns; redundancy is complete
   only when it finishes (the plan says so). Broker locks are per group name; the helper's host-wide lock
   and its review at apply serialise against writes to the same disks. A filesystem on the volume and its

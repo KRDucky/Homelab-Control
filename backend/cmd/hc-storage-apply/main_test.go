@@ -95,3 +95,10 @@ func TestRunRefusesBeforeExec(t *testing.T) {
 		t.Errorf("no pinned device: %d %v", code, err)
 	}
 }
+
+func TestJournalTextIsOneBoundedLine(t *testing.T) {
+	got := journalText([]byte("  raid6: target missing\n\x1b[31mRun `lvcreate --help'\x00\n"))
+	if got != "raid6: target missing | [31mRun `lvcreate --help'" {
+		t.Errorf("%q", got)
+	}
+}

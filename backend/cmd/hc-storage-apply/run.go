@@ -88,9 +88,26 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	case ctx.Err() != nil:
 		return -1, stdout.buf.Bytes(), storageapply.ErrTimeout
 	case errors.As(err, &ee):
+		// The tool's own reason goes to the journal (stderr), bounded and printable.
+		fmt.Fprintf(os.Stderr, "hc-storage-apply: %s exited %d: %s\n", argv[0], ee.ExitCode(), journalText(stderr.buf.Bytes()))
 		return ee.ExitCode(), stdout.buf.Bytes(), nil
 	case err != nil:
 		return -1, nil, err
 	}
 	return 0, stdout.buf.Bytes(), nil
+}
+
+// journalText is a tool's stderr for one journal line: printable ASCII only,
+// newlines as " | ", at most maxStderr bytes (the capture bound).
+func journalText(b []byte) string {
+	out := make([]byte, 0, len(b))
+	for _, c := range bytes.TrimSpace(b) {
+		switch {
+		case c == '\n':
+			out = append(out, " | "...)
+		case c >= 0x20 && c < 0x7f:
+			out = append(out, c)
+		}
+	}
+	return string(out)
 }

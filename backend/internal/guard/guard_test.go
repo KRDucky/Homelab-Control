@@ -936,6 +936,12 @@ func TestStorageApplyHelperConfined(t *testing.T) {
 		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") {
 			t.Errorf("hc-storage-apply unit must not set %s", l)
 		}
+		// The only command that runs outside the sandbox ("+") loads the three
+		// in-tree modules LVM RAID and cache need; nothing else may run there.
+		if strings.HasPrefix(l, "ExecStart") && l != "ExecStart=/usr/lib/homelab-control/hc-storage-apply" &&
+			l != "ExecStartPre=-+/usr/sbin/modprobe -q -a dm-raid dm-cache dm-cache-smq" {
+			t.Errorf("unreviewed command in the hc-storage-apply unit: %s", l)
+		}
 	}
 	sock, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-storage-apply.socket"))
 	if err != nil {
