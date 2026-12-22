@@ -7,7 +7,7 @@
 // the identity (ext4IdentityAgrees). The server checks everything again; this
 // only decides whether the page offers the write and what it sends.
 
-import type { StorageWriteTarget } from './api';
+import { ApiError, type StorageWriteTarget } from './api';
 import type { StorageEdge, StorageNode } from './storageModel';
 
 const BY_ID = '/dev/disk/by-id/';
@@ -100,4 +100,25 @@ export function looksFormattable(node: StorageNode, edges: StorageEdge[]): strin
   }
   if (edges.some((e) => e.from === node.id && e.kind === 'used-by')) return 'Another device uses it.';
   return null;
+}
+
+/**
+ * Run `call`; while it is refused as rate-limited (429), wait and try again, at most
+ * `retries` more times. After a write the broker may still hold its probe interval.
+ */
+export async function retryRateLimited<T>(
+  call: () => Promise<T>,
+  retries: number,
+  wait: () => Promise<void>,
+  onWait: () => void = () => undefined,
+): Promise<T> {
+  for (let left = retries; ; left--) {
+    try {
+      return await call();
+    } catch (err) {
+      if (!(err instanceof ApiError && err.status === 429) || left <= 0) throw err;
+      onWait();
+      await wait();
+    }
+  }
 }

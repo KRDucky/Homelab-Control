@@ -90,7 +90,7 @@ function WriteReview({
 
   return (
     <div className="storage-write">
-      {!plan && (
+      {!plan && outcome?.outcome !== 'succeeded' && (
         <p>
           <button type="button" disabled={busy} onClick={() => void doReview()}>
             {reviewLabel}

@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 The Homelab Control Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { StorageNode } from './storageModel';
-import { containingDisk, looksFormattable, writeTarget } from './storageWrite';
+import { ApiError } from './api';
+import { containingDisk, looksFormattable, retryRateLimited, writeTarget } from './storageWrite';
 
 function node(over: Partial<StorageNode>): StorageNode {
   return {
@@ -123,5 +124,34 @@ describe('containingDisk and looksFormattable', () => {
     expect(looksFormattable(node({ mountpoint: '/srv' }), [])).toMatch('/srv');
     expect(looksFormattable(d, edges)).toMatch('partitions');
     expect(looksFormattable(p, edges)).toBeNull();
+  });
+});
+
+describe('retryRateLimited', () => {
+  const limited = () => new ApiError(429, 'rate_limited', 'storage probe rate-limited; retry shortly');
+
+  it('waits through a rate limit and returns the later result', async () => {
+    const call = vi
+      .fn()
+      .mockRejectedValueOnce(limited())
+      .mockRejectedValueOnce(limited())
+      .mockResolvedValue('ok');
+    const wait = vi.fn(async () => undefined);
+    const onWait = vi.fn();
+    await expect(retryRateLimited(call, 5, wait, onWait)).resolves.toBe('ok');
+    expect(call).toHaveBeenCalledTimes(3);
+    expect(wait).toHaveBeenCalledTimes(2);
+    expect(onWait).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after the retries and does not retry other errors', async () => {
+    const wait = vi.fn(async () => undefined);
+    await expect(retryRateLimited(vi.fn().mockRejectedValue(limited()), 2, wait)).rejects.toMatchObject({
+      status: 429,
+    });
+    expect(wait).toHaveBeenCalledTimes(2);
+    const other = vi.fn().mockRejectedValue(new ApiError(502, 'broker_error', 'x'));
+    await expect(retryRateLimited(other, 5, wait)).rejects.toMatchObject({ status: 502 });
+    expect(other).toHaveBeenCalledOnce();
   });
 });

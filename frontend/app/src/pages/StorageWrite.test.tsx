@@ -95,6 +95,8 @@ it('reviews, takes the typed serial and the sudo password, then writes', async (
   });
   expect(calls[2]?.body).toMatchObject({ token: 'v1.token', confirm: ['partition'] });
   expect(screen.queryByLabelText('Your sudo password')).toBeNull();
+  // A finished write is not offered again: a new layout must be checked first.
+  expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
 });
 
 it('drops the reviewed plan when the write is refused, so the next try reviews again', async () => {
