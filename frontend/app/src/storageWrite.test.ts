@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { describe, expect, it } from 'vitest';
+import type { StorageNode } from './storageModel';
+import { containingDisk, looksFormattable, writeTarget } from './storageWrite';
+
+function node(over: Partial<StorageNode>): StorageNode {
+  return {
+    id: 'block:8:0',
+    kind: 'block',
+    name: 'sda',
+    identity_status: 'observed',
+    evidence: [{ source: 'test', confidence: 'observed' }],
+    ...over,
+  };
+}
+
+const byId = (value: string) => ({
+  kind: 'by-id',
+  value,
+  source: 'probe',
+  scope: 'device' as const,
+  ambiguous: false,
+});
+const serial = (value: string, ambiguous = false) => ({
+  kind: 'serial',
+  value,
+  source: 'sysfs',
+  scope: 'device' as const,
+  ambiguous,
+});
+
+describe('writeTarget', () => {
+  it('prefers the WWN name and sends it as udev spells it', () => {
+    const d = node({
+      identifiers: [
+        serial('HCTESTB01'),
+        byId('scsi-0QEMU_QEMU_HARDDISK_HCTESTB01'),
+        byId('wwn-0x5000C500DEADBE01'),
+      ],
+    });
+    expect(writeTarget(d, d)).toEqual({
+      by_id: '/dev/disk/by-id/wwn-0x5000C500DEADBE01',
+      identity_kind: 'wwn',
+      identity_value: '0x5000c500deadbe01',
+    });
+  });
+
+  it('ties a serial-bearing name to the disk serial', () => {
+    const d = node({ identifiers: [serial('HCTESTA01'), byId('virtio-HCTESTA01')] });
+    expect(writeTarget(d, d)).toEqual({
+      by_id: '/dev/disk/by-id/virtio-HCTESTA01',
+      identity_kind: 'serial',
+      identity_value: 'HCTESTA01',
+    });
+  });
+
+  it('takes the -partN name from a partition and the identity from its disk', () => {
+    const d = node({ identifiers: [serial('HCTESTA01'), byId('virtio-HCTESTA01')] });
+    const p = node({
+      id: 'block:252:1',
+      kind: 'partition',
+      name: 'vda1',
+      identifiers: [byId('virtio-HCTESTA01-part1')],
+    });
+    expect(writeTarget(p, d)).toMatchObject({
+      by_id: '/dev/disk/by-id/virtio-HCTESTA01-part1',
+      identity_value: 'HCTESTA01',
+    });
+  });
+
+  it('never names a partition for a whole-disk write', () => {
+    const d = node({ identifiers: [serial('HCTESTA01'), byId('virtio-HCTESTA01-part1')] });
+    expect(writeTarget(d, d)).toHaveProperty('refused');
+  });
+
+  it('refuses a disk whose identity another device reports', () => {
+    const d = node({ identity_status: 'ambiguous', identifiers: [byId('virtio-HCTESTA01')] });
+    expect(writeTarget(d, d)).toEqual({ refused: expect.stringContaining('same identity') });
+  });
+
+  it('refuses before a probe listed by-id names', () => {
+    const d = node({ identifiers: [serial('HCTESTA01')] });
+    expect(writeTarget(d, d)).toEqual({ refused: expect.stringContaining('storage probe') });
+  });
+
+  it('refuses a serial name that does not end in the disk serial', () => {
+    const d = node({ identifiers: [serial('OTHER123'), byId('virtio-HCTESTA01')] });
+    expect(writeTarget(d, d)).toHaveProperty('refused');
+  });
+
+  it('ignores names the helper grammar rejects', () => {
+    const d = node({
+      identifiers: [byId('usb-Generic_Flash_123'), byId('nvme-eui.0123456789abcdef0123456789abcdef')],
+    });
+    expect(writeTarget(d, d)).toHaveProperty('refused');
+  });
+
+  it('sends an NVMe UUID without the uuid. prefix', () => {
+    const d = node({ identifiers: [byId('nvme-uuid.1B4E28BA-2FA1-11D2-883F-0016D3CCA427')] });
+    expect(writeTarget(d, d)).toEqual({
+      by_id: '/dev/disk/by-id/nvme-uuid.1B4E28BA-2FA1-11D2-883F-0016D3CCA427',
+      identity_kind: 'nvme-uuid',
+      identity_value: '1b4e28ba-2fa1-11d2-883f-0016d3cca427',
+    });
+  });
+});
+
+describe('containingDisk and looksFormattable', () => {
+  const d = node({});
+  const p = node({ id: 'block:8:1', kind: 'partition', name: 'sda1' });
+  const edges = [
+    { from: d.id, to: p.id, kind: 'contains', evidence: { source: 'sysfs', confidence: 'observed' } },
+  ];
+
+  it('finds the disk of a partition', () => {
+    expect(containingDisk(p, new Map([[d.id, d]]), edges)).toBe(d);
+    expect(containingDisk(d, new Map(), edges)).toBe(d);
+  });
+
+  it('does not offer to format a mounted node or a disk with partitions', () => {
+    expect(looksFormattable(node({ mountpoint: '/srv' }), [])).toMatch('/srv');
+    expect(looksFormattable(d, edges)).toMatch('partitions');
+    expect(looksFormattable(p, edges)).toBeNull();
+  });
+});

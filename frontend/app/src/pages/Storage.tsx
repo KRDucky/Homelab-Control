@@ -9,6 +9,7 @@ import { formatBytes } from '../format';
 import { Section } from '../ui';
 import { DriveBays } from './DriveBays';
 import { PartitionPlan } from './PartitionPlan';
+import { Ext4Format } from './StorageWrite';
 import { DriveSwap } from './DriveSwap';
 import { ReplacePlan } from './ReplacePlan';
 import { explain, useData } from '../useData';
@@ -51,13 +52,14 @@ export function Storage({
   // location badges. No extra request.
   const [layout, setLayout] = useState<DriveLayout | undefined>(undefined);
 
-  async function probe() {
+  /** keepSelection: after a write, so the selected disk and its outcome stay on screen. */
+  async function probe(keepSelection = false) {
     setProbing(true);
     setProbeMessage('');
     try {
       const result = await probeStorage(csrf);
       setProbed(result);
-      setSelected(null);
+      if (!keepSelection) setSelected(null);
       setProbeMessage(
         result.graph.status === 'partial'
           ? 'Probe complete; some devices were skipped or failed and are shown as partial.'
@@ -72,6 +74,8 @@ export function Storage({
   }
 
   const data = probed ?? apiData;
+  // A write changes what the probe sees; without storage.probe the page can only reload.
+  const afterWrite = () => (canProbe ? void probe(true) : reload());
 
   if (!data) {
     return (
@@ -521,8 +525,22 @@ export function Storage({
               edges={edges}
               csrf={csrf}
               onUnauthorized={onUnauthorized}
+              canPartition={scopes.includes('storage.partition')}
+              onWritten={afterWrite}
             />
           )}
+          {scopes.includes('ext4.format') &&
+            (current.kind === 'block' || current.kind === 'disk' || current.kind === 'partition') && (
+              <Ext4Format
+                key={`ext4-${current.id}`}
+                node={current}
+                nodes={nodes}
+                edges={edges}
+                csrf={csrf}
+                onUnauthorized={onUnauthorized}
+                onWritten={afterWrite}
+              />
+            )}
           {current.kind === 'block' && (
             <DriveSwap
               key={`swap-${current.id}`}
