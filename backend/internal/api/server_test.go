@@ -16,6 +16,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/hostinfo"
 )
 
@@ -25,25 +26,25 @@ type harness struct {
 	t      *testing.T
 	srv    *Server
 	audit  *bytes.Buffer
-	users  *auth.UsersFile
+	users  *authtest.Users
 	cookie *http.Cookie
 	csrf   string
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	h1, _ := auth.HashPassword("reader-password-123", auth.MinIterations)
-	h2, _ := auth.HashPassword("noscope-password-123", auth.MinIterations)
-	uf := &auth.UsersFile{Version: 1, Users: []auth.User{
-		{Username: "reader", PasswordHash: h1, Scopes: []string{auth.ScopeSystemRead}},
-		{Username: "noscope", PasswordHash: h2, Scopes: nil},
+	h1 := "reader-password-123"
+	h2 := "noscope-password-123"
+	uf := &authtest.Users{Users: []authtest.User{
+		{Username: "reader", Password: h1, Scopes: []string{auth.ScopeSystemRead}},
+		{Username: "noscope", Password: h2, Scopes: nil},
 	}}
 	root, _ := filepath.Abs("../hostinfo/testdata/host")
 	col := &hostinfo.Collector{Roots: hostinfo.Roots{Proc: root + "/proc", Sys: root + "/sys", Etc: root + "/etc"},
 		Statfs: func(string) (uint64, uint64, uint64, error) { return 10, 5, 5, nil }}
 	buf := &bytes.Buffer{}
 	ui := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><title>hc</title>")}, "assets/app.js": {Data: []byte("console.log(1)")}}
-	return &harness{t: t, srv: New(Config{}, auth.NewStore(uf), audit.New(buf), col, ui), audit: buf, users: uf}
+	return &harness{t: t, srv: New(Config{}, authtest.New(uf), audit.New(buf), col, ui), audit: buf, users: uf}
 }
 
 func (h *harness) do(method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
@@ -209,7 +210,7 @@ func TestDisabledAccountLosesSession(t *testing.T) {
 	h := newHarness(t)
 	h.login("reader", "reader-password-123")
 	h.users.Users[0].Disabled = true
-	h.srv.users = auth.NewStore(h.users)
+	h.srv.users = authtest.New(h.users)
 	if rr := h.do("GET", "/api/v1/host/overview", "", nil); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("disabled user kept access: %d", rr.Code)
 	}
@@ -293,5 +294,90 @@ func TestRequestBodyCapTargetsLayoutResources(t *testing.T) {
 				t.Fatalf("requestBodyCap(%s %s) = %d, want %d", tt.method, tt.path, got, tt.want)
 			}
 		})
+	}
+}
+
+// A root sign-in (an enabled root account) is flagged so the UI warns, and the
+// audit log records it; other accounts carry no flag (owner 2026-12-21).
+func TestRootSignInIsFlagged(t *testing.T) {
+	h := newHarness(t)
+	h.users.Users = append(h.users.Users, authtest.User{Username: "root", Password: "root-password-123", Scopes: auth.AllScopes()})
+	h.srv.users = authtest.New(h.users)
+	rr := h.login("reader", "reader-password-123")
+	if rr.Code != 200 || strings.Contains(rr.Body.String(), "root_account") {
+		t.Fatalf("reader: %d %s", rr.Code, rr.Body)
+	}
+	rr = h.login("root", "root-password-123")
+	var s sessionResponse
+	if rr.Code != 200 || json.Unmarshal(rr.Body.Bytes(), &s) != nil || !s.RootAccount {
+		t.Fatalf("root login: %d %s", rr.Code, rr.Body)
+	}
+	if rr := h.do("GET", "/api/v1/auth/session", "", nil); !strings.Contains(rr.Body.String(), `"root_account":true`) {
+		t.Fatalf("session: %s", rr.Body)
+	}
+	if !strings.Contains(h.audit.String(), "root account (warned)") {
+		t.Fatalf("audit: %s", h.audit)
+	}
+}
+
+// A password that was never checked (broker unreachable, busy or timed out) is
+// 503 and does not count toward the lockout; an expired password gets its own
+// hint, given only after the correct password (ADR 0018).
+func TestLoginRefusalsThatAreNotWrongPasswords(t *testing.T) {
+	h := newHarness(t)
+	for _, reason := range []string{auth.ReasonUnavailable} {
+		h.users.Refuse = reason
+		for i := 0; i < 10; i++ {
+			if rr := h.login("reader", "reader-password-123"); rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "auth_unavailable") {
+				t.Fatalf("%s: %d %s", reason, rr.Code, rr.Body)
+			}
+		}
+	}
+	h.users.Refuse = ""
+	if rr := h.login("reader", "reader-password-123"); rr.Code != 200 {
+		t.Fatalf("locked out by checks that never happened: %d %s", rr.Code, rr.Body)
+	}
+	h.users.Refuse = auth.ReasonExpired
+	if rr := h.login("reader", "reader-password-123"); rr.Code != 401 || !strings.Contains(rr.Body.String(), "password_expired") {
+		t.Fatalf("expired: %d %s", rr.Code, rr.Body)
+	}
+}
+
+// A NUL in the password is a counted wrong password, answered like any other
+// and never sent on (re-review finding 1): even with the broker reporting
+// unavailable it is 401, and five of them lock the account and address.
+func TestLoginNULPasswordIsACountedFailure(t *testing.T) {
+	h := newHarness(t)
+	h.users.Refuse = auth.ReasonUnavailable
+	for i := 0; i < 5; i++ {
+		if rr := h.login("reader", "reader\x00password"); rr.Code != http.StatusUnauthorized || !strings.Contains(rr.Body.String(), "invalid_credentials") {
+			t.Fatalf("NUL %d: %d %s", i, rr.Code, rr.Body)
+		}
+	}
+	h.users.Refuse = ""
+	if rr := h.login("reader", "reader-password-123"); rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("NUL attempts not counted: %d", rr.Code)
+	}
+}
+
+// The broker's own rate limit is an ordinary counted refusal with the same
+// answer as a wrong password: only administrator names reach those limits, so
+// a distinct answer would tell them apart (third review, finding 1).
+func TestLoginBrokerRateLimitIsAnOrdinaryRefusal(t *testing.T) {
+	h := newHarness(t)
+	h.users.Refuse = auth.ReasonLimited
+	limited := h.login("reader", "reader-password-123")
+	h.users.Refuse = ""
+	wrong := h.login("noscope", "wrong-password")
+	if limited.Code != http.StatusUnauthorized || limited.Body.String() != wrong.Body.String() {
+		t.Fatalf("limited %d %s vs wrong %d %s", limited.Code, limited.Body, wrong.Code, wrong.Body)
+	}
+	h.users.Refuse = auth.ReasonLimited
+	for i := 0; i < 4; i++ {
+		h.login("reader", "reader-password-123")
+	}
+	h.users.Refuse = ""
+	if rr := h.login("reader", "reader-password-123"); rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("limited answers not counted: %d", rr.Code)
 	}
 }

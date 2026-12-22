@@ -42,7 +42,9 @@ func TestRegistryIsClosed(t *testing.T) {
 		write string // "" | "plan" | "apply"
 	}
 	snapshot := map[string]want{
-		"broker.info":             {PrivNone, "", ""},
+		"broker.info": {PrivNone, "", ""},
+		// ADR 0018: login and sudo-password step-up; no scope (pre-session).
+		"auth.verify":             {PrivRootExec, "", ""},
 		"hardware.dmi.identity":   {PrivRootRead, "hardware.read", ""},
 		"services.systemd.list":   {PrivUnprivilegedExec, "services.read", ""},
 		"services.unit.logs":      {PrivUnprivilegedExec, "services.logs", ""},
@@ -155,13 +157,17 @@ func TestRegistryIsClosed(t *testing.T) {
 			}
 		}
 	}
-	// Only services.unit.apply may hold root templates, and exactly these.
+	// Root-exec ops and root templates come together: write ops declare them
+	// in Write.Templates, auth.verify (not a write) in RootTemplates.
 	for name, op := range reg {
 		root := op.Privilege == PrivRootExec
-		hasTpl := op.Write != nil && len(op.Write.Templates) > 0
-		if root != hasTpl {
+		hasTpl := (op.Write != nil && len(op.Write.Templates) > 0) || len(op.RootTemplates) > 0
+		if root != hasTpl || (op.Write != nil && len(op.RootTemplates) > 0) {
 			t.Errorf("%s: root-exec privilege and templates disagree", name)
 		}
+	}
+	if got := reg["auth.verify"].RootTemplates; len(got) != 2 || got[0] != "unix_chkpwd.verify" || got[1] != "unix_chkpwd.expiry" {
+		t.Errorf("auth.verify templates: %v", got)
 	}
 	got := reg["services.unit.apply"].Write.Templates
 	if len(got) != 4 || got[0] != "systemctl.start" || got[1] != "systemctl.stop" || got[2] != "systemctl.restart" || got[3] != "systemctl.show" {
@@ -363,6 +369,7 @@ func TestShowPropertiesMatchRunner(t *testing.T) {
 func TestAdmissionClasses(t *testing.T) {
 	want := map[string]AdmissionClass{
 		"broker.info":                    AdmissionInfo,
+		"auth.verify":                    AdmissionAuth,
 		"hardware.dmi.identity":          AdmissionSystemRead,
 		"services.systemd.list":          AdmissionServicesRead,
 		"services.unit.logs":             AdmissionServicesRead,

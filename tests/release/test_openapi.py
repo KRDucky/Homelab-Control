@@ -14,7 +14,7 @@ except ImportError:
     yaml = None
 
 SPEC = Path(__file__).resolve().parents[2] / "schemas/openapi/homelab-control.v1.yaml"
-PUBLIC = {"GET /health", "POST /auth/login", "GET /auth/oidc", "GET /auth/oidc/start", "GET /auth/oidc/callback"}
+PUBLIC = {"GET /health", "POST /auth/login"}
 # Other authenticated reads require a token via handleCSRFRead, auditedGET
 # or a handler-specific check. Review new exceptions against the handler.
 SESSION_READS = {

@@ -127,3 +127,38 @@ func TestStepUpScopedToSessionAndCleared(t *testing.T) {
 		t.Fatal("logout left the step-up")
 	}
 }
+
+// A sudo password that was never checked (broker down or busy) is 503 and does
+// not use up the shared lockout (ADR 0018).
+func TestStepUpUncheckedIsNotAFailure(t *testing.T) {
+	h := harnessWith(t, newFake(), []string{auth.ScopeServicesRead})
+	h.users.Refuse = auth.ReasonUnavailable
+	for i := 0; i < 10; i++ {
+		if code := h.stepUp(fullPW); code != http.StatusServiceUnavailable {
+			t.Fatalf("unavailable: %d", code)
+		}
+	}
+	h.users.Refuse = ""
+	if code := h.stepUp(fullPW); code != 200 {
+		t.Fatalf("locked out by unchecked attempts: %d", code)
+	}
+}
+
+// Step-up: a NUL password is a counted wrong password; an expired password
+// gets the expired hint, not "not correct" (re-review findings 1 and 3).
+func TestStepUpNULAndExpired(t *testing.T) {
+	h := harnessWith(t, newFake(), []string{auth.ScopeServicesRead})
+	h.users.Refuse = auth.ReasonExpired
+	if rr := h.post("/api/v1/auth/step-up", `{"password":"x"}`); rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "password_expired") {
+		t.Fatalf("expired: %d %s", rr.Code, rr.Body)
+	}
+	h.users.Refuse = ""
+	for i := 0; i < 4; i++ {
+		if code := h.stepUp("a\x00b"); code != http.StatusForbidden {
+			t.Fatalf("NUL: %d", code)
+		}
+	}
+	if code := h.stepUp(fullPW); code != http.StatusTooManyRequests {
+		t.Fatalf("NUL attempts not counted: %d", code)
+	}
+}

@@ -150,6 +150,8 @@ func TestAllowListedBinariesAreClosed(t *testing.T) {
 		// M4-1b (ADR 0008 Amendment 5, Proposed): read-only package managers.
 		"dpkg-query": true, "apt-cache": true, "apt": true, "apt-get": true, "apt-config": true, "rpm": true, "dnf": true, "zypper": true, "pacman": true,
 		"mkfs.ext4": true, "sfdisk": true,
+		// ADR 0018: auth.verify only, through the unix_chkpwd.* root templates.
+		"unix_chkpwd": true,
 	}
 	if len(allowlist) != len(want) {
 		t.Fatalf("allow-list changed (%d entries); new binaries need security review", len(allowlist))
@@ -224,6 +226,8 @@ func TestRootTemplatesAreClosed(t *testing.T) {
 		RootSystemctlAddWants:        {"systemctl --no-ask-password --no-reload add-wants -- multi-user.target demo.service", []string{"multi-user.target", "demo.service"}},
 		RootSystemctlAddRequires:     {"systemctl --no-ask-password --no-reload add-requires -- multi-user.target demo.service", []string{"multi-user.target", "demo.service"}},
 		RootSystemctlEdit:            {"systemctl --no-ask-password --no-reload edit --stdin --drop-in=override.conf -- demo.service", []string{"override.conf", "demo.service"}},
+		RootUnixChkpwdVerify:         {"unix_chkpwd alice nonull", []string{"alice"}},
+		RootUnixChkpwdExpiry:         {"unix_chkpwd alice chkexpiry", []string{"alice"}},
 	}
 	if len(rootTemplates) != len(want) {
 		t.Fatalf("%d root templates, want %d — new root templates need review", len(rootTemplates), len(want))
@@ -870,5 +874,119 @@ func TestRunAptConfigDumpExecutesOnlyDump(t *testing.T) {
 	res, err := r.RunAptConfigDump(context.Background())
 	if err != nil || strings.TrimSpace(string(res.Stdout)) != "dump" {
 		t.Fatalf("argv = %q, %v", res.Stdout, err)
+	}
+}
+
+// ADR 0018: the account name is the only argument, the mode word is fixed
+// after it, and the password reaches unix_chkpwd only through RunPassword.
+func TestUnixChkpwdTemplates(t *testing.T) {
+	for _, bad := range []string{"-x", "root:", "Alice", "a b", "--", "nonull", ""} {
+		if bad == "nonull" {
+			continue // a valid account name; the mode word still follows it
+		}
+		if _, err := RootArgv(RootUnixChkpwdVerify, bad); !errors.Is(err, ErrBadArg) {
+			t.Errorf("verify accepted %q", bad)
+		}
+	}
+	if _, err := RootArgv(RootUnixChkpwdVerify, "alice", "bob"); !errors.Is(err, ErrBadArg) {
+		t.Error("two accounts accepted")
+	}
+	var x *Root
+	if _, err := x.RunStdin(context.Background(), RootUnixChkpwdVerify, []byte("pw"), "alice"); !errors.Is(err, ErrBadArg) {
+		t.Errorf("RunStdin on the password template: %v", err)
+	}
+	for _, pw := range [][]byte{nil, {}, []byte("a\x00b"), []byte(strings.Repeat("x", 512))} { // 512: no room for the NUL in MAXPASS
+		if _, err := x.RunPassword(context.Background(), RootUnixChkpwdVerify, pw, "alice"); !errors.Is(err, ErrBadArg) {
+			t.Errorf("password %q accepted: %v", pw, err)
+		}
+	}
+	if _, err := x.RunPassword(context.Background(), RootUnixChkpwdExpiry, []byte("pw"), "alice"); !errors.Is(err, ErrBadArg) {
+		t.Error("RunPassword on the expiry template")
+	}
+	if _, err := x.Run(context.Background(), RootUnixChkpwdVerify, "alice"); err == nil {
+		t.Error("verify ran without a password")
+	}
+}
+
+// ADR 0018, through real exec: a stand-in unix_chkpwd receives exactly
+// "<user> nonull" with the password NUL-terminated on stdin (never in argv),
+// its exit code comes back, and the expiry template sends no stdin.
+func TestUnixChkpwdExecutesWithPasswordOnStdin(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	dir := t.TempDir()
+	args, in := filepath.Join(dir, "args"), filepath.Join(dir, "stdin")
+	fake := filepath.Join(dir, "unix_chkpwd")
+	body := "#!/bin/sh\nprintf '%s\\n' \"$@\" >'" + args + "'\ncat >'" + in + "'\nexit 7\n"
+	if err := os.WriteFile(fake, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := testRunner(t)
+	r.skipOwnerCheck = true
+	r.paths["unix_chkpwd"] = fake
+	res, err := r.RootExec().RunPassword(context.Background(), RootUnixChkpwdVerify, []byte("correct horse"), "alice")
+	if err != nil || res.ExitCode != 7 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	a, _ := os.ReadFile(args)
+	s, _ := os.ReadFile(in)
+	if string(a) != "alice\nnonull\n" || string(s) != "correct horse\x00" {
+		t.Fatalf("argv %q stdin %q", a, s)
+	}
+	res, err = r.RootExec().Run(context.Background(), RootUnixChkpwdExpiry, "alice")
+	a, _ = os.ReadFile(args)
+	s, _ = os.ReadFile(in)
+	if err != nil || res.ExitCode != 7 || string(a) != "alice\nchkexpiry\n" || len(s) != 0 {
+		t.Fatalf("expiry: %+v %v argv %q stdin %q", res, err, a, s)
+	}
+}
+
+// A restricted root handle runs only its declared templates (auth.verify gets
+// the two unix_chkpwd templates, never systemctl or sfdisk; third review 2).
+func TestRestrictedRootHandle(t *testing.T) {
+	r := testRunner(t)
+	x := r.RootExec().Restrict(RootUnixChkpwdVerify)
+	if _, err := x.Run(context.Background(), RootSystemctlStop, "demo.service"); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("systemctl through a restricted handle: %v", err)
+	}
+	if _, err := x.Run(context.Background(), RootUnixChkpwdExpiry, "alice"); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("undeclared template: %v", err)
+	}
+	// Restricting again can only narrow.
+	if y := x.Restrict(RootUnixChkpwdExpiry, RootUnixChkpwdVerify); y.allowed[RootUnixChkpwdExpiry] || !y.allowed[RootUnixChkpwdVerify] {
+		t.Fatalf("widened: %+v", y.allowed)
+	}
+	var nilRoot *Root
+	if nilRoot.Restrict(RootUnixChkpwdVerify) != nil {
+		t.Fatal("nil handle became usable")
+	}
+}
+
+// Available checks the handle and the binary without running anything; a
+// binary removed after start-up is reported at call time (fourth review 1).
+func TestRootAvailable(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "unix_chkpwd")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := testRunner(t)
+	r.skipOwnerCheck = true
+	r.paths["unix_chkpwd"] = fake
+	x := r.RootExec().Restrict(RootUnixChkpwdVerify)
+	if err := x.Available(RootUnixChkpwdVerify); err != nil {
+		t.Fatal(err)
+	}
+	if err := x.Available(RootUnixChkpwdExpiry); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("undeclared: %v", err)
+	}
+	os.Remove(fake)
+	if err := x.Available(RootUnixChkpwdVerify); err == nil {
+		t.Fatal("removed binary reported available")
+	}
+	var nilRoot *Root
+	if err := nilRoot.Available(RootUnixChkpwdVerify); !errors.Is(err, ErrNotAllowed) {
+		t.Fatalf("nil: %v", err)
 	}
 }

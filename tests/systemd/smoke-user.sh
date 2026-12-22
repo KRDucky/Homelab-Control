@@ -4,35 +4,38 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Idempotent smoke-test account setup. On the first run the account is created;
-# on a later run on the same disposable host (whose package uninstall preserves
-# /etc/homelab-control/users.json) the account already exists, so its password
-# and scopes are reset instead of failing on a duplicate. The database and any
-# other account are never deleted. Test-only; run inside a disposable host that
-# systemd-smoke.sh has already gated with /etc/hc-disposable.
+# Idempotent test-account setup on a disposable host. Since ADR 0018 Homelab
+# Control signs people in with system accounts: uid 1000 or above, a login
+# shell and an explicit membership of the sudo group. This creates such an
+# account (or, on a repeated run, resets the existing one's shell, sudo
+# membership and password). The account gets no user-private group, so it
+# never collides with an existing group of the same name. No other account is
+# changed. Test-only; callers gate on /etc/hc-disposable.
 #
 # Env:
-#   HC_SMOKE_USERS_FILE   users database path (default /etc/homelab-control/users.json)
-#   HC_SMOKE_USER         account name (default admin)
-#   HC_SMOKE_SCOPES       comma-separated scopes (default system.read)
-#   HC_SMOKE_PW           password to set (required)
-#   HC_SMOKE_CHOWN_TO     if set, chown the database to this user:group afterwards
-# shellcheck disable=SC2154
+#   HC_SMOKE_USER    account name (default admin)
+#   HC_SMOKE_PW      password to set (required)
+#   HC_SMOKE_ADMIN   1 (default): member of sudo; 0: an ordinary account
+#   HC_SMOKE_ROOT    root of the account files (default /; tests use a copy)
 set -euo pipefail
 
-file=${HC_SMOKE_USERS_FILE:-/etc/homelab-control/users.json}
+r=${HC_SMOKE_ROOT:-/}
+[ -e "$r/etc/hc-disposable" ] || { echo "refusing: touch /etc/hc-disposable to confirm a disposable host" >&2; exit 1; }
 user=${HC_SMOKE_USER:-admin}
-scopes=${HC_SMOKE_SCOPES:-system.read}
 pw=${HC_SMOKE_PW:?HC_SMOKE_PW is required}
+admin=${HC_SMOKE_ADMIN:-1}
+root_opt=()
+[ "$r" = / ] || root_opt=(--root "$r")
 
-# "list" prints "username<TAB>state<TAB>scopes" per line; cut keeps the exact
-# first column so a partial name match (e.g. "administrator") cannot match.
-if [ -f "$file" ] && hlctl user list --file "$file" 2>/dev/null | cut -f1 | grep -qx "$user"; then
-  printf '%s\n' "$pw" | hlctl user passwd --file "$file" --username "$user" >/dev/null
-  hlctl user scopes --file "$file" --username "$user" --scopes "$scopes" >/dev/null
+if grep -q "^$user:" "$r/etc/passwd"; then
+  usermod "${root_opt[@]}" -s /bin/bash "$user"
 else
-  printf '%s\n' "$pw" | hlctl user add --file "$file" --username "$user" --scopes "$scopes" >/dev/null
+  useradd "${root_opt[@]}" -m -N -g users -s /bin/bash "$user"
 fi
-if [ -n "${HC_SMOKE_CHOWN_TO:-}" ]; then
-  chown "$HC_SMOKE_CHOWN_TO" "$file"
+if [ "$admin" = 1 ]; then
+  usermod "${root_opt[@]}" -aG sudo "$user"
+else
+  gpasswd "${root_opt[@]}" -d "$user" sudo >/dev/null 2>&1 || true
 fi
+# chpasswd reads "name:password" on stdin, so the password is never in argv.
+printf '%s:%s\n' "$user" "$pw" | chpasswd "${root_opt[@]}"

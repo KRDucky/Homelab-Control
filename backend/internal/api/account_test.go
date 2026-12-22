@@ -14,6 +14,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/state"
 )
 
@@ -37,9 +38,9 @@ func stateHarness(t *testing.T, scopes []string) (*harness, *state.DB) {
 	h := harnessWith(t, nil, nil) // login replaced below
 	h.srv.audit = al
 	h.srv.WithSessionStore(db.Sessions()).WithAuditPager(db.Audit())
-	h1, _ := auth.HashPassword("full-password-1234", auth.MinIterations)
-	h.users.Users = append(h.users.Users, auth.User{Username: "auditor", PasswordHash: h1, Scopes: scopes})
-	h.srv.users = auth.NewStore(h.users)
+	h1 := "full-password-1234"
+	h.users.Users = append(h.users.Users, authtest.User{Username: "auditor", Password: h1, Scopes: scopes})
+	h.srv.users = authtest.New(h.users)
 	if rr := h.login("auditor", "full-password-1234"); rr.Code != 200 {
 		t.Fatal(rr.Body)
 	}

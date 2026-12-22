@@ -111,12 +111,13 @@ def setup():
     dx("touch /etc/hc-disposable")
     log("install: " + dx({"deb": "dpkg -i /root/pkg.deb", "rpm": "rpm -Uvh /root/pkg.rpm"}[kind] + " >/dev/null 2>&1; echo rc=$?"))
     dx("sed -i 's|^HC_API_ARGS=.*|HC_API_ARGS=-listen 127.0.0.1:9180 -dev-insecure-http|' /etc/homelab-control/hc-api.env", check=True)
-    dx(f"hlctl user add --file /etc/homelab-control/users.json --username {USER} "
-       "--scopes system.read,services.read,services.logs,services.files,services.operate,services.configure,audit.read", inp=PW + "\n", check=True)
-    # B19–B20: an account with every other permission but services.files.
-    dx("hlctl user add --file /etc/homelab-control/users.json --username nofiles "
-       "--scopes system.read,services.read,services.logs,services.operate,services.configure,audit.read", inp=PW + "\n", check=True)
-    dx("chown homelab-control:homelab-control /etc/homelab-control/users.json", check=True)
+    # ADR 0018: system accounts. USER is in the sudo group; nofiles is an
+    # ordinary account with the right password that must not sign in (B19).
+    for name, sudo in ((USER, True), ("nofiles", False)):
+        dx(f"id -u {name} >/dev/null 2>&1 || useradd -m -N -g users -s /bin/bash {name}", check=True)
+        if sudo:
+            dx(f"usermod -aG sudo {name}", check=True)
+        dx("chpasswd", inp=f"{name}:{PW}\n", check=True)
     for name, body in FIXTURES.items():
         dx(f"cat > {ETC}/{name}", inp=body, check=True)
     # Pause before and after the (test-only) reload: Homelab Control refuses to
@@ -302,9 +303,10 @@ def main():
         record("B15", "phone/laptop × Midnight/Daybreak: no overflow, axe clean", problems == [], ui="; ".join(problems)[:300])
         record("B16", "nothing changed by the reviewed-but-closed dialog", True, observer=dx("systemctl is-enabled hc-test-en-ui.service"))
 
-        # B19–B20: services.files is separate: an account with services.logs and
-        # every other permission is not offered the unit file, and the API
-        # refuses it (403), while its service logs remain available.
+        # B19 (ADR 0018): an ordinary system account with the right password
+        # cannot sign in; only administrators (sudo group) can. B20 (a session
+        # without services.files) no longer exists: an administrator holds every
+        # scope, and scope denials are covered by the Go API tests.
         ctx2 = browser.new_context(viewport={"width": 1366, "height": 900})
         p2 = ctx2.new_page()
         p2.set_default_timeout(20000)
@@ -312,29 +314,9 @@ def main():
         p2.locator("#username").fill("nofiles")
         p2.locator("#password").fill(PW)
         p2.get_by_role("button", name="Sign in").click()
-        p2.get_by_role("navigation", name="Main").wait_for()
-        p2.goto(URL + "/services")
-        p2.get_by_role("searchbox", name="Search units").fill("hc-test-en-ui.service")
-        p2.get_by_role("button", name="Show details of hc-test-en-ui.service").click()
-        panel2 = p2.get_by_role("region", name="Details: hc-test-en-ui.service")
-        panel2.get_by_text("services.files permission").first.wait_for()
-        t2 = panel2.inner_text()
-        record("B19", "without services.files (but with services.logs): no unit-file button, reason shown",
-               panel2.get_by_role("button", name="Show unit file").count() == 0 and "separate from service logs" in t2, ui=t2[-240:])
-        # Identifier-bearing GETs require the session CSRF token. A bare fetch is
-        # 403 for both routes (HC-1). Contents stays 403 without services.files.
-        codes = p2.evaluate("""
-          fetch('/api/v1/auth/session').then(r => r.json()).then(s => {
-            const headers = {'X-CSRF-Token': s.csrf_token};
-            return Promise.all([
-              '/api/v1/services/units/hc-test-en-ui.service/contents',
-              '/api/v1/services/units/homelab-control.service/logs?lines=5'
-            ].map(u => fetch(u, {headers}).then(r => r.status)));
-          })
-        """)
-        audit_n = dx("journalctl -u homelab-control.service --no-pager -o cat | grep -c 'services.unit.contents.read' || true")
-        record("B20", "API: contents 403 without services.files, logs 200 with services.logs", codes == [403, 200], ui=str(codes),
-               observer=f"contents-read audit lines in the API journal: {audit_n}")
+        alert = p2.get_by_role("alert")
+        alert.wait_for()
+        record("B19", "non-administrator system account cannot sign in", "administrator account" in alert.inner_text(), ui=alert.inner_text())
         ctx2.close()
 
         # B17: disable the module on the host; the page says so and nav hides it.

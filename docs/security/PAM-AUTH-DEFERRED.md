@@ -1,6 +1,11 @@
 # PAM authentication — explicitly deferred (not in M1)
 
-**Status:** Deferred by owner decision (2026-10-16). M1 ships **local Homelab Control accounts only**.
+**Superseded 2026-12-21 by [ADR 0018](../adr/0018-system-account-login.md):** sign-in now uses system
+accounts. The broker checks passwords with the distribution's PAM helper `unix_chkpwd` (op
+`auth.verify`); PAM stacks and 2FA modules are still not consulted. ADR 0018 adapts the acceptance tests
+below. This page is kept as history.
+
+**Former status:** Deferred by owner decision (2026-10-16). M1 ships **local Homelab Control accounts only**.
 ADR 0002 Option C (PAM via the broker) remains the intended design, but it is not implemented, not
 enabled and not tested.
 

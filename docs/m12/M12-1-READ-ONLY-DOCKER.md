@@ -15,8 +15,7 @@ Nothing in M12-1 changes Docker or the filesystem.
 | `GET /api/v1/docker/endpoints/{id}/inventory` | `docker.read` | Compose projects with owner and evidence, containers, images, volumes, networks |
 | `GET /api/v1/docker/onboarding/detect` | `docker.read` | Installed components, daemons, existing projects, suggested presets |
 
-`docker.read` is not a default scope. Grant it with `hlctl user add ... --scopes docker.read,...` for new accounts,
-or by adding it to an account in `users.json`.
+Every signed-in administrator holds `docker.read` (ADR 0018: sign-in with a sudo system account).
 
 ## Turning it on
 

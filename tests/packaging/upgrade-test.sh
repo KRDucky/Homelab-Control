@@ -34,9 +34,14 @@ echo "== install v0.1.0-dev.1"
 apt-get install -y "$old" >/tmp/upg-old.log 2>&1 || dpkg -i "$old" >>/tmp/upg-old.log 2>&1
 check "old version installed" 0.1.0-dev.1 "$(hc-api -version)"
 pw="upg-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+# The old release signs in with its own users file; since ADR 0018 the new
+# one uses the system account of the same name and password.
 printf '%s\n' "$pw" | hlctl user add --file /etc/homelab-control/users.json --username admin >/dev/null
 chown homelab-control:homelab-control /etc/homelab-control/users.json
-sed -i "s|^HC_API_ARGS=.*|HC_API_ARGS=-listen 127.0.0.1:9180 -dev-insecure-http|" /etc/homelab-control/hc-api.env
+HC_SMOKE_PW="$pw" "$(cd "$(dirname "$0")" && pwd)/../systemd/smoke-user.sh"
+# -users-file as an earlier administrator might have set it: after the
+# upgrade (ADR 0018) it must be ignored with a warning, not stop hc-api.
+sed -i "s|^HC_API_ARGS=.*|HC_API_ARGS=-listen 127.0.0.1:9180 -dev-insecure-http -users-file /etc/homelab-control/users.json|" /etc/homelab-control/hc-api.env
 systemctl daemon-reload
 systemctl enable --now homelab-control-broker.socket homelab-control.service >/dev/null 2>&1
 wait_api
@@ -69,35 +74,31 @@ else
   check "new packaged hc-api.env offered as hc-api.env.dpkg-dist" "$(shipped_env "$new")" "$(sha256sum /etc/homelab-control/hc-api.env.dpkg-dist 2>/dev/null | cut -d' ' -f1)"
 fi
 systemctl daemon-reload
+upgraded_at=$(date '+%Y-%m-%d %H:%M:%S')
 systemctl restart homelab-control-broker.socket homelab-control.service
 wait_api
 check "service active after upgrade" active "$(systemctl is-active homelab-control.service)"
+check "removed -users-file flag ignored with a warning" 1 "$(journalctl -u homelab-control.service --since "$upgraded_at" -o cat --no-pager | grep -c -- '-users-file is ignored' | awk '{print ($1>0)}')"
 check "state directory 0700 homelab-control" "700 homelab-control" "$(stat -c '%a %U' /var/lib/homelab-control)"
 check "state database 0600 homelab-control" "600 homelab-control" "$(stat -c '%a %U' /var/lib/homelab-control/state.db)"
-check "users file unchanged by the upgrade" "$users_before" "$(sha256sum /etc/homelab-control/users.json | cut -d' ' -f1)"
+check "old users file left in place (no longer read)" "$users_before" "$(sha256sum /etc/homelab-control/users.json | cut -d' ' -f1)"
 check "previous API audit log kept unchanged" "$old_audit_sum" "$(sha256sum /var/log/homelab-control/audit.jsonl | cut -d' ' -f1)"
 check "previous API audit log still verifies (legacy records)" 0 "$(hlctl audit verify --file /var/log/homelab-control/audit.jsonl >/dev/null 2>&1; echo $?)"
 check "old in-memory session ended (expected: sessions were not persistent before)" 401 "$(code -b "$j1" $b/api/v1/auth/session)"
 j2=$(mktemp)
-check "new: login with the existing account" 200 "$(login "$j2" "$pw")"
-csrf2=$(curl -fsS -b "$j2" "$b/api/v1/auth/session" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')
+check "new: login with the system account" 200 "$(login "$j2" "$pw")"
 caps=$(curl -s -b "$j2" $b/api/v1/capabilities)
-check "D-7: service logs not granted by the upgrade" forbidden "$(python3 -c 'import json,sys; print([c["status"] for c in json.load(sys.stdin)["capabilities"] if c["id"]=="service_logs"][0])' <<<"$caps")"
-check "D-7: audit not granted by the upgrade" forbidden "$(python3 -c 'import json,sys; print([c["status"] for c in json.load(sys.stdin)["capabilities"] if c["id"]=="audit"][0])' <<<"$caps")"
-check "D-7: logs endpoint 403" 403 "$(code -b "$j2" -H "X-CSRF-Token: $csrf2" "$b/api/v1/services/units/ssh.service/logs")"
+# ADR 0018: an administrator holds every scope, so nothing is forbidden.
+check "administrator: no capability forbidden" 0 "$(python3 -c 'import json,sys; print(sum(c["status"]=="forbidden" for c in json.load(sys.stdin)["capabilities"]))' <<<"$caps")"
 check "sessions are now persistent" 1 "$(curl -s -b "$j2" $b/api/v1/auth/sessions | grep -c '"persistent":true' || true)"
 systemctl restart homelab-control.service
 wait_api
 check "new session survives a restart" 200 "$(code -b "$j2" $b/api/v1/auth/session)"
 check "audit trail now in the state database (journal checkpoint)" 1 "$(journalctl -u homelab-control.service -o cat --no-pager | grep -c 'audit checkpoint log=/var/lib/homelab-control/state.db' | awk '{print ($1>0)}')"
 check "API audit chain in the state database verifies" 0 "$(hlctl audit verify --db /var/lib/homelab-control/state.db >/dev/null 2>&1; echo $?)"
-# Explicit grant (D-7) and the new pages' APIs.
-hlctl user scopes --file /etc/homelab-control/users.json --username admin \
-  --scopes system.read,services.read,hardware.read,services.logs,audit.read >/dev/null
-systemctl restart homelab-control.service
-wait_api
+# The new pages' APIs.
 j3=$(mktemp)
-check "login after granting scopes" 200 "$(login "$j3" "$pw")"
+check "login again" 200 "$(login "$j3" "$pw")"
 csrf3=$(curl -fsS -b "$j3" "$b/api/v1/auth/session" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')
 check "audit endpoint with audit.read" 200 "$(code -b "$j3" "$b/api/v1/audit?limit=5")"
 check "logs endpoint with services.logs" 200 "$(code -b "$j3" -H "X-CSRF-Token: $csrf3" "$b/api/v1/services/units/homelab-control.service/logs?lines=5")"

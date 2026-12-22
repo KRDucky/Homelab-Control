@@ -67,11 +67,17 @@ For services they are `services.unit.plan` and `services.unit.apply`, both requi
 ### 3. Step-up authentication (D-3)
 - `POST /api/v1/auth/step-up {password}` re-verifies the session user's password with the existing
   PBKDF2 store. Failures count toward the login throttle; the request needs Origin + CSRF.
+  *Amended 2026-12-21 (ADR 0018): this is the "sudo password" prompt. The password is the system
+  account's own and is checked by the broker op `auth.verify` (`unix_chkpwd`), which also requires the
+  account to still be a sudo administrator.*
 - The re-entry is valid for **5 minutes** for that session only (keyed by session key and bound to
   the username). It is cleared on logout, on revocation of the session and when the account is
   disabled; it lives in memory, so an `hc-api` restart clears it too.
 - The password never leaves `hc-api`. The broker receives only `step_up_at` (Unix seconds) in the
   actor and requires it to be within the window for the `disruptive` and `destructive` classes.
+  *Amended 2026-12-21 (ADR 0018): the password goes to the broker's `auth.verify` only (one
+  peer-authenticated local socket, then `unix_chkpwd` stdin), never to a write op, log or audit
+  record. Write ops still receive only `step_up_at`.*
 - Stop and restart are always `disruptive`. Start is `reversible` unless the unit (or a unit the
   start pulls in) conflicts with other non-target units, which systemd would stop; then it is
   `disruptive` and needs step-up as well. The confirmation dialog alone never replaces step-up.

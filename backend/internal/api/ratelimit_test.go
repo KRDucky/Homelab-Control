@@ -14,6 +14,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/hostinfo"
 	"homelab-control/backend/internal/ratelimit"
 )
@@ -59,9 +60,9 @@ func TestRateLimitIndependentUsers(t *testing.T) {
 	}
 
 	// A second account with the same scope is independent of the first.
-	pw, _ := auth.HashPassword("other-password-123", auth.MinIterations)
-	h.users.Users = append(h.users.Users, auth.User{Username: "other", PasswordHash: pw, Scopes: []string{auth.ScopeSystemRead}})
-	h.srv.users = auth.NewStore(h.users)
+	pw := "other-password-123"
+	h.users.Users = append(h.users.Users, authtest.User{Username: "other", Password: pw, Scopes: []string{auth.ScopeSystemRead}})
+	h.srv.users = authtest.New(h.users)
 	if rr := h.login("other", "other-password-123"); rr.Code != http.StatusOK {
 		t.Fatalf("login other: %d %s", rr.Code, rr.Body)
 	}
@@ -191,7 +192,7 @@ func TestRateLimitConfig(t *testing.T) {
 	}
 	// Custom values are honored; non-positive values fall back to defaults.
 	var buf bytes.Buffer
-	users := auth.NewStore(&auth.UsersFile{Version: 1})
+	users := authtest.New(&authtest.Users{})
 	col := &hostinfo.Collector{}
 	custom := New(Config{RateLimitBurst: 7, RateLimitRefill: 3 * time.Second}, users, audit.New(&buf), col, nil)
 	if custom.userLimit.Burst != 7 || custom.userLimit.Refill != 3*time.Second {
@@ -203,37 +204,21 @@ func TestRateLimitConfig(t *testing.T) {
 	}
 }
 
-func TestPreauthCapsOIDCLoginFailure(t *testing.T) {
+func TestPreauthCapsNamedLoginFailure(t *testing.T) {
 	h := newHarness(t)
-	req := httptest.NewRequest("GET", "http://hc.test/x", nil)
-	// First failed OIDC login is recorded; the rest within the window are
-	// suppressed even though the bound username is nonempty.
+	req := httptest.NewRequest("POST", "http://hc.test/x", nil)
+	// First failed login is recorded; the rest within the window are
+	// suppressed even though the username is nonempty.
 	for i := 0; i < 6; i++ {
-		if err := h.srv.auditLog("auth.oidc.login", "bounduser", req, "failure", "bound account unavailable"); err != nil {
+		if err := h.srv.auditLog("auth.login", "someuser", req, "failure", "password"); err != nil {
 			t.Fatal(err)
 		}
 	}
 	raw := h.audit.String()
-	if n := strings.Count(raw, `"event":"auth.oidc.login"`); n > 1 {
-		t.Fatalf("auth.oidc.login events = %d, want <= 1: %s", n, raw)
+	if n := strings.Count(raw, `"event":"auth.login"`); n > 1 {
+		t.Fatalf("auth.login events = %d, want <= 1: %s", n, raw)
 	}
 	if !strings.Contains(raw, "audit.suppressed") {
 		t.Fatalf("missing suppressed summary: %s", raw)
-	}
-}
-
-func TestOIDCConcurrencyGuardSaturatesStart(t *testing.T) {
-	s := newSSO(t)
-	s.srv.oidcSem = make(chan struct{}, 1)
-	s.srv.oidcSem <- struct{}{}
-	rr := s.get("/api/v1/auth/oidc/start")
-	if rr.Code != http.StatusSeeOther {
-		t.Fatalf("code %d", rr.Code)
-	}
-	if !strings.Contains(rr.Header().Get("Location"), "sso_failed") {
-		t.Fatalf("location: %s", rr.Header().Get("Location"))
-	}
-	if rr.Header().Get("Retry-After") == "" {
-		t.Fatal("missing Retry-After header")
 	}
 }

@@ -157,6 +157,45 @@ describe('App', () => {
     expect(await screen.findByLabelText('Username')).toBeTruthy();
   });
 
+  it('tells an unchecked password and an expired password apart from a wrong one', async () => {
+    for (const [status, error, text] of [
+      [503, 'auth_unavailable', /could not be checked right now/],
+      [503, 'service_busy', /could not be checked right now/],
+      [401, 'password_expired', /account has expired, or the password must be changed/],
+    ] as const) {
+      mockFetch({
+        'GET /api/v1/auth/session': { status: 401, body: {} },
+        'POST /api/v1/auth/login': { status, body: { error, message: 'x' } },
+      });
+      const { unmount } = render(<App />);
+      fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'admin' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'a-long-password' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+      expect(await screen.findByText(text)).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it('warns while signed in as root (ADR 0018) and not otherwise', async () => {
+    mockFetch({
+      'GET /api/v1/auth/session': {
+        status: 200,
+        body: {
+          username: 'root',
+          scopes: ['system.read'],
+          csrf_token: 't',
+          version: '0.1.0',
+          root_account: true,
+        },
+      },
+      'GET /api/v1/host/overview': { status: 200, body: fixture },
+      'GET /api/v1/capabilities': { status: 200, body: allCaps },
+    });
+    render(<App />);
+    expect(await screen.findByText('fixture-host')).toBeTruthy();
+    expect(screen.getByText(/You are signed in as root\. This is not recommended/)).toBeTruthy();
+  });
+
   it('logs in, renders the overview and labels unavailable sections', async () => {
     mockFetch({
       'GET /api/v1/auth/session': { status: 401, body: { error: 'unauthenticated', message: 'x' } },
@@ -176,6 +215,7 @@ describe('App', () => {
     expect(await screen.findByRole('heading', { name: 'fixture-host' })).toBeTruthy();
     expect(screen.getByText('Unavailable')).toBeTruthy();
     expect(screen.getByText('network filesystem not probed')).toBeTruthy();
+    expect(screen.queryByText(/You are signed in as root/)).toBeNull();
   });
 
   it('explains bad credentials without saying which field was wrong', async () => {
@@ -187,28 +227,15 @@ describe('App', () => {
     fireEvent.change(await screen.findByLabelText('Username'), { target: { value: 'admin' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/don’t match an account/);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/don’t match an administrator account/);
   });
 
-  it('offers single sign-on as a plain link only when the server enables it', async () => {
-    mockFetch({
-      'GET /api/v1/auth/session': { status: 401, body: {} },
-      'GET /api/v1/auth/oidc': { status: 200, body: { enabled: true } },
-    });
-    render(<App />);
-    const link = await screen.findByRole('link', { name: 'Sign in with single sign-on' });
-    expect(link.getAttribute('href')).toBe('/api/v1/auth/oidc/start');
-    expect(screen.getByLabelText('Password')).toBeTruthy(); // local login stays available
-  });
-
-  it('hides single sign-on when it is not configured', async () => {
-    mockFetch({
-      'GET /api/v1/auth/session': { status: 401, body: {} },
-      'GET /api/v1/auth/oidc': { status: 200, body: { enabled: false } },
-    });
+  it('has no single sign-on (ADR 0018: system accounts only)', async () => {
+    mockFetch({ 'GET /api/v1/auth/session': { status: 401, body: {} } });
     render(<App />);
     await screen.findByLabelText('Username');
-    expect(screen.queryByRole('link', { name: 'Sign in with single sign-on' })).toBeNull();
+    expect(screen.queryByRole('link', { name: /single sign-on/i })).toBeNull();
+    expect(screen.getByText(/allowed to use sudo/)).toBeTruthy();
   });
 
   it('sends the CSRF token on sign-out', async () => {

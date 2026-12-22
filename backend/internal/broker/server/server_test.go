@@ -730,3 +730,28 @@ func TestFullAllocationPinsGlobalBudget(t *testing.T) {
 		}
 	}
 }
+
+// A non-write root op that declares RootTemplates (auth.verify) gets its own
+// restricted handle, never the broker's full one (third review 2).
+func TestDeclaredRootTemplatesGetARestrictedHandle(t *testing.T) {
+	f := start(t)
+	full := new(runner.Runner).RootExec()
+	f.srv.RootExec = full
+	var got *runner.Root
+	var refused error
+	f.srv.registry = map[string]ops.Op{
+		"t.declared": {Name: "t.declared", Privilege: types.PrivRootExec, Timeout: time.Second, Admission: ops.AdmissionControlPlan,
+			RootTemplates: []runner.RootTemplate{runner.RootUnixChkpwdVerify},
+			Handle: func(ctx context.Context, env *ops.Env, _ json.RawMessage) (any, error) {
+				got = env.RootExec
+				_, refused = env.RootExec.Run(ctx, runner.RootUnixChkpwdExpiry, "alice")
+				return map[string]bool{"ok": true}, nil
+			}},
+	}
+	if _, err := call(t, f, "t.declared"); err != nil {
+		t.Fatal(err)
+	}
+	if got == nil || got == full || !errors.Is(refused, runner.ErrNotAllowed) {
+		t.Fatalf("handle %p (full %p), undeclared template: %v", got, full, refused)
+	}
+}

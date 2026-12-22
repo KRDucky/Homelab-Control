@@ -4,8 +4,11 @@
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Starts a throwaway hc-api (unprivileged, loopback, dev HTTP) with a fresh
-# users file and runs the live HTTP security checks plus the browser e2e test.
+# Starts a throwaway hc-api (unprivileged, loopback, dev HTTP) and runs the
+# live HTTP security checks plus the browser e2e test. Sign-in uses system
+# accounts (ADR 0018); here a test-only stand-in broker (fake_broker.py)
+# answers auth.verify and -dev-etc-dir points the administrator re-check at
+# fixture passwd/group files, since the real broker needs root.
 # Must run as a non-root user. State lives in a temp dir that is removed on exit.
 #
 # Env: HC_E2E_ARTIFACTS (screenshot dir)
@@ -18,12 +21,19 @@ port=${HC_PORT:-9180}
 base=http://127.0.0.1:$port
 pw="e2e-$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 export HC_E2E_PASSWORD=$pw HC_E2E_URL=$base
-cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; rm -rf "$state"; }
+cleanup() { [ -n "${pid:-}" ] && kill "$pid" 2>/dev/null; [ -n "${bpid:-}" ] && kill "$bpid" 2>/dev/null; rm -rf "$state"; }
 trap cleanup EXIT
 
-printf '%s\n' "$pw" | "$bin/hlctl" user add --file "$state/users.json" --username admin >/dev/null
-printf 'noscope-password-123\n' | "$bin/hlctl" user add --file "$state/users.json" --username auditor --scopes "" >/dev/null
-"$bin/hc-api" -listen "127.0.0.1:$port" -dev-insecure-http -users-file "$state/users.json" \
+# Fixture accounts: admin is in the sudo group; auditor has a correct
+# password but is not an administrator, so it can never sign in.
+mkdir -m 0700 "$state/etc"
+printf 'root:x:0:0:root:/root:/bin/bash\nadmin:x:1000:1000::/home/admin:/bin/bash\nauditor:x:1001:1001::/home/auditor:/bin/bash\n' >"$state/etc/passwd"
+printf 'sudo:x:27:admin\nadmin:x:1000:\nauditor:x:1001:\n' >"$state/etc/group"
+printf '{"admins":{"admin":"%s"},"others":{"auditor":"noscope-password-123"}}\n' "$pw" >"$state/accounts.json"
+python3 -I "$root/tests/integration/fake_broker.py" "$state/broker.sock" "$state/accounts.json" &
+bpid=$!
+for _ in $(seq 50); do [ -S "$state/broker.sock" ] && break; sleep 0.1; done
+"$bin/hc-api" -listen "127.0.0.1:$port" -dev-insecure-http -broker-socket "$state/broker.sock" -dev-etc-dir "$state/etc" \
   -state-db "$state/state.db" >"$state/server.log" 2>&1 &
 pid=$!
 for _ in $(seq 50); do curl -fsS "$base/api/v1/health" >/dev/null 2>&1 && break; sleep 0.1; done
@@ -47,16 +57,20 @@ check "unknown API route"                404 "$(code -b "$jar" "$base/api/v1/sys
 check "logout with CSRF token"           204 "$(code -b "$jar" -X POST -H "Origin: $base" -H "X-CSRF-Token: $csrf" "$base/api/v1/auth/logout")"
 check "session dead after logout"        401 "$(code -b "$jar" "$base/api/v1/host/overview")"
 rm -f "$jar"
-curl -s -o /dev/null -c "$jar" -H "Origin: $base" -H 'Content-Type: application/json' -d '{"username":"auditor","password":"noscope-password-123"}' "$base/api/v1/auth/login"
-check "account without system.read gets 403" 403 "$(code -b "$jar" "$base/api/v1/host/overview")"
-acsrf=$(curl -s -b "$jar" "$base/api/v1/auth/session" | sed -n 's/.*"csrf_token":"\([^"]*\)".*/\1/p')
-# M2-2 write routes: scope, CSRF and Origin are enforced before anything reaches the broker.
-check "service plan without services.operate" 403 "$(code -b "$jar" -H "Origin: $base" -H "X-CSRF-Token: $acsrf" -H 'Content-Type: application/json' -d '{"action":"start"}' "$base/api/v1/services/units/demo.service/plan")"
-check "service apply without services.operate" 403 "$(code -b "$jar" -H "Origin: $base" -H "X-CSRF-Token: $acsrf" -H 'Content-Type: application/json' -d '{"action":"stop","token":"x"}' "$base/api/v1/services/units/demo.service/apply")"
-check "step-up without CSRF token"       403 "$(code -b "$jar" -H "Origin: $base" -H 'Content-Type: application/json' -d '{"password":"noscope-password-123"}' "$base/api/v1/auth/step-up")"
-check "step-up from foreign Origin"      403 "$(code -b "$jar" -H 'Origin: http://evil.example' -H "X-CSRF-Token: $acsrf" -H 'Content-Type: application/json' -d '{"password":"noscope-password-123"}' "$base/api/v1/auth/step-up")"
+# ADR 0018: only administrators (sudo group) sign in, even with the right password.
+check "non-administrator cannot sign in" 401 "$(code -H "Origin: $base" -H 'Content-Type: application/json' -d '{"username":"auditor","password":"noscope-password-123"}' "$base/api/v1/auth/login")"
+check "root (not enabled) refused"           401 "$(code -H "Origin: $base" -H 'Content-Type: application/json' -d '{"username":"root","password":"x"}' "$base/api/v1/auth/login")"
+acsrf=$(curl -s -c "$jar" -H "Origin: $base" -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$pw\"}" "$base/api/v1/auth/login" | sed -n 's/.*"csrf_token":"\([^"]*\)".*/\1/p')
+# The sudo password prompt (step-up): CSRF and Origin first, then the broker check.
+check "step-up without CSRF token"       403 "$(code -b "$jar" -H "Origin: $base" -H 'Content-Type: application/json' -d "{\"password\":\"$pw\"}" "$base/api/v1/auth/step-up")"
+check "step-up from foreign Origin"      403 "$(code -b "$jar" -H 'Origin: http://evil.example' -H "X-CSRF-Token: $acsrf" -H 'Content-Type: application/json' -d "{\"password\":\"$pw\"}" "$base/api/v1/auth/step-up")"
 check "step-up with wrong password"      403 "$(code -b "$jar" -H "Origin: $base" -H "X-CSRF-Token: $acsrf" -H 'Content-Type: application/json' -d '{"password":"wrong"}' "$base/api/v1/auth/step-up")"
-check "step-up with the right password"  200 "$(code -b "$jar" -H "Origin: $base" -H "X-CSRF-Token: $acsrf" -H 'Content-Type: application/json' -d '{"password":"noscope-password-123"}' "$base/api/v1/auth/step-up")"
+check "step-up with the right password"  200 "$(code -b "$jar" -H "Origin: $base" -H "X-CSRF-Token: $acsrf" -H 'Content-Type: application/json' -d "{\"password\":\"$pw\"}" "$base/api/v1/auth/step-up")"
+# Removing the account from the sudo group ends the session within the 10 s re-check.
+printf 'sudo:x:27:\nadmin:x:1000:\nauditor:x:1001:\n' >"$state/etc/group"
+sleep 11
+check "session ends when sudo is removed" 401 "$(code -b "$jar" "$base/api/v1/host/overview")"
+printf 'sudo:x:27:admin\nadmin:x:1000:\nauditor:x:1001:\n' >"$state/etc/group"
 "$bin/hlctl" audit export --db "$state/state.db" >"$state/audit.jsonl"
 check "audit trail has no secrets"       0 "$(grep -c -e "$pw" -e "$csrf" "$state/audit.jsonl" || true)"
 check "state database mode 0600"         600 "$(stat -c %a "$state/state.db")"

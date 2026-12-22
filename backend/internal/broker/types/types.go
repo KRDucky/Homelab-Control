@@ -548,3 +548,10 @@ type HostSettingsOutcome struct {
 	StartedAt   time.Time             `json:"started_at"`
 	FinishedAt  time.Time             `json:"finished_at"`
 }
+
+// AuthVerifyResult is the answer of auth.verify (ADR 0018). Reason is a
+// refusal class for the audit log ("" when accepted).
+type AuthVerifyResult struct {
+	Accepted bool   `json:"accepted"`
+	Reason   string `json:"reason,omitempty"`
+}

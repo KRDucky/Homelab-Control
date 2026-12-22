@@ -85,7 +85,9 @@ check "only hashed session ids stored" 0 "$(grep -c "$HC_SID" "$sdb" "$sdb-wal" 
 acp=$(journalctl -u homelab-control.service -o cat --no-pager | grep 'audit checkpoint' | tail -1 | sed -E 's/.* seq=([0-9]+) hash=([0-9a-f]{64}).*/\1:\2/')
 check "API audit chain + journal checkpoint verify" 0 "$(hlctl audit verify --db "$sdb" --checkpoint "$acp" >/tmp/av2.txt 2>&1; echo $?)"
 sed 's/^/   /' /tmp/av2.txt
-check "audit endpoint without audit.read is 403" 403 "$(getc /api/v1/audit)"
+# ADR 0018: every account that can sign in is an administrator and holds
+# audit.read (scope denials are covered by the Go API tests).
+check "administrator can read the audit trail" 200 "$(getc /api/v1/audit)"
 # Tamper on copies (the live logs stay untouched).
 tmpd=$(mktemp -d)
 head -n -1 "$bal" >"$tmpd/trunc.jsonl"

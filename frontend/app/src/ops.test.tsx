@@ -240,7 +240,7 @@ describe('service operations', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop demo.service' }));
     expect(await within(dialog).findByRole('alert')).toBeTruthy();
     expect(posted('POST /api/v1/services/units/demo.service/apply')).toHaveLength(0);
-    fireEvent.change(within(dialog).getByLabelText(/Re-enter your password/), { target: { value: 'pw-1' } });
+    fireEvent.change(within(dialog).getByLabelText(/Your sudo password/), { target: { value: 'pw-1' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Stop demo.service' }));
     await within(dialog).findByText('Done');
     expect(within(dialog).getByText('inactive (dead)')).toBeTruthy();
@@ -292,7 +292,7 @@ describe('service operations', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Start idle.service' }));
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText('Reversible');
-    expect(within(dialog).queryByLabelText(/Re-enter your password/)).toBeNull();
+    expect(within(dialog).queryByLabelText(/Your sudo password/)).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Start idle.service' }));
     // A failed start is shown as failed, with the observed state — never as success.
     await within(dialog).findByText('Failed');
@@ -368,7 +368,7 @@ describe('service operations', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Restart demo.service' }));
     const dialog = await screen.findByRole('dialog');
-    await within(dialog).findByText('Your password was confirmed in the last five minutes.');
+    await within(dialog).findByText('Your sudo password was confirmed in the last five minutes.');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restart demo.service' }));
     await within(dialog).findByText(/The unit changed since you reviewed it/);
     expect(within(dialog).getByText(/Nothing was changed/)).toBeTruthy();
@@ -454,14 +454,14 @@ describe('service operations', () => {
     const trigger = await screen.findByRole('button', { name: 'Stop demo.service' });
     fireEvent.click(trigger);
     const dialog = await screen.findByRole('dialog');
-    await within(dialog).findByLabelText(/Re-enter your password/);
+    await within(dialog).findByLabelText(/Your sudo password/);
     const buttons = within(dialog).getAllByRole('button');
     const last = buttons[buttons.length - 1] as HTMLElement;
     last.focus();
     fireEvent.keyDown(last, { key: 'Tab' });
     // Tab from the last control wraps to the first one (the password field).
     expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(document.activeElement).toBe(within(dialog).getByLabelText(/Re-enter your password/));
+    expect(document.activeElement).toBe(within(dialog).getByLabelText(/Your sudo password/));
     fireEvent.keyDown(document.activeElement as Element, { key: 'Tab', shiftKey: true });
     expect(document.activeElement).toBe(last);
     // The page behind the dialog is not reachable (jsdom has no #root inert here,
@@ -482,7 +482,7 @@ describe('service operations', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Stop demo.service' }));
     const dialog = await screen.findByRole('dialog');
-    await within(dialog).findByLabelText(/Re-enter your password/);
+    await within(dialog).findByLabelText(/Your sudo password/);
     const res = await axe.run(dialog, { rules: { 'color-contrast': { enabled: false } } });
     expect(res.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });

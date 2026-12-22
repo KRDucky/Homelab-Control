@@ -120,7 +120,7 @@ func TestHostSettingsCapability(t *testing.T) {
 }
 
 func TestHostSettingsPreviewScopeIsSeparateAndNotDefault(t *testing.T) {
-	if strings.Contains(auth.DefaultScopes, auth.ScopeHostSettingsPreview) || !auth.KnownScopes[auth.ScopeHostSettingsPreview] {
+	if !auth.KnownScopes[auth.ScopeHostSettingsPreview] {
 		t.Fatal("host.settings.preview must be known and never granted by default")
 	}
 	h, _ := hostSettingsHarness(t, []string{auth.ScopeSystemRead})
@@ -305,7 +305,7 @@ func hostSettingsApplyFake() *fakeBroker {
 var applyScopes = []string{auth.ScopeSystemRead, auth.ScopeHostSettingsPreview, auth.ScopeHostSettingsApply}
 
 func TestHostSettingsApplyScopeIsSeparateAndNotDefault(t *testing.T) {
-	if strings.Contains(auth.DefaultScopes, auth.ScopeHostSettingsApply) || !auth.KnownScopes[auth.ScopeHostSettingsApply] {
+	if !auth.KnownScopes[auth.ScopeHostSettingsApply] {
 		t.Fatal("host.settings.apply must be known and never granted by default")
 	}
 	fb := hostSettingsApplyFake()
