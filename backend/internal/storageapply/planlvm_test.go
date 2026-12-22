@@ -31,6 +31,7 @@ type lvmHost struct {
 	segtype     string // lvs segtype override
 	calls       [][]string
 	created     map[string]bool
+	onRun       func(argv []string) // called for each recorded write command
 }
 
 func lvmDiskID(i int) string { return fmt.Sprintf("/dev/disk/by-id/wwn-0x5000c5000000%04x", i) }
@@ -80,6 +81,9 @@ func (h *lvmHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duratio
 	}
 	if argv[1] != "vgs" && argv[1] != "pvs" && argv[1] != "lvs" && argv[1] != "lvmconfig" {
 		h.calls = append(h.calls, argv)
+		if h.onRun != nil {
+			h.onRun(argv)
+		}
 	}
 	if argv[1] == h.failAt {
 		return 5, nil, nil
@@ -428,6 +432,36 @@ func TestLVMGrammar(t *testing.T) {
 	for _, n := range []string{"", "Tank", "1vg", "a-b", "x_rmeta", "mycache", "pvmove1", strings.Repeat("a", 32), "a b"} {
 		if ValidLVMName(n) {
 			t.Errorf("accepted name %q", n)
+		}
+	}
+}
+
+// Council S2-pin finding 2, carried to LVM create: the volume reads back, but
+// a disk that kept its device number no longer reports the reviewed identity
+// as its own. The result is uncertain, never succeeded.
+func TestLVMIsUncertainWhenADiskIdentityChanged(t *testing.T) {
+	for name, change := range map[string]func(DeviceFact) DeviceFact{
+		"identity gone": func(f DeviceFact) DeviceFact {
+			f.Identities = []string{identityKey("wwn", "naa.5000c500deadbe99")}
+			return f
+		},
+		"now shared": func(f DeviceFact) DeviceFact {
+			f.Shared = map[string]string{f.Identities[0]: "sdz"}
+			return f
+		},
+	} {
+		h := newLVMHost(5, 2*gib)
+		stubRdevs(t, h)
+		h.onRun = func(argv []string) {
+			if argv[1] == "lvcreate" {
+				id := lvmDiskID(3)
+				h.facts[id] = change(h.facts[id])
+			}
+		}
+		out := lvmApply(t, h, lvmReq(5, "raid6"))
+		if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, lvmDiskID(3)) ||
+			!strings.Contains(out.Message, "no longer reports the reviewed identity") {
+			t.Fatalf("%s: %+v", name, out)
 		}
 	}
 }

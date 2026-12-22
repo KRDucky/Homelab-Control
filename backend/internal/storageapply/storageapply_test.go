@@ -772,3 +772,57 @@ func TestMountBusyFindsBtrfsBySource(t *testing.T) {
 		t.Errorf("source %q", got)
 	}
 }
+
+// Council S2-pin finding 2: exit 0 with the same device number is a success
+// only while the disk still reports the reviewed identity and no other disk
+// reports it. Otherwise the result is uncertain, for GPT and ext4 alike.
+func TestApplyIsUncertainWhenTheIdentityChanged(t *testing.T) {
+	key := identityKey("wwn", testWWN)
+	for name, after := range map[string]DeviceFact{
+		"identity gone": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", "0x5000c500deadbe99")}},
+		"no identities": {BlockDevice: true, Rdev: "254:0"},
+		"now shared":    {BlockDevice: true, Rdev: "254:0", Identities: []string{key}, Shared: map[string]string{key: "sdz"}},
+	} {
+		for _, req := range []Request{gptReq(), mkfsReq()} {
+			after := after
+			h := &FakeHost{Facts: func(n int) DeviceFact {
+				if n >= 3 {
+					return after
+				}
+				return ready()
+			}}
+			res := reviewThenApply(t, h, req)
+			if res.Outcome != OutcomeUncertain || len(h.Runs) != 1 || strings.Contains(res.Message, "still matches") ||
+				!strings.Contains(res.Message, "no longer reports the reviewed identity") {
+				t.Fatalf("%s %s: %+v runs=%d", name, req.Kind, res, len(h.Runs))
+			}
+			if res.ExitCode == nil || *res.ExitCode != 0 {
+				t.Fatalf("%s %s: exit %v", name, req.Kind, res.ExitCode)
+			}
+		}
+	}
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{}
+		if res := reviewThenApply(t, h, req); res.Outcome != OutcomeSucceeded {
+			t.Fatalf("unchanged %s: %+v", req.Kind, res)
+		}
+	}
+}
+
+// The S2-pin identity rule covers the XFS and Btrfs formats too.
+func TestXFSAndBtrfsAreUncertainWhenTheIdentityChanged(t *testing.T) {
+	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
+		req := mkfsReq()
+		req.Kind = kind
+		h := &FakeHost{Facts: func(n int) DeviceFact {
+			if n >= 3 {
+				return DeviceFact{BlockDevice: true, Rdev: "254:0"}
+			}
+			return ready()
+		}}
+		res := reviewThenApply(t, h, req)
+		if res.Outcome != OutcomeUncertain || len(h.Runs) != 1 || !strings.Contains(res.Message, "no longer reports the reviewed identity") {
+			t.Fatalf("%s: %+v runs=%d", kind, res, len(h.Runs))
+		}
+	}
+}

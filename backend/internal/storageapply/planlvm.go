@@ -42,6 +42,7 @@ type lvmDisk struct {
 	byID, rdev string
 	related    []string
 	pe         uint64
+	key        string // identityKey of the reviewed identity, checked again after the write
 }
 
 type lvmPlan struct {
@@ -114,7 +115,8 @@ func vetLVMDisk(host Host, kind string, d Device) (lvmDisk, storagecap.DeviceRef
 	if size <= lvmPEStart+2*LVMExtent {
 		return lvmDisk{}, ref, refuse(CodePolicy, d.ByID+" is too small for a physical volume")
 	}
-	return lvmDisk{byID: d.ByID, rdev: fact.Rdev, related: fact.Related, pe: (size - lvmPEStart) / LVMExtent}, ref, nil
+	return lvmDisk{byID: d.ByID, rdev: fact.Rdev, related: fact.Related, pe: (size - lvmPEStart) / LVMExtent,
+		key: identityKey(string(ref.Kind), ref.Value)}, ref, nil
 }
 
 func reviewLVM(host Host, req Request) (plan, error) {
@@ -398,6 +400,11 @@ func applyLVM(ctx context.Context, host Host, p plan) Result {
 		return stop(fmt.Errorf("the logical volume does not read back as reviewed: %v", err))
 	}
 	out.Facts.LVM.LVUUID = uuid
+	for _, d := range disks {
+		if err := stillOurs(host, d); err != nil {
+			return finish(OutcomeUncertain, "the volume group and logical volume read back, but "+err.Error()+", so the result is not verified. Nothing further was run.")
+		}
+	}
 	msg := fmt.Sprintf("Volume group %s and %s logical volume %s (%d disks, %d bytes) were created and read back.",
 		l.vg, l.profile, l.lv, len(l.disks), l.extents*LVMExtent)
 	if l.cache != nil {
@@ -424,6 +431,20 @@ func addToDevicesFile(host Host, run func([]string, time.Duration) error, l *lvm
 	}
 	if l.cache != nil {
 		return run(addDevArgv(l.cache.byID), LVMReadTimeout)
+	}
+	return nil
+}
+
+// stillOurs checks after the write that the disk is the reviewed one: the
+// same device number, and it still reports the reviewed identity itself
+// with no other disk reporting it. Holders are expected now (the new LV).
+func stillOurs(host Host, d lvmDisk) error {
+	after, err := host.Inspect(d.byID)
+	if err != nil || !after.BlockDevice || after.Rdev != d.rdev {
+		return fmt.Errorf("%s could not be read back as the same device", d.byID)
+	}
+	if _, shared := after.Shared[d.key]; shared || !slices.Contains(after.Identities, d.key) {
+		return fmt.Errorf("%s no longer reports the reviewed identity as its own", d.byID)
 	}
 	return nil
 }

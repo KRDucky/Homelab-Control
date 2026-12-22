@@ -62,6 +62,7 @@ type plan struct {
 	related []string // device numbers no other program may have open (Pin)
 	mount   *mountPlan
 	lvm     *lvmPlan
+	key     string // identityKey of the reviewed identity, checked again after the write
 }
 
 // Review re-reads the disk and returns the facts and digest of the action,
@@ -115,7 +116,7 @@ func review(host Host, req Request) (plan, error) {
 	if err != nil {
 		return plan{}, err
 	}
-	p.facts.Rdev, p.related = fact.Rdev, fact.Related
+	p.facts.Rdev, p.related, p.key = fact.Rdev, fact.Related, identityKey(string(dev.Kind), dev.Value)
 	if req.Kind == KindMkfsXFS || req.Kind == KindMkfsBtrfs {
 		found, err := Signatures(func(off int64) ([]byte, error) { return host.Superblock(req.Device.ByID, off) })
 		if err != nil {
@@ -281,6 +282,11 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 
 func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) (string, string) {
 	same := afterErr == nil && after.BlockDevice && after.Rdev == p.facts.Rdev && !after.Mounted && !after.HasHolders
+	// The device number alone does not tie the result to the reviewed disk: a
+	// replaced disk can take the same number. The disk must still report the
+	// reviewed identity, and no other disk may report it.
+	_, shared := after.Shared[p.key]
+	ours := same && slices.Contains(after.Identities, p.key) && !shared
 	switch {
 	case errors.Is(runErr, ErrTimeout):
 		return OutcomeUncertain, p.tool + " did not finish within " + p.timeout.String() + ". The result is not verified. It was not retried."
@@ -290,6 +296,10 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 		return OutcomeUncertain, p.tool + " exited 0, but the device identity could not be read back, so the result is not verified."
 	case !same:
 		return OutcomeUncertain, p.tool + " failed and the device identity could not be read back, so the result is not verified."
+	case !ours && exit == 0:
+		return OutcomeUncertain, p.tool + " exited 0, but the disk no longer reports the reviewed identity as its own, so the result is not verified."
+	case !ours:
+		return OutcomeUncertain, p.tool + " failed and the disk no longer reports the reviewed identity as its own, so the result is not verified."
 	case exit != 0:
 		return OutcomeUncertain, fmt.Sprintf("%s exited with status %d. The disk may already have been written. Nothing further was run.", p.tool, exit)
 	case strings.HasPrefix(p.tool, "mkfs."):
