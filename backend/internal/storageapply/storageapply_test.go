@@ -465,11 +465,10 @@ func TestPartitionHoldersMakeTheDiskBusy(t *testing.T) {
 	writeFile(t, filepath.Join(root, "proc/self/mountinfo"), "")
 	writeFile(t, filepath.Join(root, "proc/swaps"), "Filename Type\n")
 	writeFile(t, filepath.Join(root, "sys/block/vda/vda1/dev"), "8:1\n")
-	for _, r := range []string{"8:0", "8:1"} {
-		for _, sub := range []string{"holders", "slaves"} {
-			if err := os.MkdirAll(filepath.Join(root, "sys/dev/block", r, sub), 0o755); err != nil {
-				t.Fatal(err)
-			}
+	// As on sysfs: a disk has holders and slaves, a partition only holders.
+	for _, p := range []string{"8:0/holders", "8:0/slaves", "8:1/holders"} {
+		if err := os.MkdirAll(filepath.Join(root, "sys/dev/block", p), 0o755); err != nil {
+			t.Fatal(err)
 		}
 	}
 	d := Disks{Root: root}
@@ -576,11 +575,9 @@ func TestPartitionParentDisk(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, r := range []string{"8:0", "8:1", "8:2"} {
-		for _, sub := range []string{"holders", "slaves"} {
-			if err := os.MkdirAll(filepath.Join(root, "sys/dev/block", r, sub), 0o755); err != nil {
-				t.Fatal(err)
-			}
+	for _, p := range []string{"8:0/holders", "8:0/slaves", "8:1/holders", "8:2/holders"} {
+		if err := os.MkdirAll(filepath.Join(root, "sys/dev/block", p), 0o755); err != nil {
+			t.Fatal(err)
 		}
 	}
 	d := Disks{Root: root}
@@ -631,5 +628,16 @@ func TestMkfsDigestBindsPartitionExtent(t *testing.T) {
 	req.Mode, req.Digest = ModeApply, r.Digest
 	if a := Apply(context.Background(), h, req); a.Code != CodeConflict || h.writes() != 0 {
 		t.Fatalf("moved partition: %+v writes %d", a, h.writes())
+	}
+}
+
+// A missing holders directory still fails closed.
+func TestHoldersDirectoryRequired(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "sys/dev/block/8:1/slaves"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Disks{Root: root}).hasHolders("8:1"); RefusalCode(err) != CodeUnavailable {
+		t.Fatalf("missing holders: %v", err)
 	}
 }

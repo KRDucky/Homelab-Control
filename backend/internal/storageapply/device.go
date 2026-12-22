@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -341,9 +342,14 @@ func partitionEntry(disk, entry string) bool {
 	return true
 }
 
+// hasHolders reads holders and slaves. A partition has a holders directory
+// but no slaves directory, so only a missing holders directory is an error.
 func (d Disks) hasHolders(rdev string) (bool, error) {
 	for _, sub := range []string{"holders", "slaves"} {
 		entries, err := os.ReadDir(d.path("/sys/dev/block/" + rdev + "/" + sub))
+		if sub == "slaves" && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
 		if err != nil {
 			return false, unreadable(sub)
 		}
