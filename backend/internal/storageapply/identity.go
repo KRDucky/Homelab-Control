@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"syscall"
 )
 
 // maxDisks bounds the scan for other disks that report the same identity.
@@ -102,7 +103,7 @@ func (d Disks) diskIdentities(disk string) ([]string, error) {
 func (d Disks) otherIdentities(disk string) (map[string]string, error) {
 	entries, err := os.ReadDir(d.path("/sys/block"))
 	if err != nil {
-		return nil, unreadable("the list of disks")
+		return nil, unreadable("list (/sys/block)")
 	}
 	if len(entries) > maxDisks {
 		return nil, refuse(CodePolicy, "too many block devices to check identities")
@@ -136,14 +137,23 @@ func skipDisk(name string) bool {
 }
 
 // optionalText reads a sysfs attribute that a device may not have: a missing
-// file is "", any other failure refuses.
+// file is "", and so is EINVAL, ENXIO or ENODATA, which the kernel returns for
+// an identity attribute of a device that has no such designator (a SCSI disk
+// without a WWN reads device/wwid as EINVAL). Any other failure refuses.
 func (d Disks) optionalText(rel string, limit int64) (string, error) {
 	v, err := readText(d.path(rel), limit)
-	if errors.Is(err, fs.ErrNotExist) {
+	if noDesignator(err) {
 		return "", nil
 	}
 	if err != nil {
-		return "", unreadable("a disk identity")
+		return "", unreadable("identity (" + rel + ")")
 	}
 	return v, nil
+}
+
+// noDesignator reports whether a read error means the device has no such
+// identity attribute, rather than a failure to read one.
+func noDesignator(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.EINVAL) ||
+		errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.ENODATA)
 }

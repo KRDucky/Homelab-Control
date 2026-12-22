@@ -4,9 +4,11 @@
 package storageapply
 
 import (
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -119,5 +121,33 @@ func TestInspectReadsTheDiskIdentityForAPartition(t *testing.T) {
 	others, err := d.otherIdentities("vda")
 	if err != nil || others["serial:HCTESTA01"] != "vdb" {
 		t.Fatalf("a cloned serial on vdb is not seen: %v %v", others, err)
+	}
+}
+
+func TestOptionalTextTreatsNoDesignatorAsNoIdentity(t *testing.T) {
+	// A sysfs attribute that fails to read with EINVAL is not a regular file
+	// we can build in a fixture; check the classification on a directory,
+	// which readText refuses, and on a missing file.
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "sys/block/sda/device/wwid/x"), "")
+	d := Disks{Root: root}
+	if v, err := d.optionalText("/sys/block/sda/serial", 64); v != "" || err != nil {
+		t.Fatalf("missing: %q %v", v, err)
+	}
+	if _, err := d.optionalText("/sys/block/sda/device/wwid", 64); err == nil || !strings.Contains(err.Error(), "identity (/sys/block/sda/device/wwid)") {
+		t.Fatalf("a non-file attribute must refuse: %v", err)
+	}
+}
+
+func TestNoDesignator(t *testing.T) {
+	for _, e := range []syscall.Errno{syscall.ENOENT, syscall.EINVAL, syscall.ENXIO, syscall.ENODATA} {
+		if !noDesignator(&fs.PathError{Op: "open", Path: "/sys/block/sda/device/wwid", Err: e}) {
+			t.Errorf("%v is no designator", e)
+		}
+	}
+	for _, e := range []syscall.Errno{syscall.EIO, syscall.EACCES, syscall.ELOOP} {
+		if noDesignator(&fs.PathError{Op: "open", Path: "/sys/block/sda/device/wwid", Err: e}) {
+			t.Errorf("%v must refuse", e)
+		}
 	}
 }
