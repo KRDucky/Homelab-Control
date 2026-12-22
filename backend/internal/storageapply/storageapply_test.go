@@ -38,8 +38,12 @@ type FakeHost struct {
 	Exit     int
 	RunErr   error
 	ReadBack func() (int, []byte, error)
-	Runs     [][]string
-	Stdins   [][]byte
+	// PinErr refuses the pin; Pins counts pins and Unpinned the closed ones.
+	PinErr error
+	Pins   int
+	Devs   []*os.File
+	Runs   [][]string
+	Stdins [][]byte
 	// Entered is closed when the first write starts; the write then waits
 	// for Release.
 	Entered, Release chan struct{}
@@ -61,11 +65,23 @@ func (h *FakeHost) Inspect(string) (DeviceFact, error) {
 
 func (h *FakeHost) Geometry(string) (uint64, uint64, error) { return 512, diskSize, nil }
 
+func (h *FakeHost) Pin(string, string, []string) (*os.File, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.Pins++
+	if h.PinErr != nil {
+		return nil, h.PinErr
+	}
+	f, err := os.Open(os.DevNull)
+	h.Devs = append(h.Devs, f)
+	return f, err
+}
+
 func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Package: "x", Installed: !h.Missing}}}
 }
 
-func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration) (int, []byte, error) {
+func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration, _ *os.File) (int, []byte, error) {
 	if !ValidArgv(argv) {
 		panic("argv outside the grammar: " + strings.Join(argv, " "))
 	}

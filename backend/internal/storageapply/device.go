@@ -35,6 +35,9 @@ type DeviceFact struct {
 	// in sysfs; Shared maps keys another disk also reports to that disk.
 	Identities []string
 	Shared     map[string]string
+	// Related are the device numbers another program must not have open during
+	// the write: a whole disk's partitions, or a partition's disk.
+	Related []string
 }
 
 // Disks reads devices under Root ("" is the real host; tests use a fixture
@@ -103,7 +106,7 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 	if err != nil {
 		return DeviceFact{}, err
 	}
-	fact := DeviceFact{BlockDevice: true, Mounted: mounted, HasHolders: holders, Member: member, Rdev: rdev}
+	fact := DeviceFact{BlockDevice: true, Mounted: mounted, HasHolders: holders, Member: member, Rdev: rdev, Related: sortedKeys(parts)}
 	// A partition also inherits its disk's state: a whole-disk md member with
 	// metadata at the end, or a disk held by multipath, still shows its
 	// partitions, which have no holder and no label of their own. Sibling
@@ -120,6 +123,7 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 		if err != nil {
 			return DeviceFact{}, unreadable("parent disk")
 		}
+		fact.Related = []string{strings.TrimSpace(prdev)}
 		pm, ph, err := d.busy(strings.TrimSpace(prdev), nil)
 		if err != nil {
 			return DeviceFact{}, err

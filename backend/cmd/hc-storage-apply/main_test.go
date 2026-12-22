@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -26,7 +27,9 @@ func (noHost) Geometry(string) (uint64, uint64, error) { return 512, 8 << 20, ni
 func (noHost) Tooling(kind string) storagecap.Tooling {
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Installed: true}}}
 }
-func (h *noHost) Run(context.Context, []string, []byte, time.Duration) (int, []byte, error) {
+func (h *noHost) Pin(string, string, []string) (*os.File, error) { return os.Open(os.DevNull) }
+
+func (h *noHost) Run(context.Context, []string, []byte, time.Duration, *os.File) (int, []byte, error) {
 	h.ran++
 	return 0, nil, nil
 }
@@ -61,6 +64,11 @@ func TestServeFraming(t *testing.T) {
 // The exec site refuses argv outside the grammar and stdin for commands that
 // take none, before resolving any binary.
 func TestRunRefusesBeforeExec(t *testing.T) {
+	dev, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
 	for _, c := range []struct {
 		argv  []string
 		stdin []byte
@@ -70,8 +78,13 @@ func TestRunRefusesBeforeExec(t *testing.T) {
 		{[]string{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"}, []byte("y\n")},
 		{[]string{"sfdisk", "--json", "--", "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"}, []byte("label: gpt\n")},
 	} {
-		if code, _, err := run(context.Background(), c.argv, c.stdin, time.Second); err == nil || code != -1 || !strings.HasPrefix(err.Error(), "refused") {
+		if code, _, err := run(context.Background(), c.argv, c.stdin, time.Second, dev); err == nil || code != -1 || !strings.HasPrefix(err.Error(), "refused") {
 			t.Errorf("%v: %d %v", c.argv, code, err)
 		}
+	}
+	// C-3-1: a command in the grammar still needs the pinned device.
+	argv := []string{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"}
+	if code, _, err := run(context.Background(), argv, nil, time.Second, nil); err == nil || code != -1 || err.Error() != "refused: no pinned device" {
+		t.Errorf("no pinned device: %d %v", code, err)
 	}
 }

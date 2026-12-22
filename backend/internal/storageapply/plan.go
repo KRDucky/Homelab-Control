@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
 	"time"
@@ -30,9 +31,14 @@ type Host interface {
 	Geometry(rdev string) (sector, bytes uint64, err error)
 	// Tooling reports whether the kind's tool is installed.
 	Tooling(kind string) storagecap.Tooling
-	// Run executes one ValidArgv command with stdin. err is set only when the
-	// command could not be started or did not finish (ErrTimeout).
-	Run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration) (exit int, out []byte, err error)
+	// Pin opens byID for the write and checks it is still rdev and that no
+	// other program has it or one of related open (see Disks.Pin).
+	Pin(byID, rdev string, related []string) (*os.File, error)
+	// Run executes one ValidArgv command with stdin on the pinned device dev,
+	// which the command reaches as /dev/fd/3 in place of the by-id path. err is
+	// set only when the command could not be started or did not finish
+	// (ErrTimeout).
+	Run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration, dev *os.File) (exit int, out []byte, err error)
 }
 
 // Command budgets, independent of the request context.
@@ -51,6 +57,7 @@ type plan struct {
 	digest  string
 	tool    string // the command name in messages
 	timeout time.Duration
+	related []string // device numbers no other program may have open (Pin)
 }
 
 // Review re-reads the disk and returns the facts and digest of the action,
@@ -109,7 +116,7 @@ func review(host Host, req Request) (plan, error) {
 	if other, shared := fact.Shared[key]; shared {
 		return plan{}, refuse(CodePolicy, "another disk ("+other+") reports the same "+string(dev.Kind)+" identity, so the write cannot be tied to one disk")
 	}
-	p.facts.Rdev = fact.Rdev
+	p.facts.Rdev, p.related = fact.Rdev, fact.Related
 	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent}
 	if req.Kind == KindPartitionGPT {
 		sector, size, err := host.Geometry(fact.Rdev)
@@ -202,8 +209,13 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 	if p.digest != req.Digest {
 		return refused(refuse(CodeConflict, "the disk or the layout changed since it was reviewed"))
 	}
+	dev, err := host.Pin(req.Device.ByID, p.facts.Rdev, p.related)
+	if err != nil {
+		return refused(err)
+	}
+	defer dev.Close()
 	started := time.Now().UTC()
-	exit, _, runErr := host.Run(ctx, p.argv, p.stdin, p.timeout)
+	exit, _, runErr := host.Run(ctx, p.argv, p.stdin, p.timeout, dev)
 	after, afterErr := host.Inspect(req.Device.ByID)
 	out := Result{Version: ProtocolVersion, Facts: p.facts, Digest: p.digest, StartedAt: &started}
 	if runErr == nil {
@@ -211,7 +223,7 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 	}
 	out.Outcome, out.Message = classify(p, exit, runErr, after, afterErr)
 	if out.Outcome == OutcomeSucceeded && req.Kind == KindPartitionGPT {
-		if err := readBack(ctx, host, req.Device.ByID, p.rows); err != nil {
+		if err := readBack(ctx, host, req.Device.ByID, p.rows, dev); err != nil {
 			out.Outcome = OutcomeUncertain
 			out.Message = "sfdisk exited 0, but the new partition table could not be confirmed: " + err.Error() + ". No filesystem was formatted. Nothing further was run."
 		} else {
@@ -244,12 +256,12 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 	}
 }
 
-func readBack(ctx context.Context, host Host, byID string, want []partplan.Row) error {
+func readBack(ctx context.Context, host Host, byID string, want []partplan.Row, dev *os.File) error {
 	argv := gptReadArgv(byID)
 	if !ValidArgv(argv) {
 		return errors.New("the read-back is outside the helper's grammar")
 	}
-	exit, out, err := host.Run(ctx, argv, nil, ReadBackTimeout)
+	exit, out, err := host.Run(ctx, argv, nil, ReadBackTimeout, dev)
 	if err != nil {
 		return errors.New("sfdisk --json could not run")
 	}

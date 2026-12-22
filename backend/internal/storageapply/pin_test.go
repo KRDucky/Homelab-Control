@@ -1,0 +1,183 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package storageapply
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const pinByID = "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"
+
+// pinFixture is a tree with the by-id path as a plain file and processes whose
+// open files the rdevs map names. A fixture cannot hold block devices, so the
+// seams read device numbers from the maps.
+type pinFixture struct {
+	root   string
+	rdevs  map[string]string // fixture path → device number
+	target string            // device number the opened by-id file reports
+}
+
+func newPinFixture(t *testing.T) *pinFixture {
+	t.Helper()
+	f := &pinFixture{root: t.TempDir(), rdevs: map[string]string{}, target: "8:0"}
+	if err := os.MkdirAll(filepath.Join(f.root, "dev/disk/by-id"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.root, pinByID), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(f.root, "proc"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldFile, oldPath, oldProbe, oldWait := fileRdev, rdevOf, exclusiveProbe, openerWait
+	t.Cleanup(func() { fileRdev, rdevOf, exclusiveProbe, openerWait = oldFile, oldPath, oldProbe, oldWait })
+	fileRdev = func(*os.File) (string, bool, error) { return f.target, true, nil }
+	rdevOf = func(p string) (string, bool, error) {
+		r, ok := f.rdevs[p]
+		return r, ok, nil
+	}
+	exclusiveProbe = func(*os.File) error { return nil }
+	openerWait = 0
+	return f
+}
+
+// process adds a process with one open file naming rdev.
+func (f *pinFixture) process(t *testing.T, pid, comm, rdev string) string {
+	t.Helper()
+	dir := filepath.Join(f.root, "proc", pid)
+	if err := os.MkdirAll(filepath.Join(dir, "fd"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "comm"), []byte(comm+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fd := filepath.Join(dir, "fd", "3")
+	if err := os.WriteFile(fd, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.rdevs[fd] = rdev
+	return fd
+}
+
+func (f *pinFixture) pin() (*os.File, error) {
+	return Disks{Root: f.root}.Pin(pinByID, "8:0", []string{"8:1", "8:2"})
+}
+
+func TestPinReturnsTheReviewedDevice(t *testing.T) {
+	f := newPinFixture(t)
+	f.process(t, "4100", "sshd", "8:16") // another disk: not ours
+	dev, err := f.pin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev.Close()
+}
+
+func TestPinRefusesAnotherDevice(t *testing.T) {
+	f := newPinFixture(t)
+	f.target = "8:16" // the link now names another disk
+	if _, err := f.pin(); RefusalCode(err) != CodeConflict || !strings.Contains(err.Error(), "names another device") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestPinRefusesAnExclusiveHolder(t *testing.T) {
+	f := newPinFixture(t)
+	exclusiveProbe = func(*os.File) error {
+		return refuse(CodePolicy, "the kernel or another program holds the disk exclusively")
+	}
+	if _, err := f.pin(); RefusalCode(err) != CodePolicy {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// A program that only has a partition open (no mount, no holder) is refused
+// and named; its name is reduced to safe characters.
+func TestPinRefusesAProgramWithThePartitionOpen(t *testing.T) {
+	f := newPinFixture(t)
+	f.process(t, "4242", "dd;rm -rf", "8:2")
+	_, err := f.pin()
+	if RefusalCode(err) != CodePolicy || !strings.Contains(err.Error(), "pid 4242 (ddrm-rf)") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// udev probes a disk right after its table changes: a holder that goes away
+// within the retries does not refuse the write.
+func TestPinWaitsOutABriefOpen(t *testing.T) {
+	f := newPinFixture(t)
+	f.process(t, "4300", "systemd-udevd", "8:0")
+	seen := 0
+	rdevOf = func(p string) (string, bool, error) {
+		if p == filepath.Join(f.root, "proc/4300/fd/3") {
+			if seen++; seen > 2 {
+				return "", false, os.ErrNotExist
+			}
+			return "8:0", true, nil
+		}
+		r, ok := f.rdevs[p]
+		return r, ok, nil
+	}
+	dev, err := f.pin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev.Close()
+	if seen < 3 {
+		t.Fatalf("checked %d times", seen)
+	}
+}
+
+func TestPinIgnoresItself(t *testing.T) {
+	f := newPinFixture(t)
+	if who, err := (Disks{Root: f.root}).openers(4242, map[string]bool{"8:0": true}); err != nil || who != "" {
+		t.Fatalf("empty: %q %v", who, err)
+	}
+	f.process(t, "4242", "hc-storage-apply", "8:0")
+	if who, err := (Disks{Root: f.root}).openers(4242, map[string]bool{"8:0": true}); err != nil || who != "" {
+		t.Fatalf("self: %q %v", who, err)
+	}
+}
+
+// A process whose open files cannot be read is not taken as free.
+func TestPinRefusesWhenAProcessCannotBeChecked(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads any directory")
+	}
+	f := newPinFixture(t)
+	f.process(t, "4500", "qemu", "8:32")
+	dir := filepath.Join(f.root, "proc/4500/fd")
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if _, err := f.pin(); RefusalCode(err) != CodeUnavailable || !strings.Contains(err.Error(), "process 4500") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+// Apply runs nothing when the pin is refused, and closes the pinned device
+// after the write and the read-back.
+func TestApplyPinsTheDeviceForTheWrite(t *testing.T) {
+	h := &FakeHost{PinErr: refuse(CodePolicy, "another program (pid 1 (dd)) has the disk open")}
+	res := reviewThenApply(t, h, gptReq())
+	if res.Code != CodePolicy || len(h.Runs) != 0 || h.Pins != 1 {
+		t.Fatalf("refused pin: %+v runs=%d pins=%d", res, len(h.Runs), h.Pins)
+	}
+	h = &FakeHost{}
+	if res := reviewThenApply(t, h, gptReq()); res.Outcome != OutcomeSucceeded {
+		t.Fatalf("apply: %+v", res)
+	}
+	if h.Pins != 1 || len(h.Devs) != 1 {
+		t.Fatalf("pins=%d", h.Pins)
+	}
+	if _, err := h.Devs[0].Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("pinned device left open: %v", err)
+	}
+}

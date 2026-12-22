@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -64,7 +65,9 @@ func (h *applyHost) Tooling(kind string) storagecap.Tooling {
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Installed: true}}}
 }
 
-func (h *applyHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duration) (int, []byte, error) {
+func (h *applyHost) Pin(string, string, []string) (*os.File, error) { return os.Open(os.DevNull) }
+
+func (h *applyHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duration, _ *os.File) (int, []byte, error) {
 	if !storageapply.ValidArgv(argv) {
 		panic("argv outside the grammar")
 	}

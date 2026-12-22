@@ -9,7 +9,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"slices"
 	"time"
 
 	"homelab-control/backend/internal/storageapply"
@@ -40,13 +42,22 @@ func (c *capped) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// pinnedDevice is the path the command opens in place of the by-id path: the
+// device the helper pinned, passed as the child's fd 3 (C-3-1).
+const pinnedDevice = "/dev/fd/3"
+
 // run is the helper's only exec site. It checks the grammar itself, resolves
 // a trusted root-owned binary, uses a fixed environment, the given stdin (or
-// none) and a timeout, and returns the exit status and capped stdout.
-func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration) (int, []byte, error) {
+// none) and a timeout, and returns the exit status and capped stdout. The
+// command writes the pinned device dev, never a path it resolves itself.
+func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration, dev *os.File) (int, []byte, error) {
 	if !storageapply.ValidArgv(argv) {
 		return -1, nil, errors.New("refused: outside the grammar")
 	}
+	if dev == nil {
+		return -1, nil, errors.New("refused: no pinned device")
+	}
+	args := append(slices.Clone(argv[1:len(argv)-1]), pinnedDevice)
 	if len(stdin) > 0 && !storageapply.ReadsStdin(argv) {
 		return -1, nil, errors.New("refused: this command takes no input")
 	}
@@ -56,7 +67,8 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, argv[1:]...)
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.ExtraFiles = []*os.File{dev}
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	cmd.Stdin = bytes.NewReader(stdin)
 	stdout, stderr := &capped{n: maxStdout}, &capped{n: maxStderr}

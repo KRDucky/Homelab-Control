@@ -908,7 +908,10 @@ func TestStorageApplyHelperConfined(t *testing.T) {
 	for _, l := range strings.Split(string(unit), "\n") {
 		lines[strings.TrimSpace(l)] = true
 	}
-	for _, want := range []string{"CapabilityBoundingSet=CAP_SYS_ADMIN", "NoNewPrivileges=yes", "DevicePolicy=closed",
+	// CAP_SYS_PTRACE only reads other processes' fd links (ADR 0019, C-3-1 pin);
+	// ~@debug must keep the ptrace system calls denied.
+	for _, want := range []string{"CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE", "AmbientCapabilities=CAP_SYS_ADMIN CAP_SYS_PTRACE",
+		"SystemCallFilter=~@mount @swap @reboot @module @obsolete @debug @cpu-emulation @clock", "NoNewPrivileges=yes", "DevicePolicy=closed",
 		"PrivateNetwork=yes", "IPAddressDeny=any", "ProtectSystem=strict", "RuntimeDirectoryPreserve=yes",
 		"ConditionPathExists=/etc/homelab-control/storage-apply.enabled", "RefuseManualStart=yes"} {
 		if !lines[want] {
