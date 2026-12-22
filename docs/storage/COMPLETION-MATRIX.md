@@ -112,8 +112,8 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 | Discovery ext4/XFS/Btrfs/ZFS/F2FS | *info packages | R | unit / M7 | — | Validated |
 | Discovery NTFS/exFAT/FAT/ISO9660/UDF | mountinfo only | R | — | — | Partial |
 | mkfs ext4 | `ext4.format.*` through hc-storage-apply; Storage page format of a probed disk or partition (S2) | W | unit, Vitest, VM API + browser | — | Implemented (S2); VM evidence in PR |
-| mkfs other types | XFS and single-device Btrfs: `fs.mkfs.xfs`, `fs.mkfs.btrfs` through `ext4.format.*` with a filesystem field; format panel choice (S4, branch feat/storage-s4-mkfs) | W | unit, Vitest | — | Not validated (VM run pending); f2fs, exFAT, vfat, NTFS Missing |
-| Mount/unmount, temporary/persistent, read-only, options, fstab | ext4 persistent mount/unmount: `fs.mount.ext4`/`fs.unmount` through hc-storage-apply (one marked fstab line by UUID, nofail, optional ro), `storage.mount.*` broker ops, Storage page Mount panel (S4, PR #240) | W | unit, Vitest, VM API | — | Validated (ext4 persistent only; temporary mounts, other filesystems and custom options Missing) |
+| mkfs other types | XFS and single-device Btrfs: `fs.mkfs.xfs`, `fs.mkfs.btrfs` through `ext4.format.*` with a filesystem field; format panel choice (S4, branch feat/storage-s4-mkfs) | W | unit, Vitest, VM API (Debian 13 + Ubuntu 26.04.1, after reboot; FS-EVIDENCE-961e50cf.md) | — | Validated (XFS, single-device Btrfs); f2fs, exFAT, vfat, NTFS Missing |
+| Mount/unmount, temporary/persistent, read-only, options, fstab | ext4 persistent mount/unmount: `fs.mount.ext4`/`fs.unmount` through hc-storage-apply (one marked fstab line by UUID, nofail, optional ro), `storage.mount.*` broker ops, Storage page Mount panel (S4, PR #240); XFS and single-device Btrfs read from the superblock, fsck pass 0 (S4, feat/storage-s4-mkfs) | W | unit, Vitest, VM API | — | Validated (ext4, XFS, single-device Btrfs persistent; temporary mounts, multi-device Btrfs and custom options Missing) |
 | Label, UUID | read | R | unit | — | Partial |
 | Check/repair/resize | — | W | — | — | Missing |
 | Software Center install offers | InstallPlanDialog | — | unit | — | Validated |
@@ -154,7 +154,7 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 | Thin pools, thin LVs, snapshots, metadata | read only | W | — | — | Missing (write) |
 | dm-cache / cachevol / cachepool, writethrough/writeback, attach/flush/detach | `lvm.raid.create` through hc-storage-apply; `storage.lvm.create.*`; Storage page LVM panel (S3, PR #241): cachevol attach at create, writethrough or writeback | W | unit, Vitest, VM API | — | Partial (attach at create Validated; cachepool, flush, detach Missing) |
 | dm-writecache | read only | W | — | — | Missing (write) |
-| **Reference: LVM RAID6 + SSD cache, VM-tested** | S3, PR #241; evidence LVM-EVIDENCE-c3aac854.md | W | VM API, Debian 13.8 + Ubuntu 26.04.1, after reboot | — | Validated (format and mount of the LV is the next step) |
+| **Reference: LVM RAID6 + SSD cache, VM-tested** | S3, PR #241; evidence LVM-EVIDENCE-c3aac854.md | W | VM API, Debian 13.8 + Ubuntu 26.04.1, after reboot | — | Validated (format and mount of the LV not assigned: council 2026-12-22) |
 | Metadata backup/restore (vgcfgbackup) | — | W | — | — | Missing |
 
 ## 14. mdadm
