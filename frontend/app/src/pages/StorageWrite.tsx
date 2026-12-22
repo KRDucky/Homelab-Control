@@ -266,7 +266,7 @@ export function Ext4Format({
 }
 
 /**
- * S3: mount an ext4 disk or partition under /mnt or /srv now and at every boot, or
+ * S4: mount an ext4 disk or partition under /mnt or /srv now and at every boot, or
  * remove such a mount. storage.mount. hc-storage-apply reads the filesystem UUID,
  * writes one /etc/fstab line it marks as its own, and has systemd mount it.
  */

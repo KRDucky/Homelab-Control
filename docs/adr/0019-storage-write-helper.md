@@ -90,7 +90,7 @@ Initial kinds, in delivery order (each a reviewed amendment to this ADR as it la
 |---|---|---|
 | `partition.gpt` (moved from the broker) | sfdisk | yes |
 | `fs.mkfs` (ext4 moved; then xfs, btrfs, f2fs, exfat, vfat, ntfs by capability) | mkfs.* | yes |
-| `fs.mount.ext4`, `fs.unmount` (S3, landed; see "Persistent mounts" below) | systemctl (systemd mounts) | no |
+| `fs.mount.ext4`, `fs.unmount` (S4, landed; see "Persistent mounts" below) | systemctl (systemd mounts) | no |
 | `lvm.pv`, `lvm.vg`, `lvm.lv` (linear, striped, raid0/1/4/5/6/10, thin), `lvm.cache`, `lvm.writecache`, `lvm.extend`, `lvm.scrub`, `lvm.repair`, `lvm.pvmove`, `lvm.convert` | pvcreate, vgcreate, vgextend, lvcreate, lvconvert, lvextend, lvchange, pvmove, vgcfgbackup | create on blank disks yes; others per kind |
 | `zfs.pool`, `zfs.dataset`, `zfs.snapshot`, `zfs.scrub`, `zfs.add`, `zfs.expand` | zpool, zfs | per kind |
 | `md.create`, `md.grow`, `md.check`, `md.spare` | mdadm | per kind |
@@ -164,7 +164,7 @@ duplicate refusal) runs on the helper's fresh facts, and the stack label check r
 
 ### 5. Configuration ownership
 
-The helper writes only lines it owns: an fstab line carries the mount option `x-homelab-control` (S3;
+The helper writes only lines it owns: an fstab line carries the mount option `x-homelab-control` (S4;
 this replaces the `# homelab-control:<id>` comment proposed here, because a comment is a separate line
 that an editor can separate from its entry, while an `x-` option is part of the entry and is ignored by
 mount(8) and systemd), and only marked lines are changed or removed. Unmanaged lines are never rewritten. `mdadm.conf` and LVM metadata
@@ -240,7 +240,7 @@ the Proposed text. Against the S1 implementation:
 | C-3-6 partial failure | Each S1 kind is one command plus a read-only read-back. Any failure is `uncertain`, never retried, never undone. Kinds with more than one command journal each command before it runs (S2 requirement). |
 
 
-## Persistent mounts (S3, 2026-12-22)
+## Persistent mounts (S4, 2026-12-22)
 
 Kinds `fs.mount.ext4` and `fs.unmount`, broker ops `storage.mount.*` and `storage.unmount.*`, scope
 `storage.mount` (implied by nothing; partition and format do not grant it). Risk is `disruptive`: nothing

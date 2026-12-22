@@ -791,7 +791,7 @@ export function applyExt4Format(
   return postJSON<StorageWriteOutcome>('/api/v1/ext4/format/apply', csrf, { ...body, confirm: ['format'] });
 }
 
-/** S3: a persistent ext4 mount under /mnt or /srv. storage.mount. */
+/** S4: a persistent ext4 mount under /mnt or /srv. storage.mount. */
 export type MountBody = StorageWriteTarget & { path: string; read_only: boolean };
 
 /** Review mounting a disk or partition. Nothing is mounted. */

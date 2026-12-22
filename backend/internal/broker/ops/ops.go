@@ -476,7 +476,7 @@ func Registry() map[string]Op {
 			Description: "Write one reviewed GPT layout with sfdisk through hc-storage-apply. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec; reads the table back. No format",
 			Handle:      partApplyApply, AuditArgs: partApplyAuditArgs,
 			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
-		// Persistent ext4 mounts under /mnt and /srv (S3): one managed
+		// Persistent ext4 mounts under /mnt and /srv (S4): one managed
 		// /etc/fstab line, mounted by systemd. storage.mount is its own scope;
 		// partition and format do not grant it, and it grants neither.
 		{Name: "storage.mount.plan", Scope: "storage.mount", Privilege: PrivNone, Timeout: 30 * time.Second, Admission: AdmissionControlPlan,
