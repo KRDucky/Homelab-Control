@@ -91,6 +91,23 @@ func DetectFS(read func(offset int64) ([]byte, error)) (fs, uuid string, err err
 	return "", "", errors.New("more than one filesystem signature (" + strings.Join(found, ", ") + ")")
 }
 
+// Signatures names every filesystem whose magic read finds, usable UUID or
+// not. A format with mkfs.xfs or mkfs.btrfs (no -f) is refused at review when
+// there is one: the tool would refuse it anyway, after the plan said it ran.
+func Signatures(read func(offset int64) ([]byte, error)) ([]string, error) {
+	var found []string
+	for _, s := range signatures {
+		sb, err := read(s.offset)
+		if err != nil {
+			return nil, err
+		}
+		if _, matched, _ := s.read(sb); matched {
+			found = append(found, s.fs)
+		}
+	}
+	return found, nil
+}
+
 // PassNo is the fstab fsck pass of a managed line: ext4 is checked at boot;
 // XFS and Btrfs have no boot-time fsck (their fsck programs do nothing).
 func PassNo(fs string) string {

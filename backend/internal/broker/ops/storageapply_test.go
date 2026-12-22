@@ -572,6 +572,9 @@ func fsRaw(fs string, token string) json.RawMessage {
 func TestFormatXFSAndBtrfsThroughTheHelper(t *testing.T) {
 	for fs, tool := range map[string]string{"xfs": "mkfs.xfs", "btrfs": "mkfs.btrfs"} {
 		e := newApplyEnv(t)
+		blank := newMemMounts()
+		blank.blank = true
+		e.host.MountFS = blank
 		got, err := ext4FormatPlan(context.Background(), e.env, fsRaw(fs, ""))
 		if err != nil {
 			t.Fatalf("%s plan: %v", fs, err)
@@ -597,6 +600,9 @@ func TestFormatXFSAndBtrfsThroughTheHelper(t *testing.T) {
 // helper's digest names the kind, so the apply is refused and nothing runs.
 func TestFormatTokenIsBoundToTheFilesystem(t *testing.T) {
 	e := newApplyEnv(t)
+	blank := newMemMounts()
+	blank.blank = true
+	e.host.MountFS = blank
 	got, err := ext4FormatPlan(context.Background(), e.env, fsRaw("xfs", ""))
 	if err != nil {
 		t.Fatal(err)

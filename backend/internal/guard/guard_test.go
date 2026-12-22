@@ -350,6 +350,7 @@ var ext4FormatTemplateFiles = map[string]bool{
 	"internal/api/xfs.go":               true, // comment: the read-only page has no mkfs.xfs
 	"internal/api/f2fs.go":              true, // comment: the read-only page has no mkfs.f2fs
 	"internal/storageapply/protocol.go": true, // documents the kind
+	"internal/storageapply/fsdetect.go": true, // why XFS/Btrfs formats refuse an existing filesystem
 	"cmd/hc-storage-apply/main.go":      true, // tooling probe
 	"cmd/hc-storage-apply/run.go":       true, // trusted binary paths
 	"internal/broker/ops/ext4format.go": true, // describes the op; runs nothing

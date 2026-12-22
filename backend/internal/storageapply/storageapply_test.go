@@ -33,6 +33,8 @@ const (
 // Inspect call (1-based).
 type FakeHost struct {
 	NoMountFS
+	// SBs are the superblocks Superblock serves, by offset (zeros elsewhere).
+	SBs      map[int64][]byte
 	mu       sync.Mutex
 	Facts    func(n int) DeviceFact
 	inspects int
@@ -694,5 +696,36 @@ func TestReviewPlansEachFormatKind(t *testing.T) {
 	}
 	if MkfsTool(KindMountExt4) != "" || MkfsTool(KindLVMRAIDCreate) != "" {
 		t.Error("MkfsTool names a tool for a kind that formats nothing")
+	}
+}
+
+// Superblock serves SBs by offset and zeros elsewhere (a blank disk).
+func (h *FakeHost) Superblock(_ string, off int64) ([]byte, error) {
+	if b, ok := h.SBs[off]; ok {
+		return b, nil
+	}
+	return make([]byte, superblockSize), nil
+}
+
+// XFS and Btrfs formats are refused at review on a disk that holds any
+// filesystem these tools would refuse to overwrite; nothing runs.
+func TestXFSAndBtrfsRefuseAnExistingFilesystem(t *testing.T) {
+	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
+		h := &FakeHost{SBs: map[int64][]byte{superblockOffset: superblock(ext4Magic, fsTestUUID)}}
+		req := mkfsReq()
+		req.Kind = kind
+		r := Review(h, req)
+		if r.Code != CodePolicy || !strings.Contains(r.Refused, "holds a ext4 filesystem") || !strings.Contains(r.Refused, MkfsTool(kind)) {
+			t.Errorf("%s: %+v", kind, r)
+		}
+		req.Mode, req.Digest = ModeApply, r.Digest
+		if out := Apply(context.Background(), h, req); out.Outcome == OutcomeSucceeded || len(h.Runs) != 0 {
+			t.Errorf("%s apply: %+v runs %v", kind, out, h.Runs)
+		}
+	}
+	// ext4 keeps overwriting, as reviewed before (the page warns).
+	h := &FakeHost{SBs: map[int64][]byte{xfsSuperblockOffset: xfsSuperblock(fsTestUUID)}}
+	if r := Review(h, mkfsReq()); r.Refused != "" {
+		t.Errorf("ext4 over xfs: %+v", r)
 	}
 }

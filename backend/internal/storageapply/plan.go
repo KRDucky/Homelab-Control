@@ -113,6 +113,16 @@ func review(host Host, req Request) (plan, error) {
 		return plan{}, err
 	}
 	p.facts.Rdev, p.related = fact.Rdev, fact.Related
+	if req.Kind == KindMkfsXFS || req.Kind == KindMkfsBtrfs {
+		found, err := Signatures(func(off int64) ([]byte, error) { return host.Superblock(req.Device.ByID, off) })
+		if err != nil {
+			return plan{}, err
+		}
+		if len(found) > 0 {
+			return plan{}, refuse(CodePolicy, "it holds a "+strings.Join(found, " and ")+" filesystem, and "+MkfsTool(req.Kind)+
+				" does not overwrite one. Format it as ext4, or erase the filesystem first")
+		}
+	}
 	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent}
 	if req.Kind == KindPartitionGPT {
 		sector, size, err := host.Geometry(fact.Rdev)

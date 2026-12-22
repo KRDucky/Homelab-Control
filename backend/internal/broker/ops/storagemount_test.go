@@ -21,6 +21,7 @@ import (
 // broker mount ops, driven through the real helper logic.
 type memMounts struct {
 	fstab   string
+	blank   bool // no filesystem signature at all (a new disk)
 	mounted map[string]string
 	dirs    map[string]bool
 	calls   []string
@@ -33,7 +34,7 @@ func newMemMounts() *memMounts {
 
 func (m *memMounts) Superblock(_ string, off int64) ([]byte, error) {
 	sb := make([]byte, 1024)
-	if off != 1024 {
+	if off != 1024 || m.blank {
 		return sb, nil // only the ext4 superblock carries a signature here
 	}
 	binary.LittleEndian.PutUint16(sb[0x38:], 0xEF53)
