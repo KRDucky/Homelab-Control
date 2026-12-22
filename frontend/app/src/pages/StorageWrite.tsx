@@ -5,25 +5,34 @@ import { useState } from 'react';
 import {
   ApiError,
   applyExt4Format,
+  applyLVMCreate,
   applyMount,
   applyPartitionWrite,
   applyUnmount,
   planExt4Format,
+  planLVMCreate,
   planMount,
   planPartitionWrite,
   planUnmount,
   stepUp,
+  type LVMCreateBody,
   type StorageWriteOutcome,
   type StorageWritePlan,
 } from '../api';
+import { formatBytes } from '../format';
 import { labelSerial } from '../driveSwap';
 import type { StorageEdge, StorageNode } from '../storageModel';
 import {
   containingDisk,
+  LVM_PROFILES,
+  lvmCandidates,
+  lvmCountProblem,
   looksFormattable,
   suggestMountPath,
+  validLVMName,
   validMountPath,
   writeTarget,
+  type LVMProfile,
 } from '../storageWrite';
 import { explain } from '../useData';
 
@@ -43,6 +52,7 @@ function WriteReview({
   reviewLabel,
   runLabel,
   serial,
+  serials,
   review,
   apply,
   csrf,
@@ -56,11 +66,15 @@ function WriteReview({
    * Undefined for a change that erases nothing (mount, unmount): the sudo password is enough.
    */
   serial?: string | undefined;
+  /** A multi-disk write: the label serial of every disk it erases, each typed (ADR 0019 C-3-1). */
+  serials?: string[] | undefined;
   review: () => Promise<StorageWritePlan>;
   apply: (token: string) => Promise<StorageWriteOutcome>;
 }) {
   const [plan, setPlan] = useState<StorageWritePlan | null>(null);
-  const [typed, setTyped] = useState('');
+  const wanted = serials ?? (serial !== undefined ? [serial] : []);
+  const [typed, setTyped] = useState<string[]>([]);
+  const confirmed = wanted.every((w, i) => (typed[i] ?? '').trim() === w);
   const [password, setPassword] = useState('');
   const [outcome, setOutcome] = useState<StorageWriteOutcome | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -98,7 +112,7 @@ function WriteReview({
     } finally {
       // The token is single-use: any attempt needs a fresh review.
       setPlan(null);
-      setTyped('');
+      setTyped([]);
       setPassword('');
       setBusy(false);
     }
@@ -122,6 +136,12 @@ function WriteReview({
         >
           <p className="preview-bar">Preview · nothing has been changed yet</p>
           <p>{plan.effect}</p>
+          {plan.usable_bytes !== undefined && (
+            <p>
+              Usable size: {formatBytes(plan.usable_bytes)}
+              {plan.cache_bytes ? ` · cache ${formatBytes(plan.cache_bytes)}` : ''}
+            </p>
+          )}
           {plan.fstab_line && (
             <p>
               Line in /etc/fstab: <span className="mono">{plan.fstab_line}</span>
@@ -137,11 +157,41 @@ function WriteReview({
               {w}
             </p>
           ))}
-          {serial !== undefined && (
+          {serials === undefined && serial !== undefined && (
             <label>
               Type the serial printed on the disk&apos;s label (<span className="mono">{serial}</span>){' '}
-              <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" required />
+              <input
+                value={typed[0] ?? ''}
+                onChange={(e) => setTyped([e.target.value])}
+                autoComplete="off"
+                required
+              />
             </label>
+          )}
+          {serials !== undefined && (
+            <fieldset>
+              <legend>
+                Type the serial printed on each disk&apos;s label. Everything on these disks is erased.
+              </legend>
+              {serials.map((s, i) => (
+                <label key={s} className="storage-write-serial">
+                  <span className="mono">{s}</span>{' '}
+                  <input
+                    aria-label={`Serial of disk ${i + 1} (${s})`}
+                    value={typed[i] ?? ''}
+                    onChange={(e) =>
+                      setTyped((cur) => {
+                        const next = [...cur];
+                        next[i] = e.target.value;
+                        return next;
+                      })
+                    }
+                    autoComplete="off"
+                    required
+                  />
+                </label>
+              ))}
+            </fieldset>
           )}{' '}
           {plan.step_up_required && (
             <label>
@@ -155,7 +205,7 @@ function WriteReview({
               />
             </label>
           )}{' '}
-          <button type="submit" disabled={busy || (serial !== undefined && typed.trim() !== serial)}>
+          <button type="submit" disabled={busy || !confirmed}>
             {runLabel}
           </button>{' '}
           <button type="button" className="ghost" disabled={busy} onClick={() => setPlan(null)}>
@@ -358,6 +408,148 @@ export function MountPanel({
             />
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * S3: an LVM RAID volume group on blank whole disks, with one RAID logical volume and,
+ * optionally, an SSD as its cache. storage.lvm. Every chosen disk is erased; the
+ * person types the label serial of every disk that is erased (ADR 0019 C-3-1).
+ */
+export function LVMCreate({
+  nodes,
+  edges,
+  ...common
+}: Common & {
+  nodes: StorageNode[];
+  edges: StorageEdge[];
+}) {
+  const candidates = lvmCandidates(nodes, edges);
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [cache, setCache] = useState('');
+  const [profile, setProfile] = useState<LVMProfile>('raid6');
+  const [vg, setVG] = useState('storage');
+  const [lv, setLV] = useState('data');
+  const [writeback, setWriteback] = useState(false);
+
+  if (candidates.length < 2) {
+    return (
+      <p className="muted">
+        Not offered: an LVM RAID group needs at least two blank whole disks (no partitions, filesystem or
+        mount). {candidates.length === 1 ? 'One is present.' : 'None is present.'}
+      </p>
+    );
+  }
+  const data = candidates.filter((c) => chosen.includes(c.node.id));
+  const cacheDisk = candidates.find((c) => c.node.id === cache && !chosen.includes(c.node.id));
+  const countProblem = lvmCountProblem(profile, data.length);
+  const namesOk = validLVMName(vg) && validLVMName(lv);
+  const body: LVMCreateBody | null =
+    countProblem || !namesOk
+      ? null
+      : {
+          vg,
+          lv,
+          profile,
+          disks: data.map((c) => c.target),
+          ...(cacheDisk ? { cache: cacheDisk.target } : {}),
+          writeback: Boolean(cacheDisk) && writeback,
+        };
+  const toggle = (id: string) =>
+    setChosen((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  return (
+    <div className="storage-lvm">
+      <fieldset>
+        <legend>Disks to erase</legend>
+        {candidates.map((c) => (
+          <label key={c.node.id} className="storage-lvm-disk">
+            <input
+              type="checkbox"
+              checked={chosen.includes(c.node.id)}
+              onChange={() => toggle(c.node.id)}
+              disabled={c.node.id === cache}
+            />{' '}
+            <span className="mono">{c.serial}</span> · {formatBytes(c.node.size_bytes)}
+            {c.node.smart?.model ? ` · ${c.node.smart.model}` : ''}
+          </label>
+        ))}
+      </fieldset>
+      <p>
+        <label>
+          RAID type{' '}
+          <select value={profile} onChange={(e) => setProfile(e.target.value as LVMProfile)}>
+            {LVM_PROFILES.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.text}
+              </option>
+            ))}
+          </select>
+        </label>
+      </p>
+      <p>
+        <label>
+          Volume group name{' '}
+          <input
+            value={vg}
+            onChange={(e) => setVG(e.target.value.trim())}
+            aria-invalid={!validLVMName(vg)}
+            aria-describedby="lvm-name-rule"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>{' '}
+        <label>
+          Volume name{' '}
+          <input
+            value={lv}
+            onChange={(e) => setLV(e.target.value.trim())}
+            aria-invalid={!validLVMName(lv)}
+            aria-describedby="lvm-name-rule"
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+      </p>
+      <p id="lvm-name-rule" className={namesOk ? 'muted' : 'banner'} role={namesOk ? undefined : 'alert'}>
+        Names are 1 to 31 lowercase letters, digits and _, starting with a letter.
+      </p>
+      <p>
+        <label>
+          SSD cache (optional){' '}
+          <select value={cache} onChange={(e) => setCache(e.target.value)}>
+            <option value="">No cache</option>
+            {candidates
+              .filter((c) => !chosen.includes(c.node.id))
+              .map((c) => (
+                <option key={c.node.id} value={c.node.id}>
+                  {c.serial} · {formatBytes(c.node.size_bytes)}
+                </option>
+              ))}
+          </select>
+        </label>{' '}
+        {cacheDisk && (
+          <label>
+            <input type="checkbox" checked={writeback} onChange={(e) => setWriteback(e.target.checked)} />{' '}
+            Writeback (faster writes; data not yet on the RAID is lost if the SSD fails)
+          </label>
+        )}
+      </p>
+      {countProblem ? (
+        <p className="muted">{countProblem}</p>
+      ) : (
+        body && (
+          <WriteReview
+            key={JSON.stringify(body)}
+            reviewLabel="Review creating this volume group"
+            runLabel={`Erase ${data.length + (cacheDisk ? 1 : 0)} disks and create`}
+            serials={[...data, ...(cacheDisk ? [cacheDisk] : [])].map((c) => c.serial)}
+            review={() => planLVMCreate(common.csrf, body)}
+            apply={(token) => applyLVMCreate(common.csrf, { ...body, token })}
+            {...common}
+          />
+        )
       )}
     </div>
   );

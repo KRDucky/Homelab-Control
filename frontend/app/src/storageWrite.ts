@@ -147,3 +147,78 @@ export function suggestMountPath(serial: string): string {
     .toLowerCase();
   return tail ? `/mnt/disk-${tail}` : '/mnt/data';
 }
+
+// S3: LVM RAID volume group (lvm.raid.create). The helper's rules: the names
+// (storageapply.ValidLVMName) and each profile's minimum disks (lvmraid(7)).
+export type LVMProfile = 'raid1' | 'raid5' | 'raid6' | 'raid10';
+
+export const LVM_PROFILES: { id: LVMProfile; min: number; text: string }[] = [
+  { id: 'raid6', min: 5, text: 'RAID6: survives two failed disks; two disks of space hold parity' },
+  { id: 'raid5', min: 3, text: 'RAID5: survives one failed disk; one disk of space holds parity' },
+  { id: 'raid10', min: 4, text: 'RAID10: mirrored pairs, striped; an even number of disks' },
+  { id: 'raid1', min: 2, text: 'RAID1: every disk holds a full copy' },
+];
+
+const LVM_NAME = /^[a-z][a-z0-9_]{0,30}$/;
+const LVM_RESERVED = [
+  '_cdata',
+  '_cmeta',
+  '_corig',
+  '_cpool',
+  '_cvol',
+  '_imeta',
+  '_iorig',
+  '_mimage',
+  '_mlog',
+  '_pmspare',
+  '_rimage',
+  '_rmeta',
+  '_tdata',
+  '_tmeta',
+  '_vdo',
+  '_vorigin',
+  '_wcorig',
+  'cache',
+  'snapshot',
+  'pvmove',
+];
+
+export function validLVMName(name: string): boolean {
+  return LVM_NAME.test(name) && !LVM_RESERVED.some((r) => name.includes(r));
+}
+
+/** Why `count` disks do not suit `profile`, or null. */
+export function lvmCountProblem(profile: LVMProfile, count: number): string | null {
+  const p = LVM_PROFILES.find((x) => x.id === profile);
+  if (!p) return 'Choose a RAID type.';
+  if (count < p.min) return `${profile} needs at least ${p.min} disks; ${count} chosen.`;
+  if (count > 16) return 'At most 16 disks.';
+  if (profile === 'raid10' && count % 2 !== 0) return 'raid10 needs an even number of disks.';
+  return null;
+}
+
+/** A whole disk the page can offer for an LVM group, with its label serial. */
+export interface LVMCandidate {
+  node: StorageNode;
+  target: StorageWriteTarget;
+  serial: string;
+}
+
+/**
+ * Whole disks that look blank: not mounted, no partitions, no filesystem or
+ * other signature, not used by another device, and named by a by-id path the
+ * server accepts. The helper checks each again before it writes.
+ */
+export function lvmCandidates(nodes: StorageNode[], edges: StorageEdge[]): LVMCandidate[] {
+  const out: LVMCandidate[] = [];
+  for (const node of nodes) {
+    if (node.kind !== 'block' && node.kind !== 'disk') continue;
+    if (node.filesystem_type || looksFormattable(node, edges)) continue;
+    const target = writeTarget(node, node);
+    if ('refused' in target || /-part[0-9]+$/.test(target.by_id)) continue;
+    const serial = serialOf(node);
+    if (!serial) continue;
+    out.push({ node, target, serial });
+  }
+  return out;
+}
