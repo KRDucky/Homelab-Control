@@ -141,10 +141,15 @@ func (d Disks) openers(self int, want map[string]bool) (string, error) {
 				return "", refuse(CodeUnavailable, "too many open files to check which program has the disk open; nothing was written")
 			}
 			rdev, ok, err := rdevOf(dir + "/" + l.Name())
-			if errors.Is(err, fs.ErrPermission) {
+			switch {
+			case errors.Is(err, fs.ErrNotExist):
+				continue // closed, or the process exited
+			case err != nil:
+				// EACCES, EIO, ENOMEM...: an open file that could not be
+				// checked is not a free disk.
 				return "", refuse(CodeUnavailable, "could not check the open files of process "+e.Name()+"; nothing was written")
 			}
-			if err == nil && ok && want[rdev] {
+			if ok && want[rdev] {
 				return "pid " + e.Name() + " (" + d.comm(e.Name()) + ")", nil
 			}
 		}
