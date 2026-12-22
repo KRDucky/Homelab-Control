@@ -31,6 +31,10 @@ type DeviceFact struct {
 	// Extent is "start size" in 512-byte sectors for a partition, from sysfs;
 	// empty for a whole disk. It binds a format plan to the partition's place.
 	Extent string
+	// Identities are the identityKey keys the whole disk reports about itself
+	// in sysfs; Shared maps keys another disk also reports to that disk.
+	Identities []string
+	Shared     map[string]string
 }
 
 // Disks reads devices under Root ("" is the real host; tests use a fixture
@@ -126,6 +130,16 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 				return DeviceFact{}, err
 			}
 		}
+	}
+	disk := name
+	if ok {
+		disk = parent
+	}
+	if fact.Identities, err = d.diskIdentities(disk); err != nil {
+		return DeviceFact{}, err
+	}
+	if fact.Shared, err = d.otherIdentities(disk); err != nil {
+		return DeviceFact{}, err
 	}
 	return fact, nil
 }

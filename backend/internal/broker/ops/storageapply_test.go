@@ -44,7 +44,8 @@ type applyHost struct {
 }
 
 func readyFact() storageapply.DeviceFact {
-	return storageapply.DeviceFact{BlockDevice: true, Rdev: "254:0"}
+	// The disk reports the identity the tests review (storageapply C-3-1 check).
+	return storageapply.DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{"wwn:5000cca252c8d2a1", "serial:mmvtestdisk01"}}
 }
 
 func (h *applyHost) Inspect(string) (storageapply.DeviceFact, error) {
