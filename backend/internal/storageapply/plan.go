@@ -38,7 +38,7 @@ type Host interface {
 var (
 	PartitionTimeout = 2 * time.Minute
 	MkfsTimeout      = 8 * time.Minute
-	readbackTimeout  = 30 * time.Second
+	ReadBackTimeout  = 30 * time.Second // sfdisk --json after a GPT write
 )
 
 // plan is one reviewed action.
@@ -239,7 +239,7 @@ func readBack(ctx context.Context, host Host, byID string, want []partplan.Row) 
 	if !ValidArgv(argv) {
 		return errors.New("the read-back is outside the helper's grammar")
 	}
-	exit, out, err := host.Run(ctx, argv, nil, readbackTimeout)
+	exit, out, err := host.Run(ctx, argv, nil, ReadBackTimeout)
 	if err != nil {
 		return errors.New("sfdisk --json could not run")
 	}
