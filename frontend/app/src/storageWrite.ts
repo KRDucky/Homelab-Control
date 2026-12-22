@@ -23,8 +23,31 @@ function path(value: string): string {
   return value.startsWith('/') ? value : BY_ID + value;
 }
 
+/**
+ * The serial printed on the disk's label, which the person types to confirm a write that
+ * erases it: the one serial identifier that is not ambiguous, not an NVMe controller serial
+ * (shared by its namespaces) and not blank. Null when there is not exactly one; the page then
+ * withholds the write. A persistent id or kernel name is never offered as the text to type.
+ */
+export function confirmSerial(disk: StorageNode): string | null {
+  const values = new Set(
+    (disk.identifiers ?? [])
+      .filter((i) => i.kind === 'serial' && !i.ambiguous && i.scope !== 'controller')
+      .map((i) => i.value.trim())
+      .filter((v) => v !== ''),
+  );
+  return values.size === 1 ? ([...values][0] as string) : null;
+}
+
 function serialOf(disk: StorageNode): string | undefined {
-  return (disk.identifiers ?? []).find((i) => i.kind === 'serial' && !i.ambiguous)?.value;
+  return confirmSerial(disk) ?? undefined;
+}
+
+/** The helper's by-id rule (storageapply ValidByID / ValidWholeDiskByID). */
+export function validByIDPath(p: string, wholeDisk: boolean): boolean {
+  if (p.length < 20 || p.length > 128 || p.includes('..') || p.includes('//')) return false;
+  if (!p.startsWith(BY_ID) || !NAME.test(p.slice(BY_ID.length))) return false;
+  return !wholeDisk || !p.includes('-part');
 }
 
 /** The identity a by-id name carries, or null when it names none the server accepts. */
@@ -62,7 +85,10 @@ export function writeTarget(node: StorageNode, disk: StorageNode | undefined): W
   const names = (node.identifiers ?? [])
     .filter((i) => i.kind === 'by-id' && !i.ambiguous)
     .map((i) => i.value.replace(/^\/dev\/disk\/by-id\//, ''))
-    .filter((name) => NAME.test(name) && (node === disk) === !/-part[0-9]{1,3}$/.test(name));
+    .filter(
+      (name) =>
+        validByIDPath(path(name), node === disk) && (node === disk) === !/-part[0-9]{1,3}$/.test(name),
+    );
   if (names.length === 0) {
     return {
       refused:
