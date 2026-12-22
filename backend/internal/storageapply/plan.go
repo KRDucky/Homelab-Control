@@ -104,6 +104,9 @@ func review(host Host, req Request) (plan, error) {
 			return plan{}, refuse(CodeBadRequest, "a format needs one by-id path and nothing else")
 		}
 		tool := MkfsTool(req.Kind)
+		if pkg := missingTool(host.Tooling(req.Kind), tool); pkg != "" {
+			return plan{}, refuse(CodeUnavailable, tool+" is not installed in a trusted location. Install the "+pkg+" package")
+		}
 		p.argv, p.tool, p.timeout = mkfsArgv(tool, req.Device.ByID), tool, MkfsTimeout
 	default:
 		return plan{}, refuse(CodeBadRequest, "unknown action")
@@ -309,4 +312,18 @@ func readBack(ctx context.Context, host Host, byID string, want []partplan.Row, 
 		return fmt.Errorf("sfdisk --json exited with status %d", exit)
 	}
 	return partplan.CheckSfdiskJSON(out, want)
+}
+
+// missingTool names the package that provides the required tool id when the
+// probe did not find it installed, and is empty when it is.
+func missingTool(t storagecap.Tooling, id string) string {
+	for _, it := range t.Required {
+		if it.ID == id {
+			if it.Installed {
+				return ""
+			}
+			return it.Package
+		}
+	}
+	return id
 }

@@ -297,6 +297,12 @@ and route keep their names to leave reviewed callers alone. Scope and risk are u
   (a disk reformatted without wiping) are refused, because which one mounts is then the kernel's choice.
   The fstab line names the detected type with fsck pass 2 for ext4 and 0 for XFS and Btrfs, whose fsck
   programs do nothing at boot. The wire kind keeps its name.
+- **Single-device Btrfs is a filesystem, not a member.** The storage-label check treats a Btrfs superblock
+  as a stack member only when its device count is not one; a multi-device Btrfs is still refused for every
+  kind. So ext4 may now overwrite a single-device Btrfs as it overwrites XFS (the page warns), and such a
+  Btrfs mounts like the others (found by the first VM run, which refused the mount).
+- **Missing tool.** A missing mkfs tool is refused at review as unavailable with the package that provides
+  it, before the disk is read (found by the first VM run: Debian 13 ships without xfsprogs and btrfs-progs).
 - **Audit.** Broker and API audit add `fs=<name>`; any other caller text is kept out.
 - **Guard.** Every `mkfs.*` name is confined to the helper's files, not only `mkfs.ext4`.
 

@@ -46,9 +46,10 @@ func (d Disks) member(node string) (string, error) {
 // memberLabel looks for the label of a ZFS pool member (the name-value list of
 // any of the four vdev labels names pool_guid, is_spare or is_l2cache), an LVM2 physical volume
 // (LABELONE with type LVM2 001 in one of the first four sectors), an md array
-// member (the superblock magic at the 0.90, 1.0, 1.1 or 1.2 offset) or a Btrfs
-// device (the superblock magic at 64 KiB). Offsets beyond the device are
-// skipped.
+// member (the superblock magic at the 0.90, 1.0, 1.1 or 1.2 offset) or a device
+// of a multi-device Btrfs filesystem (the superblock magic at 64 KiB with a
+// device count other than one). A single-device Btrfs is a plain filesystem,
+// mounted and formatted like ext4 and XFS. Offsets beyond the device are skipped.
 func memberLabel(r io.ReaderAt, size int64) (string, error) {
 	read := func(off, n int64) ([]byte, error) {
 		if off < 0 || off+n > size {
@@ -91,12 +92,12 @@ func memberLabel(r io.ReaderAt, size int64) (string, error) {
 			return "md array", nil
 		}
 	}
-	b, err = read(64<<10+64, 8)
+	b, err = read(64<<10, 0x90)
 	if err != nil {
 		return "", err
 	}
-	if bytes.Equal(b, []byte("_BHRfS_M")) {
-		return "Btrfs", nil
+	if b != nil && bytes.Equal(b[0x40:0x48], []byte("_BHRfS_M")) && binary.LittleEndian.Uint64(b[0x88:0x90]) != 1 {
+		return "multi-device Btrfs", nil
 	}
 	return "", nil
 }

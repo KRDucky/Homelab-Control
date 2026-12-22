@@ -82,11 +82,14 @@ func (h *FakeHost) Pin(string, string, []string) (*os.File, error) {
 }
 
 func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
-	id := kind
+	id, pkg := kind, "x"
 	if MountKind(kind) {
 		id = "systemctl"
 	}
-	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: id, Package: "x", Installed: !h.Missing}}}
+	if t := MkfsTool(kind); t != "" {
+		id, pkg = t, "pkg-of-"+t
+	}
+	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: id, Package: pkg, Installed: !h.Missing}}}
 }
 
 func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration, _ *os.File) (int, []byte, error) {
@@ -279,7 +282,7 @@ func TestReviewRefusesIneligibleDisks(t *testing.T) {
 			t.Errorf("%s: %+v", name, r)
 		}
 	}
-	if r := Review(&FakeHost{Missing: true}, mkfsReq()); r.Code != CodePolicy {
+	if r := Review(&FakeHost{Missing: true}, mkfsReq()); r.Code != CodeUnavailable || r.Digest != "" {
 		t.Errorf("tool missing: %+v", r)
 	}
 	member := &FakeHost{Facts: func(int) DeviceFact {
@@ -531,19 +534,21 @@ func TestMemberLabel(t *testing.T) {
 		img  []byte
 		want string
 	}{
-		"blank":            {make([]byte, size), ""},
-		"zfs label 0":      {put(zfsNVOffset+100, []byte("pool_guid")), "ZFS pool"},
-		"zfs label 1":      {put(zfsLabelSize+zfsNVOffset+9, []byte("pool_guid")), "ZFS pool"},
-		"zfs label 3 only": {put(size-zfsLabelSize+zfsNVOffset+77, []byte("pool_guid")), "ZFS pool"},
-		"zfs hot spare":    {put(zfsNVOffset+40, []byte("is_spare")), "ZFS pool"},
-		"zfs l2arc":        {put(zfsLabelSize+zfsNVOffset+40, []byte("is_l2cache")), "ZFS pool"},
-		"lvm sector 1":     {put(512, lvm), "LVM physical volume"},
-		"md 1.2":           {put(4096, le(mdMagic)), "md array"},
-		"md 1.0":           {put(((size/512-16)&^7)*512, le(mdMagic)), "md array"},
-		"md 0.90":          {put(size-64<<10, le(mdMagic)), "md array"},
-		"btrfs":            {put(64<<10+64, []byte("_BHRfS_M")), "Btrfs"},
-		"ext4 is not one":  {put(1024+0x38, []byte{0x53, 0xef}), ""},
-		"name outside nv":  {put(zfsLabelSize-8, []byte("pool_guid")), ""},
+		"blank":             {make([]byte, size), ""},
+		"zfs label 0":       {put(zfsNVOffset+100, []byte("pool_guid")), "ZFS pool"},
+		"zfs label 1":       {put(zfsLabelSize+zfsNVOffset+9, []byte("pool_guid")), "ZFS pool"},
+		"zfs label 3 only":  {put(size-zfsLabelSize+zfsNVOffset+77, []byte("pool_guid")), "ZFS pool"},
+		"zfs hot spare":     {put(zfsNVOffset+40, []byte("is_spare")), "ZFS pool"},
+		"zfs l2arc":         {put(zfsLabelSize+zfsNVOffset+40, []byte("is_l2cache")), "ZFS pool"},
+		"lvm sector 1":      {put(512, lvm), "LVM physical volume"},
+		"md 1.2":            {put(4096, le(mdMagic)), "md array"},
+		"md 1.0":            {put(((size/512-16)&^7)*512, le(mdMagic)), "md array"},
+		"md 0.90":           {put(size-64<<10, le(mdMagic)), "md array"},
+		"btrfs two devices": {btrfsDevices(put(64<<10+64, []byte("_BHRfS_M")), 2), "multi-device Btrfs"},
+		"btrfs no count":    {put(64<<10+64, []byte("_BHRfS_M")), "multi-device Btrfs"},
+		"btrfs one device":  {btrfsDevices(put(64<<10+64, []byte("_BHRfS_M")), 1), ""},
+		"ext4 is not one":   {put(1024+0x38, []byte{0x53, 0xef}), ""},
+		"name outside nv":   {put(zfsLabelSize-8, []byte("pool_guid")), ""},
 	} {
 		got, err := memberLabel(bytes.NewReader(c.img), size)
 		if err != nil || got != c.want {
@@ -727,5 +732,24 @@ func TestXFSAndBtrfsRefuseAnExistingFilesystem(t *testing.T) {
 	h := &FakeHost{SBs: map[int64][]byte{xfsSuperblockOffset: xfsSuperblock(fsTestUUID)}}
 	if r := Review(h, mkfsReq()); r.Refused != "" {
 		t.Errorf("ext4 over xfs: %+v", r)
+	}
+}
+
+// btrfsDevices writes a Btrfs superblock's device count into img.
+func btrfsDevices(img []byte, n uint64) []byte {
+	binary.LittleEndian.PutUint64(img[64<<10+0x88:], n)
+	return img
+}
+
+// A missing mkfs tool is refused at review with the package that provides it,
+// before the disk is looked at.
+func TestMissingMkfsToolNamesItsPackage(t *testing.T) {
+	for _, kind := range []string{KindMkfsExt4, KindMkfsXFS, KindMkfsBtrfs} {
+		h := &FakeHost{Missing: true}
+		req := mkfsReq()
+		req.Kind = kind
+		if r := Review(h, req); r.Code != CodeUnavailable || !strings.Contains(r.Refused, "Install the pkg-of-"+MkfsTool(kind)+" package") {
+			t.Errorf("%s: %+v", kind, r)
+		}
 	}
 }

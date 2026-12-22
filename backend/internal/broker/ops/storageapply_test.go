@@ -67,6 +67,9 @@ func (h *applyHost) Tooling(kind string) storagecap.Tooling {
 	if storageapply.MountKind(kind) {
 		kind = "systemctl"
 	}
+	if t := storageapply.MkfsTool(kind); t != "" {
+		kind = t
+	}
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Installed: true}}}
 }
 
