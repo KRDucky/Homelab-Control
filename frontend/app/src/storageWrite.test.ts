@@ -6,9 +6,12 @@ import type { StorageNode } from './storageModel';
 import { ApiError } from './api';
 import {
   carrySelection,
+  confirmSerial,
   containingDisk,
   looksFormattable,
+  lvmCandidates,
   retryRateLimited,
+  validByIDPath,
   writeTarget,
 } from './storageWrite';
 import type { StorageInventory } from './storageModel';
@@ -112,6 +115,67 @@ describe('writeTarget', () => {
       identity_kind: 'nvme-uuid',
       identity_value: '1b4e28ba-2fa1-11d2-883f-0016d3cca427',
     });
+  });
+});
+
+describe('confirmSerial and validByIDPath', () => {
+  it('is the one device serial, never a fallback', () => {
+    expect(confirmSerial(node({ identifiers: [serial('HCX01'), byId('virtio-HCX01')] }))).toBe('HCX01');
+    // No serial: the persistent id or the kernel name is never offered.
+    expect(
+      confirmSerial(
+        node({ persistent_id: 'wwn:naa.5000c500deadbe01', identifiers: [byId('wwn-0x5000c500deadbe01')] }),
+      ),
+    ).toBeNull();
+    expect(confirmSerial(node({ identifiers: [serial('HCX01', true)] }))).toBeNull();
+    expect(confirmSerial(node({ identifiers: [serial('   ')] }))).toBeNull();
+    expect(
+      confirmSerial(node({ identifiers: [{ ...serial('CTRL01'), scope: 'controller' as const }] })),
+    ).toBeNull();
+    expect(confirmSerial(node({ identifiers: [serial('HCX01'), serial('HCX02')] }))).toBeNull();
+    // The same serial from two sources is still one serial.
+    expect(
+      confirmSerial(node({ identifiers: [serial('HCX01'), { ...serial('HCX01'), source: 'smart' }] })),
+    ).toBe('HCX01');
+  });
+
+  it('follows the helper by-id rule', () => {
+    const p = '/dev/disk/by-id/virtio-HCTESTA01';
+    expect(validByIDPath(p, true)).toBe(true);
+    expect(validByIDPath(p + '-part1', false)).toBe(true);
+    expect(validByIDPath(p + '-part1', true)).toBe(false);
+    expect(validByIDPath('/dev/disk/by-id/ata-' + 'A'.repeat(120), true)).toBe(false);
+    expect(validByIDPath('/dev/disk/by-id/a-b', true)).toBe(false); // 19 bytes
+    expect(validByIDPath('/dev/disk/by-id/ata-HC..X0123', true)).toBe(false);
+    expect(validByIDPath('/dev/disk/by-id//ata-HCX0123456', true)).toBe(false);
+    expect(validByIDPath('/dev/disk/by-id/virtio-HC-partner01', true)).toBe(false);
+  });
+
+  it('writeTarget skips names the helper would refuse', () => {
+    // ata- ranks before virtio-, so the refused ata- name would be chosen without the rule.
+    const long = `ata-${'Q'.repeat(110)}_HC.X01`; // agrees with the serial, but the path is over 128
+    const d = node({ identifiers: [serial('HC.X01'), byId(long), byId('virtio-HC.X01')] });
+    expect(writeTarget(d, d)).toEqual({
+      by_id: '/dev/disk/by-id/virtio-HC.X01',
+      identity_kind: 'serial',
+      identity_value: 'HC.X01',
+    });
+  });
+});
+
+describe('lvmCandidates', () => {
+  it('offers only disks with their own label serial', () => {
+    const own = node({
+      id: 'block:252:16',
+      name: 'vdb',
+      identifiers: [serial('HCRAID01'), byId('virtio-HCRAID01')],
+    });
+    const ctrl = node({
+      id: 'block:259:0',
+      name: 'nvme0n1',
+      identifiers: [{ ...serial('CTRL01'), scope: 'controller' as const }, byId('nvme-eui.0025385b71b2e3a1')],
+    });
+    expect(lvmCandidates([own, ctrl], []).map((c) => [c.node.name, c.serial])).toEqual([['vdb', 'HCRAID01']]);
   });
 });
 
