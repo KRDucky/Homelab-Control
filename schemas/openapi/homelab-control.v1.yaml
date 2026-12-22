@@ -64,7 +64,7 @@ components:
       required: [username, scopes, csrf_token, version]
       properties:
         username: { type: string, pattern: '^[a-z_][a-z0-9_-]{0,31}$' }
-        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read, docker.read, docker.operate, docker.configure, docker.destroy] } }
+        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, storage.mount, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read, docker.read, docker.operate, docker.configure, docker.destroy] } }
         csrf_token: { type: string }
         version: { type: string }
         step_up_until: { type: string, format: date-time, description: 'When the password re-entry of this session (D-3) lapses; absent when there is none' }
@@ -297,6 +297,58 @@ components:
       properties:
         operation_id: { type: string }
         action: { type: string }
+        outcome: { type: string }
+        message: { type: string }
+        recovery: { type: array, items: { type: string } }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    StorageMountRequest:
+      type: object
+      additionalProperties: false
+      required: [by_id, identity_kind, identity_value, path, confirm]
+      description: A persistent ext4 mount of one by-id disk or partition. Nothing on the disk is changed.
+      properties:
+        by_id: { type: string }
+        identity_kind: { type: string, enum: [wwn, nvme-uuid, serial] }
+        identity_value: { type: string }
+        path: { type: string, pattern: '^/(mnt|srv)(/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){1,3}$', description: 'One to three plain names under /mnt or /srv.' }
+        read_only: { type: boolean }
+        confirm: { type: array, items: { type: string, enum: [mount] }, minItems: 1, maxItems: 1 }
+        token: { type: string, description: Present only on apply. }
+    StorageUnmountRequest:
+      type: object
+      additionalProperties: false
+      required: [path, confirm]
+      description: Remove a mount that Homelab Control added. The directory and the data are kept.
+      properties:
+        path: { type: string, pattern: '^/(mnt|srv)(/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){1,3}$' }
+        confirm: { type: array, items: { type: string, enum: [unmount] }, minItems: 1, maxItems: 1 }
+        token: { type: string, description: Present only on apply. }
+    StorageMountPlan:
+      type: object
+      additionalProperties: false
+      required: [action, risk, step_up_required, confirmation_required, token, expires_at, path, mount_unit, fstab_line, effect, consequences, warnings]
+      properties:
+        action: { type: string, enum: [mount, unmount] }
+        risk: { type: string, enum: [disruptive] }
+        step_up_required: { type: boolean, enum: [true] }
+        confirmation_required: { type: boolean, enum: [true] }
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+        path: { type: string }
+        mount_unit: { type: string, description: The systemd mount unit (systemd-escape --path). }
+        fstab_line: { type: string, description: The /etc/fstab line that is added or removed. }
+        fs_uuid: { type: string }
+        effect: { type: string }
+        consequences: { type: array, items: { type: string } }
+        warnings: { type: array, items: { type: string } }
+    StorageMountOutcome:
+      type: object
+      additionalProperties: false
+      required: [operation_id, action, outcome, message, started_at, finished_at]
+      properties:
+        operation_id: { type: string }
+        action: { type: string, enum: [mount, unmount] }
         outcome: { type: string }
         message: { type: string }
         recovery: { type: array, items: { type: string } }
@@ -5488,6 +5540,124 @@ paths:
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Audit unavailable before exec, the broker journal is down, or the storage write helper is not enabled', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/mount/plan:
+    post:
+      summary: Review a persistent ext4 mount under /mnt or /srv (scope storage.mount). Nothing is mounted.
+      description: >
+        Requires storage.mount (partition and format scopes do not grant it).
+        The storage write helper (ADR 0019, kind fs.mount.ext4) reads the ext4
+        superblock UUID itself, checks that the disk is unmounted and carries no
+        storage label, that the mount point is missing or an empty directory and
+        not a mount point, and that /etc/fstab has no line for that path, that
+        filesystem or that disk. The plan shows the exact fstab line
+        (UUID=, nofail, x-systemd.device-timeout=10s, x-homelab-control).
+        The audit record is the path.
+      security: [{ session: [], csrf: [] }]
+      x-required-scope: storage.mount
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageMountRequest' }
+      responses:
+        '200': { description: 'Review token. Nothing is changed.', content: { application/json: { schema: { $ref: '#/components/schemas/StorageMountPlan' } } } }
+        '400': { description: Malformed body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example not ext4, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Already in /etc/fstab, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, systemctl or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/mount/apply:
+    post:
+      summary: Add the reviewed fstab line and mount it (scope storage.mount).
+      description: >
+        Requires the plan token and a recent password re-entry. The helper
+        reviews again, backs up /etc/fstab to /etc/fstab.hc-storage-bak,
+        appends the line, runs systemctl daemon-reload and systemctl start of
+        the mount unit, and reads the mount back. A mount that does not come up
+        is stopped, the table restored and a directory it created removed.
+      security: [{ session: [], csrf: [] }]
+      x-required-scope: storage.mount
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/StorageMountRequest' }
+                - type: object
+                  required: [token]
+      responses:
+        '200': { description: 'Result. For a mount, succeeded means the reviewed disk was read back at the path; for an unmount, that nothing is mounted there and the managed line is gone. failed means the change was rolled back or not made; uncertain is not retried.', content: { application/json: { schema: { $ref: '#/components/schemas/StorageMountOutcome' } } } }
+        '400': { description: Malformed body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example not ext4, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Already in /etc/fstab, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, systemctl or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/unmount/plan:
+    post:
+      summary: Review removing a managed mount (scope storage.mount). Nothing is unmounted.
+      description: >
+        Requires storage.mount. Only a line Homelab Control wrote (option
+        x-homelab-control) is removed; any other line for the path is refused.
+        The audit record is the path.
+      security: [{ session: [], csrf: [] }]
+      x-required-scope: storage.mount
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StorageUnmountRequest' }
+      responses:
+        '200': { description: 'Review token. Nothing is changed.', content: { application/json: { schema: { $ref: '#/components/schemas/StorageMountPlan' } } } }
+        '400': { description: Malformed body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example not ext4, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Already in /etc/fstab, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, systemctl or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/unmount/apply:
+    post:
+      summary: Unmount a managed mount and remove its fstab line (scope storage.mount).
+      description: >
+        Requires the plan token and a recent password re-entry. The helper runs
+        systemctl stop of the mount unit and removes the line only once nothing
+        is mounted at the path; a busy mount fails with /etc/fstab unchanged.
+        The directory and the data on the disk are kept.
+      security: [{ session: [], csrf: [] }]
+      x-required-scope: storage.mount
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/StorageUnmountRequest' }
+                - type: object
+                  required: [token]
+      responses:
+        '200': { description: 'Result. For a mount, succeeded means the reviewed disk was read back at the path; for an unmount, that nothing is mounted there and the managed line is gone. failed means the change was rolled back or not made; uncertain is not retried.', content: { application/json: { schema: { $ref: '#/components/schemas/StorageMountOutcome' } } } }
+        '400': { description: Malformed body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example not ext4, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Already in /etc/fstab, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, systemctl or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/replace/review:
     post:
       summary: Review running a drive replacement (scope storage.replace). Nothing is run.

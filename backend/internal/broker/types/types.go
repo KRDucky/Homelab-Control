@@ -522,6 +522,40 @@ type PartitionWriteOutcome struct {
 	FinishedAt  time.Time `json:"finished_at"`
 }
 
+// StorageMountPlan is the result of storage.mount.plan and
+// storage.unmount.plan. Nothing is mounted, unmounted or written. The token is
+// bound to the disk (mount) or the mount point (unmount), the mount point and
+// the current /etc/fstab.
+type StorageMountPlan struct {
+	Action               string    `json:"action"`
+	Risk                 string    `json:"risk"`
+	StepUpRequired       bool      `json:"step_up_required"`
+	ConfirmationRequired bool      `json:"confirmation_required"`
+	Token                string    `json:"token"`
+	ExpiresAt            time.Time `json:"expires_at"`
+	Path                 string    `json:"path"`
+	MountUnit            string    `json:"mount_unit"`
+	FstabLine            string    `json:"fstab_line"`
+	FSUUID               string    `json:"fs_uuid,omitempty"`
+	Effect               string    `json:"effect"`
+	Consequences         []string  `json:"consequences"`
+	Warnings             []string  `json:"warnings"`
+}
+
+// StorageMountOutcome is the result of storage.mount.apply and
+// storage.unmount.apply. Succeeded for a mount means the reviewed disk was
+// read back at the mount point; for an unmount, that nothing is mounted there
+// and the managed line is gone.
+type StorageMountOutcome struct {
+	OperationID string    `json:"operation_id"`
+	Action      string    `json:"action"`
+	Outcome     string    `json:"outcome"`
+	Message     string    `json:"message"`
+	Recovery    []string  `json:"recovery,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
+	FinishedAt  time.Time `json:"finished_at"`
+}
+
 // Ext4FormatOutcome is the result of ext4.format.apply. Succeeded means
 // the format child exited 0 and the device rdev still matched the plan. It does
 // not read the superblock back.

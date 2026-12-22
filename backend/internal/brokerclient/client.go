@@ -112,6 +112,11 @@ var opTimeouts = map[string]time.Duration{
 	// GPT partition: plan is a short root read; apply's broker budget is 3 minutes.
 	"storage.partition.plan":  40 * time.Second,
 	"storage.partition.apply": 6 * time.Minute,
+	// Mounts: apply budgets of 4 and 3 minutes (systemctl calls of 30s each).
+	"storage.mount.plan":    40 * time.Second,
+	"storage.mount.apply":   5 * time.Minute,
+	"storage.unmount.plan":  40 * time.Second,
+	"storage.unmount.apply": 4 * time.Minute,
 }
 
 // helperClientMargin covers the broker's relay margin and the socket round

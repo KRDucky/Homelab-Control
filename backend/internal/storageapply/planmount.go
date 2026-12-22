@@ -17,7 +17,7 @@ import (
 
 // SystemctlTimeout bounds each systemctl call. The mount line has
 // x-systemd.device-timeout=10s, so a missing disk fails well inside it.
-var SystemctlTimeout = 90 * time.Second
+var SystemctlTimeout = 30 * time.Second
 
 // mountPlan is the reviewed change of a mount kind.
 type mountPlan struct {

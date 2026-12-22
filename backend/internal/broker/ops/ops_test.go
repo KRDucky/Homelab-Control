@@ -121,6 +121,10 @@ func TestRegistryIsClosed(t *testing.T) {
 		"ext4.format.apply":       {PrivNone, "ext4.format", "apply"},
 		"storage.partition.plan":  {PrivNone, "storage.partition", "plan"},
 		"storage.partition.apply": {PrivNone, "storage.partition", "apply"},
+		"storage.mount.plan":      {PrivNone, "storage.mount", "plan"},
+		"storage.mount.apply":     {PrivNone, "storage.mount", "apply"},
+		"storage.unmount.plan":    {PrivNone, "storage.mount", "plan"},
+		"storage.unmount.apply":   {PrivNone, "storage.mount", "apply"},
 		// M9-2: no broker privilege; hc-storage-replace does the device work.
 		"storage.replace.plan":  {PrivNone, "storage.replace", "plan"},
 		"storage.replace.apply": {PrivNone, "storage.replace", "apply"},
@@ -140,7 +144,7 @@ func TestRegistryIsClosed(t *testing.T) {
 		phase := ""
 		if op.Write != nil {
 			phase = op.Write.Phase
-			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "storage-apply:<identity>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-apply:<identity>", "storage.replace": "storage-replace:<technology>:<target>",
+			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "storage-apply:<identity>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-apply:<identity>", "storage.mount": "storage-apply:<identity>", "storage.unmount": "storage-apply:mount:<path>", "storage.replace": "storage-replace:<technology>:<target>",
 				"docker.onboarding": "docker-onboarding", "files.permissions": "files-permissions",
 				"docker.project.lifecycle": "docker-project:<endpoint>/<project>", "docker.project.destroy": "docker-project:<endpoint>/<project>",
 				"docker.project.adopt": "docker-project:<endpoint>/<project>", "docker.project.edit": "docker-project:<endpoint>/<project>"}[strings.TrimSuffix(strings.TrimSuffix(name, ".plan"), ".apply")]
@@ -208,7 +212,7 @@ func TestRegistryIsClosed(t *testing.T) {
 	if reg["host.settings.plan"].Scope != "host.settings.apply" || reg["host.settings.apply"].Scope != "host.settings.apply" {
 		t.Error("host.settings plan/apply must require host.settings.apply, never host.settings.preview")
 	}
-	for _, name := range []string{"ext4.format.apply", "storage.partition.apply"} {
+	for _, name := range []string{"ext4.format.apply", "storage.partition.apply", "storage.mount.apply", "storage.unmount.apply"} {
 		if len(reg[name].Write.Templates) != 0 {
 			t.Errorf("%s holds root templates; storage writes run in hc-storage-apply (ADR 0019)", name)
 		}
@@ -221,6 +225,11 @@ func TestRegistryIsClosed(t *testing.T) {
 	}
 	if reg["storage.partition.plan"].Scope != "storage.partition" || reg["storage.partition.apply"].Scope != "storage.partition" {
 		t.Error("partition must require storage.partition, never storage.read")
+	}
+	for _, name := range []string{"storage.mount.plan", "storage.mount.apply", "storage.unmount.plan", "storage.unmount.apply"} {
+		if reg[name].Scope != "storage.mount" || fmt.Sprint(reg[name].Write.Risks) != "[disruptive]" || len(reg[name].Write.Templates) != 0 {
+			t.Errorf("%s must require storage.mount, be disruptive (step-up) and hold no root templates", name)
+		}
 	}
 }
 
@@ -407,6 +416,10 @@ func TestAdmissionClasses(t *testing.T) {
 		"ext4.format.apply":              AdmissionControlApply,
 		"storage.partition.plan":         AdmissionControlPlan,
 		"storage.partition.apply":        AdmissionControlApply,
+		"storage.mount.plan":             AdmissionControlPlan,
+		"storage.mount.apply":            AdmissionControlApply,
+		"storage.unmount.plan":           AdmissionControlPlan,
+		"storage.unmount.apply":          AdmissionControlApply,
 		"network.ports.list":             AdmissionSystemRead,
 		"network.firewall.config":        AdmissionSystemRead,
 		"docker.endpoints.list":          AdmissionSystemRead,

@@ -93,6 +93,14 @@ type storageWrite struct {
 	verb             string // past participle: "partitioned", "formatted"
 	recovery         []string
 	budget           time.Duration // the helper apply call
+	risk             string        // empty: destructive
+}
+
+func (w storageWrite) riskLevel() string {
+	if w.risk == "" {
+		return RiskDestructive
+	}
+	return w.risk
 }
 
 // review asks the helper to review req and returns the result or a broker
@@ -127,7 +135,7 @@ func (w storageWrite) plan(ctx context.Context, env *Env, req storageapply.Reque
 		return res, "", writes.Binding{}, err
 	}
 	tok, b, err := env.Writes.Mint(writes.Binding{Op: w.op, Action: w.action, Target: target,
-		Actor: env.Actor.User, Session: env.Actor.Session, StateDigest: res.Digest, Risk: RiskDestructive})
+		Actor: env.Actor.User, Session: env.Actor.Session, StateDigest: res.Digest, Risk: w.riskLevel()})
 	if err != nil {
 		return res, "", writes.Binding{}, &proto.Error{Code: proto.CodeInternal, Message: "could not issue a plan token"}
 	}
