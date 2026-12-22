@@ -17,9 +17,6 @@ same split from the lockfile.
 | github.com/google/uuid | 1.6.0 | BSD-3-Clause | Statically linked into `hc-api`, `hlctl` | Go dependency allowlist; `go version -m` |
 | github.com/dustin/go-humanize | 1.0.1 | MIT | Statically linked into `hc-api`, `hlctl` | Go dependency allowlist; `go version -m` |
 | github.com/remyoudompheng/bigfft | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause | Statically linked into `hc-api`, `hlctl` | Go dependency allowlist; `go version -m` |
-| github.com/coreos/go-oidc/v3 | 3.21.0 | Apache-2.0 | Statically linked into `hc-api`, `hlctl` | Go dependency allowlist; `go version -m` |
-| github.com/go-jose/go-jose/v4 | 4.1.7 | Apache-2.0 | Statically linked into `hc-api`, `hlctl` | Go dependency allowlist; `go version -m` |
-| golang.org/x/oauth2 | 0.37.0 | BSD-3-Clause | Statically linked into `hc-api`, `hlctl` | Go dependency allowlist; `go version -m` |
 | react | 19.3.1 | MIT | JS bundle embedded in `hc-api` | Production source map |
 | react-dom | 19.3.1 | MIT | JS bundle embedded in `hc-api` | Production source map |
 | scheduler | 0.28.0 | MIT | JS bundle embedded in `hc-api` (react-dom dependency) | Production source map |

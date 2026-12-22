@@ -563,6 +563,6 @@ describe('files write slice', () => {
     fireEvent.click(within(openDetails()).getByRole('button', { name: 'Delete' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete file' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-    expect(await within(dialog).findByLabelText(/re-enter to confirm/)).toBeTruthy();
+    expect(await within(dialog).findByLabelText(/Your sudo password/)).toBeTruthy();
   });
 });

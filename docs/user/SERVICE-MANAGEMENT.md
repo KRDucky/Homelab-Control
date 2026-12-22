@@ -40,18 +40,10 @@ If unit-file listing fails, the runtime list is still shown, but installed-only 
 
 ## Who can use it
 
-The permission is the scope **`services.operate`**. New accounts get it by default (owner
-2026-11-20); an existing account does not until `hlctl user scopes` replaces its list. An
-administrator grants it explicitly on the server:
-
-```sh
-sudo hlctl user scopes --file /etc/homelab-control/users.json --username alice \
-  --scopes system.read,services.read,services.logs,services.operate,audit.read
-sudo systemctl restart homelab-control.service
-```
-
-Sign in again afterwards: a session keeps the scopes it had at sign-in, minus any that were removed
-since. Removing `services.operate` takes effect on existing sessions at their next request.
+Anyone who can sign in: since [ADR 0018](../adr/0018-system-account-login.md) that is a system
+account in the `sudo` group, and it holds every scope, including **`services.operate`**. Stop and
+restart ask for your sudo password. Taking the account out of the `sudo` group ends its access
+within 10 seconds.
 
 Without the scope the Services page stays read-only and says why. The server refuses the operation
 too; hiding the buttons is only a convenience.
@@ -150,15 +142,8 @@ report that the unit file changed on disk. Homelab Control reads the setting fro
 page shows the new value at once.
 
 ### Who can use it
-The scope **`services.configure`**, granted by default to new accounts (owner 2026-11-20), never
-implied by `services.operate`, and added to an existing account only by `hlctl user scopes` replacing
-its list:
-
-```sh
-sudo hlctl user scopes --file /etc/homelab-control/users.json --username alice \
-  --scopes system.read,services.read,services.configure,audit.read
-sudo systemctl restart homelab-control.service
-```
+The scope **`services.configure`**, which every signed-in administrator holds (ADR 0018). It is a
+separate scope on the server, never implied by `services.operate`.
 
 ### The flow
 1. The Services page offers *Enable at boot* for units reported **disabled** and *Disable at boot* for
@@ -234,14 +219,9 @@ service.
   look like secrets are replaced by `[redacted]`. This is heuristic and **not a secrecy guarantee**:
   secrets passed as positional arguments (`-u user:pass`, `-pSECRET`), inside quoted header values or
   URL query strings, or under setting names without words such as "password", "secret" or "token" are
-  not detected. **This permission can disclose sensitive configuration.** New accounts get
-  `services.files` and `services.logs` by default (owner 2026-11-20). Neither is implied by
-  `services.read`, `services.operate` or `services.configure`. An existing account does not receive
-  them until `hlctl user scopes` replaces its list. `audit.read` stays off that default list.
-- **Downgrading** to a build without `services.files` (any build before this one): remove the scope from every
-  account first (`hlctl user scopes …` without it). A users file naming a scope the running build does not
-  know is rejected at start-up, and `hc-api` then does not start (`users file: … unknown scope`). The same
-  applies to `services.configure` for builds before M2-3.
+  not detected. **This permission can disclose sensitive configuration.** Every signed-in
+  administrator holds `services.files` and `services.logs` (ADR 0018); on the server neither is
+  implied by `services.read`, `services.operate` or `services.configure`.
 - **Timers** and **Sockets** tabs: schedule, last and next run, listen addresses and activated units,
   as systemd reports them.
 

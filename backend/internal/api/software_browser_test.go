@@ -20,6 +20,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/broker/proto"
 	"homelab-control/backend/internal/broker/types"
 	"homelab-control/backend/internal/hostinfo"
@@ -83,11 +84,8 @@ func TestSoftwareBrowserFixture(t *testing.T) {
 	nonce := make([]byte, 24)
 	_, _ = rand.Read(nonce)
 	password := hex.EncodeToString(nonce)
-	hash, e := auth.HashPassword(password, auth.MinIterations)
-	if e != nil {
-		t.Fatal(e)
-	}
-	users := &auth.UsersFile{Version: 1, Users: []auth.User{{Username: "browser", PasswordHash: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopePackagesRead}}}}
+	hash := password
+	users := &authtest.Users{Users: []authtest.User{{Username: "browser", Password: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopePackagesRead}}}}
 	al := audit.New(io.Discard)
 	etc := filepath.Join(runtimeDir, "etc")
 	if e = os.MkdirAll(etc, 0700); e != nil {
@@ -98,7 +96,7 @@ func TestSoftwareBrowserFixture(t *testing.T) {
 	}
 	col := &hostinfo.Collector{Roots: hostinfo.Roots{Proc: filepath.Join(runtimeDir, "proc"), Sys: filepath.Join(runtimeDir, "sys"), Etc: etc},
 		Statfs: func(string) (uint64, uint64, uint64, error) { return 1, 1, 1, nil }}
-	server := New(Config{}, auth.NewStore(users), al, col, os.DirFS(uiPath)).WithBroker(&softwareBroker{results: softwareBrokerResults()})
+	server := New(Config{}, authtest.New(users), al, col, os.DirFS(uiPath)).WithBroker(&softwareBroker{results: softwareBrokerResults()})
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)

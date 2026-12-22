@@ -4,9 +4,12 @@ SPDX-FileCopyrightText: 2026 The Homelab Control Authors
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# OIDC single sign-on (working skeleton)
+# OIDC single sign-on (withdrawn)
 
-**Status:** development slice for review (2026-11-05). This has not been tested against a real provider and has not been accepted. Libraries: ADR 0006 amendment 3.
+**Withdrawn 2026-12-21:** the owner decided "no OIDC etc." ([ADR 0018](../adr/0018-system-account-login.md)).
+The code, routes, flag, login button and libraries are removed. This page is kept as history only.
+
+**Former status:** development slice for review (2026-11-05). This has not been tested against a real provider and has not been accepted. Libraries: ADR 0006 amendment 3.
 
 ## What it does
 One administrator-configured OpenID Connect provider can sign a user in to an existing local account. The result is the ordinary hc-api session: the same cookie, CSRF token, idle and absolute timeouts, revocation and audit trail. Scopes always come from the local account in `users.json`, never from token claims. Local password login is unchanged and stays the recovery path.

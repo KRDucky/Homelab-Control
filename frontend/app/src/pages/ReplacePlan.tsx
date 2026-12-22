@@ -303,7 +303,7 @@ export function RunReplacement({
               </label>{' '}
               {review.step_up_required && (
                 <label>
-                  Password{' '}
+                  Your sudo password{' '}
                   <input
                     type="password"
                     value={password}

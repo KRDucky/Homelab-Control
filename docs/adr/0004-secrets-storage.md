@@ -28,8 +28,11 @@ keyrings (Secret Service) are not available; TPMs are present on some hardware o
 - **Redaction** is centralised: the audit and log writers accept typed fields only; secret types have no
   string representation.
 - **M0 specifics:** password hashes in `users.json` (0600, refused if broader); audit log 0600 JSONL;
-  session IDs never stored raw; no other secrets exist yet.
-- **Exception: OIDC client secret (Proposed; supervisor design disposition and implementation
+  session IDs never stored raw; no other secrets exist yet. *Since ADR 0018 (2026-12-21) Homelab
+  Control stores no password hashes: passwords are the system accounts' own, checked by the broker
+  with `unix_chkpwd`, and pass hc-api → broker → `unix_chkpwd` stdin only.*
+- **Withdrawn 2026-12-21 (ADR 0018, owner: "no OIDC etc."); kept as history.**
+  **Exception: OIDC client secret (Proposed; supervisor design disposition and implementation
   review, 2026-11-06; not an owner acceptance).** The optional OIDC `client_secret`
   (`docs/security/OIDC-SSO.md`) authenticates hc-api itself to the identity provider. It is used only by
   the unprivileged hc-api, for the token exchange. It is not a secret for a host operation run by the

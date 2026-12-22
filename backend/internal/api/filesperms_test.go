@@ -224,11 +224,3 @@ func TestDirectoryPickerListsDirectoriesOnly(t *testing.T) {
 		t.Fatalf("roots: %s", rr.Body)
 	}
 }
-
-func TestNewScopesAreNotDefault(t *testing.T) {
-	for _, s := range strings.Split(auth.DefaultScopes, ",") {
-		if strings.TrimSpace(s) == auth.ScopeDockerConfigure {
-			t.Fatal("docker.configure must not be a default scope")
-		}
-	}
-}

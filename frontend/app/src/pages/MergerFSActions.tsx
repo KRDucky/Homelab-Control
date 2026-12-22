@@ -74,7 +74,7 @@ export function MergerFSActions({
     try {
       if (plan.step_up_required) {
         if (!password) {
-          setError('Enter your password to confirm this operation.');
+          setError('Enter your sudo password to confirm this operation.');
           return;
         }
         await stepUp(password, csrf);
@@ -230,7 +230,7 @@ export function MergerFSActions({
           )}
           {plan.step_up_required && (
             <label>
-              Password
+              Your sudo password
               <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
             </label>
           )}

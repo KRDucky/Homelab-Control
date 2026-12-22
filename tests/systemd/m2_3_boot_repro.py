@@ -36,7 +36,6 @@ PW = os.environ.get("HC_PW", "")
 ETC = "/etc/systemd/system"
 LIB = "/usr/lib/systemd/system"
 RUN = "/run/systemd/system"
-USERS = "/etc/homelab-control/users.json"
 STATE = "/var/lib/hc-rr-state.json"
 SLEEP = "[Service]\nType=simple\nExecStart=/bin/sleep infinity\n"
 WANTED = "[Install]\nWantedBy=multi-user.target\n"
@@ -232,9 +231,7 @@ def pre():
     print(sh("systemctl", "--version").splitlines()[0])
     print(f"PRODUCT  {sh('hlctl', 'version') or sh('dpkg-query', '-W', 'homelab-control') or sh('rpm', '-q', 'homelab-control')}")
     st, sess = call("GET", "/api/v1/auth/session")
-    grant = ",".join(sorted(set(sess.get("scopes") or []) | {"services.read", "services.operate", "services.configure"}))
-    subprocess.run(["hlctl", "user", "scopes", "--file", USERS, "--username", "admin", "--scopes", grant], check=True, capture_output=True)
-    subprocess.run(["chown", "homelab-control:homelab-control", USERS], check=True)
+    # ADR 0018: the signed-in system administrator already holds every scope.
     subprocess.run(["systemctl", "restart", "homelab-control.service"], check=True)
     for _ in range(100):
         try:

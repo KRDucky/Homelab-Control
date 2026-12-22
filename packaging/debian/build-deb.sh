@@ -87,7 +87,7 @@ Architecture: $arch
 Maintainer: Homelab Control developers <noreply@example.invalid>
 Section: admin
 Priority: optional
-Depends: adduser | systemd
+Depends: adduser | systemd, libpam-modules-bin
 Recommends: systemd, smartmontools
 Suggests: lvm2
 Homepage: https://github.com/KRDucky/Homelab-Control
@@ -151,10 +151,9 @@ if [ "$1" = configure ]; then
     systemctl enable homelab-control-audit-retention.timer >/dev/null 2>&1 || true
     if [ -d /run/systemd/system ]; then systemctl start homelab-control-audit-retention.timer || true; fi
   fi
-  echo "homelab-control installed but NOT enabled. Create an account with:"
-  echo "  sudo hlctl user add --file /etc/homelab-control/users.json --username admin"
-  echo "  sudo chown homelab-control:homelab-control /etc/homelab-control/users.json"
-  echo "then configure /etc/homelab-control/hc-api.env and run:"
+  echo "homelab-control installed but NOT enabled. Sign in with an account on this"
+  echo "host that is in the sudo group (uid 1000 or above, not root)."
+  echo "Configure /etc/homelab-control/hc-api.env, then run:"
   echo "  systemctl enable --now homelab-control-broker.socket homelab-control.service"
   echo "The mergerfs apply marker is installed. Its socket is not enabled and does not start at boot."
   echo "APT settings and mirror changes need: systemctl enable --now homelab-control-apt-apply.socket"
@@ -173,7 +172,8 @@ cat > "$stage/DEBIAN/postrm" <<'PRM'
 #!/bin/sh
 set -e
 if [ "$1" = purge ]; then
-  rm -f /etc/homelab-control/users.json
+  # users.json and oidc.json are from releases before ADR 0018 (no longer read).
+  rm -f /etc/homelab-control/users.json /etc/homelab-control/oidc.json
   rmdir /etc/homelab-control 2>/dev/null || true
   echo "State, audit data and audit archives kept in /var/lib/homelab-control, /var/log/homelab-control and /var/log/homelab-control-broker (remove manually if no longer needed)."
 fi

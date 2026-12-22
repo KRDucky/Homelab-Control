@@ -3,8 +3,8 @@
 Homelab Control is an independent, open-source Linux server administration platform for homelabs and
 NAS machines. It is built from its own components:
 
-- **`hc-api`**: an unprivileged Go web service with local accounts, persistent sessions, role-scoped
-  access, CSRF and Origin checks, and a versioned OpenAPI contract. It embeds the web UI.
+- **`hc-api`**: an unprivileged Go web service with sign-in by the host's own accounts, persistent
+  sessions, CSRF and Origin checks, and a versioned OpenAPI contract. It embeds the web UI.
 - **`hc-broker`** authenticates local callers and exposes a closed set of typed reads and
   changes. It has no general shell or arbitrary command interface
   ([ADR 0001](docs/adr/0001-privilege-boundary.md), [ADR 0008](docs/adr/0008-broker-design.md)).
@@ -21,7 +21,7 @@ not affiliated with or endorsed by the Webmin project.
 
 ![Homelab Control dashboard: host, processor, memory, storage, network and module status from a test VM](docs/screenshots/overview-desktop.png)
 
-<sub>The dashboard at capture time, signed in with a read-only test account on a disposable Ubuntu 26.04
+<sub>The dashboard at capture time (before ADR 0018), signed in with a read-only test account on a disposable Ubuntu 26.04
 VM. More screenshots: [Web UI screenshots](#web-ui-screenshots).</sub>
 
 ## Current web interface
@@ -98,16 +98,17 @@ This overview describes the source tree. Availability depends on enabled modules
 installed helpers and host support. A merged change alone does not establish installed-system
 validation, owner acceptance or activation.
 
-### Default account scopes
+### Accounts
 
-`system.read, services.read, hardware.read, services.operate, services.configure, services.logs, services.files, services.systemctl`
-
-**New local accounts can manage services by default.** Omitting `--scopes` from `hlctl user add`
-grants the list above, including access to journal entries, unit contents and selected host power
-operations. Specify a smaller list for a reader. Upgrades preserve existing account scopes.
-The Audit page requires a separate `audit.read` grant.
-See [service management](docs/user/SERVICE-MANAGEMENT.md) and the
-[scope definitions](backend/internal/auth/users.go).
+Homelab Control has no accounts of its own ([ADR 0018](docs/adr/0018-system-account-login.md)).
+Sign in with an account on the host that may use sudo: uid 1000 or above, a login shell,
+and a member of the `sudo` group. `root` can sign in only while the root account is enabled (it is
+locked on Ubuntu); the pages then warn against it. The password is the account's own
+system password, checked by the broker. Such an account can do everything the installed modules
+offer. Disruptive changes ask for the same password again (the sudo password prompt).
+Taking the account out of the `sudo` group ends its access within 10 seconds.
+The `users.json` file and `hlctl user` of earlier releases are no longer used; an upgrade leaves the
+old file in place, and purging the package removes it.
 
 ### Published release
 The only published release is the **unsigned development prerelease
@@ -122,7 +123,7 @@ Do not use the source inventory below as a feature list for that prerelease.
 
 | Area | Examples and limits |
 |---|---|
-| Authentication | Local accounts, persistent sessions and session revocation. [OIDC](docs/security/OIDC-SSO.md) is a development slice. [PAM is deferred](docs/security/PAM-AUTH-DEFERRED.md). |
+| Authentication | Sign-in with the host's sudo-capable accounts, a sudo password prompt for disruptive changes, persistent sessions and session revocation ([ADR 0018](docs/adr/0018-system-account-login.md)). There is no single sign-on. |
 | Services | Unit inventory, logs, unit contents, lifecycle, enablement and closed systemctl operations. The November 2026 [owner decision](docs/STATUS.md#production-service-management-2026-11-21) covers service management. |
 | Hardware and storage | DMI, drive identity, manual bay layouts and optional SMART and LVM probes. Partition, ext4 format and drive replacement workflows have separate permissions and prerequisites. |
 | Software and files | Package inventory, previews, APT configuration and mirrors. File operations are confined to configured roots. |
@@ -138,18 +139,22 @@ on a result.
 
 ## Quick start (development)
 Use the [development prerequisites](docs/dev/DEVELOPMENT.md#requirements), including the
-Rust target and C compiler for the retention worker. This loopback example creates a reader
-in a private development directory and disables the broker connection.
+Rust target and C compiler for the retention worker. Sign-in checks passwords in the root broker,
+which belongs only on a disposable machine. This loopback example uses the test-only stand-in
+broker instead, with one fixture account (`dev`) in a private development directory.
 
 ```bash
 make build
-mkdir -p .dev && chmod 700 .dev
-read -rs PW && printf '%s\n' "$PW" | build/hlctl user add --file .dev/users.json --username reader --scopes system.read; unset PW
-build/hc-api -dev-insecure-http -listen 127.0.0.1:9180 -broker-socket="" -users-file .dev/users.json -state-db .dev/state.db
-# open http://127.0.0.1:9180/
+mkdir -p .dev/etc && chmod 700 .dev
+printf 'dev:x:1000:100::/home/dev:/bin/bash\n' > .dev/etc/passwd
+printf 'sudo:x:27:dev\n' > .dev/etc/group
+read -rs PW && printf '{"admins":{"dev":"%s"},"others":{}}\n' "$PW" > .dev/accounts.json; unset PW
+python3 tests/integration/fake_broker.py .dev/broker.sock .dev/accounts.json &
+build/hc-api -dev-insecure-http -listen 127.0.0.1:9180 -broker-socket .dev/broker.sock -dev-etc-dir .dev/etc -state-db .dev/state.db
+# open http://127.0.0.1:9180/ and sign in as dev
 ```
-This account can read the host overview. It has no service or hardware scopes.
-Run the broker only on a disposable machine. See [`docs/dev/DEVELOPMENT.md`](docs/dev/DEVELOPMENT.md).
+The stand-in answers only the password check, so pages that need the broker report it unavailable.
+See [`docs/dev/DEVELOPMENT.md`](docs/dev/DEVELOPMENT.md).
 Tests: `make check`. Building from a release source archive: [`BUILDING.md`](BUILDING.md).
 
 ## Repository map
@@ -164,7 +169,7 @@ Tests: `make check`. Building from a release source archive: [`BUILDING.md`](BUI
 | `docs/` | Specifications, ADRs, threat model, compliance records, plans and test evidence |
 
 ## Security model
-The unprivileged `hc-api` cannot spawn processes. Health, login and OIDC routes are public.
+The unprivileged `hc-api` cannot spawn processes. Health and login routes are public.
 Other routes require a session and enforce any required scopes. Non-GET requests require an
 allowed Origin. Login creates the session. Other non-GET requests and selected sensitive reads
 also require the session CSRF token.
@@ -173,7 +178,8 @@ The broker checks the calling UID on its Unix socket. Its [operation registry](b
 includes changes to services, host settings, APT configuration and storage. Dedicated helpers
 have their own restrictions. Review the [write authorization design](docs/adr/0011-write-operation-authorization.md)
 and [broker checklist](docs/dev/BROKER-WRITE-OPERATIONS.md) for plan tokens, target revalidation
-and journaling. An account's service scopes do not authorize unrelated storage or package changes.
+and journaling. The API still checks a scope on every route; since ADR 0018 a signed-in
+administrator holds them all.
 
 Threat model: [`docs/security/THREAT-MODEL.md`](docs/security/THREAT-MODEL.md).
 

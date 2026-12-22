@@ -104,25 +104,6 @@ License: BSD-3-clause~github.com-remyoudompheng-bigfft
 Comment: Go module github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec, compiled into /usr/bin/hc-api and /usr/bin/hlctl (not hc-broker).
  Source (module zip) in the release source archive under vendor-sources/go/download.
 
-Files: vendor-sources/go/download/github.com/coreos/go-oidc/v3/*
-Copyright: 2014 CoreOS, Inc
-License: Apache-2.0
-Comment: Go module github.com/coreos/go-oidc/v3 v3.21.0, compiled into /usr/bin/hc-api and /usr/bin/hlctl (not hc-broker).
- Source (module zip) in the release source archive under vendor-sources/go/download. Further notices shipped with the module (NOTICE) are reproduced in
- THIRD-PARTY-NOTICES.md.
-
-Files: vendor-sources/go/download/github.com/go-jose/go-jose/v4/*
-Copyright: 2014 Square Inc. and the go-jose authors
-License: Apache-2.0
-Comment: Go module github.com/go-jose/go-jose/v4 v4.1.7, compiled into /usr/bin/hc-api and /usr/bin/hlctl (not hc-broker).
- Source (module zip) in the release source archive under vendor-sources/go/download.
-
-Files: vendor-sources/go/download/golang.org/x/oauth2/*
-Copyright: 2009 The Go Authors.
-License: BSD-3-clause~golang.org-x-oauth2
-Comment: Go module golang.org/x/oauth2 v0.37.0, compiled into /usr/bin/hc-api and /usr/bin/hlctl (not hc-broker).
- Source (module zip) in the release source archive under vendor-sources/go/download.
-
 Files: vendor-sources/cargo/adler2-2.0.1/*
 Copyright: Jonas Schievink <jonasschievink@gmail.com>
 License: 0BSD or Expat or Apache-2.0
@@ -1179,33 +1160,6 @@ License: Apache-2.0
  On Debian systems, the complete text of the Apache License, Version 2.0 can be found in
  "/usr/share/common-licenses/Apache-2.0". The complete licence texts and NOTICE files shipped
  with the Apache-2.0 components are reproduced verbatim in THIRD-PARTY-NOTICES.md.
-
-License: BSD-3-clause~golang.org-x-oauth2
- Redistribution and use in source and binary forms, with or without
- modification, are permitted provided that the following conditions are
- met:
- .
-    * Redistributions of source code must retain the above copyright
- notice, this list of conditions and the following disclaimer.
-    * Redistributions in binary form must reproduce the above
- copyright notice, this list of conditions and the following disclaimer
- in the documentation and/or other materials provided with the
- distribution.
-    * Neither the name of Google LLC nor the names of its
- contributors may be used to endorse or promote products derived from
- this software without specific prior written permission.
- .
- THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
- A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
- LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
- DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
- THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
- OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 License: 0BSD
  Permission to use, copy, modify, and/or distribute this software for

@@ -277,6 +277,7 @@ var rootExecFiles = map[string]bool{
 	"internal/broker/ops/hostsettings_write.go": true, // M2-6 hostnamectl/timedatectl apply (Amendment 4)
 	"internal/broker/ops/ops.go":                true, // registry lists apply's templates (W1)
 	"internal/broker/ops/systemctl.go":          true, // services.systemctl apply (owner 2026-11-21)
+	"internal/broker/ops/authverify.go":         true, // auth.verify calls unix_chkpwd (ADR 0018)
 	"internal/broker/server/server.go":          true, // passes the handle to root-exec ops only
 	"cmd/hc-broker/main.go":                     true, // creates the single handle
 }
@@ -1080,6 +1081,42 @@ func TestFilesPermsHelperConfined(t *testing.T) {
 	for l := range lines {
 		if strings.HasPrefix(l, "DeviceAllow=") || strings.HasPrefix(l, "SupplementaryGroups=") || strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "ReadWritePaths=") {
 			t.Errorf("hc-files-perms unit must not set %s", l)
+		}
+	}
+}
+
+// TestNoBinaryLinksAuthTest: internal/auth/authtest holds plain-text test
+// passwords and an in-memory account store; no shipped binary may link it
+// (fifth review 8).
+func TestNoBinaryLinksAuthTest(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const bad = "homelab-control/backend/internal/auth/authtest"
+	mains, err := filepath.Glob(filepath.Join(root, "cmd/*"))
+	if err != nil || len(mains) == 0 {
+		t.Fatalf("no binaries found: %v", err)
+	}
+	for _, dir := range mains {
+		main := "homelab-control/backend/cmd/" + filepath.Base(dir)
+		visited := map[string]bool{}
+		queue := []string{main}
+		for len(queue) > 0 {
+			p := queue[0]
+			queue = queue[1:]
+			if visited[p] {
+				continue
+			}
+			visited[p] = true
+			for _, imp := range moduleImports(t, root, p) {
+				if imp == bad {
+					t.Errorf("%s links %s via %s", main, bad, p)
+				}
+				if strings.HasPrefix(imp, "homelab-control/backend/") {
+					queue = append(queue, imp)
+				}
+			}
 		}
 	}
 }

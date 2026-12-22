@@ -158,7 +158,7 @@ describe('drive replacement plan', () => {
     const run = screen.getByRole('button', { name: 'Run replacement' }) as HTMLButtonElement;
     expect(run.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText(/serial printed on the new disk/), { target: { value: 'NEW1' } });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
+    fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'pw' } });
     fireEvent.click(run);
     expect(await screen.findByText(/The replacement started/)).toBeTruthy();
     expect(calls.map((c) => c[0])).toEqual([

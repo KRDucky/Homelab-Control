@@ -66,12 +66,7 @@ func TestDockerRoutesRequireSessionScopeCSRF(t *testing.T) {
 	}
 }
 
-func TestDockerScopeIsNotDefault(t *testing.T) {
-	for _, s := range strings.Split(auth.DefaultScopes, ",") {
-		if strings.TrimSpace(s) == auth.ScopeDockerRead {
-			t.Fatal("docker.read must not be a default scope")
-		}
-	}
+func TestDockerScopeIsKnown(t *testing.T) {
 	if !auth.KnownScopes[auth.ScopeDockerRead] {
 		t.Fatal("docker.read unknown")
 	}

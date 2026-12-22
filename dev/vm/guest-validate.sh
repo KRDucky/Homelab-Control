@@ -49,17 +49,16 @@ step "2. rollback: remove keeps config, reinstall reuses it, purge removes it"
 {
   apt-get install -y "$H/pkg.deb" >/dev/null 2>&1
   check "installed" ii "$(dpkg-query -W -f='${db:Status-Abbrev}' homelab-control 2>/dev/null | cut -c1-2)"
-  printf '%s\n' "rb-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')" | hlctl user add --file /etc/homelab-control/users.json --username rollback >/dev/null
-  chown homelab-control:homelab-control /etc/homelab-control/users.json
+  echo "# rollback-marker" >> /etc/homelab-control/hc-api.env
   systemctl enable --now homelab-control-broker.socket homelab-control.service >/dev/null 2>&1
   check "service active before rollback" active "$(systemctl is-active homelab-control.service)"
   apt-get remove -y homelab-control >/dev/null 2>&1
   check "after remove: service unit gone" 0 "$([ -e /usr/lib/systemd/system/homelab-control.service ] && echo 1 || echo 0)"
   check "after remove: nothing listening on 9180" 0 "$(ss -Hltn 'sport = :9180' | wc -l)"
   check "after remove: broker socket gone" 0 "$([ -S /run/homelab-control/broker.sock ] && echo 1 || echo 0)"
-  check "after remove: config kept" 1 "$([ -s /etc/homelab-control/users.json ] && echo 1 || echo 0)"
+  check "after remove: config kept" 1 "$(grep -c '^# rollback-marker$' /etc/homelab-control/hc-api.env)"
   apt-get install -y "$H/pkg.deb" >/dev/null 2>&1
-  check "reinstall keeps existing accounts" 1 "$(grep -c '"rollback"' /etc/homelab-control/users.json)"
+  check "reinstall keeps the administrator's settings" 1 "$(grep -c '^# rollback-marker$' /etc/homelab-control/hc-api.env)"
   check "reinstall does not auto-enable service" disabled "$(systemctl is-enabled homelab-control.service 2>/dev/null || true)"
   apt-get purge -y homelab-control >/dev/null 2>&1
   check "after purge: /etc/homelab-control removed" 0 "$([ -e /etc/homelab-control ] && echo 1 || echo 0)"
@@ -87,9 +86,7 @@ step "3. browser e2e + axe (Playwright, Chromium) against the packaged stack"
   fi
   apt-get install -y "$H/pkg.deb"
   pw="e2e-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  printf '%s\n' "$pw" | hlctl user add --file /etc/homelab-control/users.json --username admin \
-    --scopes system.read,services.read,services.logs,hardware.read,audit.read >/dev/null   # same as tests/e2e/run-m1-e2e.sh
-  chown homelab-control:homelab-control /etc/homelab-control/users.json
+  HC_SMOKE_PW="$pw" bash $H/tests/systemd/smoke-user.sh   # ADR 0018: system account in the sudo group
   # Loopback-only dev HTTP for the in-guest browser (no TLS proxy in the VM); never exposed off-host.
   sed -i "s|^HC_API_ARGS=.*|HC_API_ARGS=-listen 127.0.0.1:9180 -dev-insecure-http|" /etc/homelab-control/hc-api.env
   systemctl enable --now homelab-control-broker.socket homelab-control.service >/dev/null 2>&1

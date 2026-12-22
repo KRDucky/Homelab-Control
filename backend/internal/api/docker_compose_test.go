@@ -73,12 +73,6 @@ func TestComposeRoutesScopes(t *testing.T) {
 			t.Errorf("%s with scope: %d %s", c.path, rr.Code, rr.Body)
 		}
 	}
-	// The new scopes are not default grants.
-	for _, s := range strings.Split(auth.DefaultScopes, ",") {
-		if strings.HasPrefix(s, "docker.") && s != auth.ScopeDockerRead {
-			t.Errorf("default scope %s", s)
-		}
-	}
 }
 
 func TestComposeRouteValidation(t *testing.T) {

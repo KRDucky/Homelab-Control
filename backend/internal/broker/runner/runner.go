@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"homelab-control/backend/internal/hostinfo"
+	"homelab-control/backend/internal/sysaccount"
 )
 
 // Binary names the runner may execute, with candidate absolute paths.
@@ -55,6 +56,9 @@ var allowlist = map[string][]string{
 	"dnf":        {"/usr/bin/dnf"},
 	"zypper":     {"/usr/bin/zypper"},
 	"pacman":     {"/usr/bin/pacman", "/usr/bin/pacman.static"},
+	// auth.verify (ADR 0018): the distribution's PAM password helper, run
+	// as root through the two unix_chkpwd.* root templates only.
+	"unix_chkpwd": {"/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd"},
 }
 
 // argRE limits fixed arguments to a conservative character set; arguments
@@ -108,6 +112,14 @@ const (
 
 // There are no format or partition templates: storage writes run in
 // hc-storage-apply (ADR 0019), which has device access; this broker does not.
+
+// auth.verify (ADR 0018). unix_chkpwd takes "<user> <mode>" and no "--".
+// unix_chkpwd.verify reads the NUL-terminated password on stdin (RunPassword
+// only); unix_chkpwd.expiry checks lock and expiry and reads nothing.
+const (
+	RootUnixChkpwdVerify RootTemplate = "unix_chkpwd.verify"
+	RootUnixChkpwdExpiry RootTemplate = "unix_chkpwd.expiry"
+)
 
 // Closed systemctl templates for services.systemctl (owner 2026-11-21).
 // Unit templates accept every unit type validQueryUnit allows. They do not
@@ -205,6 +217,10 @@ type templateFlags struct {
 	// exact requires len(targets) == maxTargets. The default allows 1..max
 	// so systemctl.show can take up to 32 units.
 	exact bool
+	// trailing follows the targets (unix_chkpwd "<user> <mode>").
+	trailing []string
+	// readsPassword is set only for unix_chkpwd.verify (RunPassword).
+	readsPassword bool
 }
 
 // systemctlShowProperties is the fixed property list of every `systemctl
@@ -268,6 +284,10 @@ var rootTemplates = map[RootTemplate]rootTemplate{
 	RootTimedatectlSetTimezone:   {"timedatectl", []string{"--no-ask-password", "set-timezone", "--"}, validTimezoneName, 1},
 	RootTimedatectlStatus:        {"timedatectl", []string{"--no-ask-password", "status"}, nil, 0},
 	RootTimedatectlListTimezones: {"timedatectl", []string{"--no-ask-password", "list-timezones"}, nil, 0},
+	// auth.verify only. The target is the account name; no "--" because
+	// unix_chkpwd reads exactly two positional arguments.
+	RootUnixChkpwdVerify: {"unix_chkpwd", nil, sysaccount.ValidName, 1},
+	RootUnixChkpwdExpiry: {"unix_chkpwd", nil, sysaccount.ValidName, 1},
 	// services.systemctl. Job-mode verbs queue one job and fail if another is
 	// already queued. File-level verbs pass --no-reload so they do not reload
 	// PID 1; daemon-reload is its own template. No --now, --force, --runtime,
@@ -312,6 +332,8 @@ var templateFlagsByID = map[RootTemplate]templateFlags{
 	RootSystemctlAddWants:    {exact: true},
 	RootSystemctlAddRequires: {exact: true},
 	RootSystemctlEdit:        {leadPrefix: "--drop-in=", leadValid: validDropInName, readsStdin: true, exact: true},
+	RootUnixChkpwdVerify:     {exact: true, trailing: []string{"nonull"}, readsPassword: true},
+	RootUnixChkpwdExpiry:     {exact: true, trailing: []string{"chkexpiry"}},
 }
 
 func validStaticHostname(t string) bool { return hostinfo.ValidStaticHostname(t) == "" }
@@ -762,6 +784,23 @@ func (r *Runner) RunAptConfigDump(ctx context.Context) (Result, error) {
 // creates exactly one and passes it only to ops registered as root-exec.
 type Root struct {
 	r *Runner
+	// allowed, when set, is the only templates this handle may run.
+	allowed map[RootTemplate]bool
+}
+
+// Restrict returns a handle that runs only the given templates, for an op
+// that declares them (ops.Op.RootTemplates). A nil handle stays nil.
+func (x *Root) Restrict(ts ...RootTemplate) *Root {
+	if x == nil {
+		return nil
+	}
+	m := make(map[RootTemplate]bool, len(ts))
+	for _, t := range ts {
+		if x.allowed == nil || x.allowed[t] {
+			m[t] = true
+		}
+	}
+	return &Root{r: x.r, allowed: m}
 }
 
 // RootExec returns the root-exec handle of this runner.
@@ -811,7 +850,8 @@ func RootArgv(t RootTemplate, targets ...string) ([]string, error) {
 			return nil, fmt.Errorf("target %q: %w", target, ErrBadArg)
 		}
 	}
-	return append(append([]string{}, tpl.argv...), targets...), nil
+	argv := append(append([]string{}, tpl.argv...), targets...)
+	return append(argv, flags.trailing...), nil
 }
 
 // maxDropInBytes is the largest body systemctl.edit will read.
@@ -831,7 +871,8 @@ func (x *Root) RunStdin(ctx context.Context, t RootTemplate, stdin []byte, targe
 	if _, ok := rootTemplates[t]; !ok {
 		return Result{}, fmt.Errorf("%q: %w", t, ErrUnknownTemplate)
 	}
-	if !templateFlagsByID[t].readsStdin {
+	// A password template goes only through RunPassword and its checks.
+	if f := templateFlagsByID[t]; !f.readsStdin || f.readsPassword {
 		return Result{}, ErrBadArg
 	}
 	if stdin == nil {
@@ -843,15 +884,64 @@ func (x *Root) RunStdin(ctx context.Context, t RootTemplate, stdin []byte, targe
 	return x.run(ctx, t, stdin, targets...)
 }
 
+// maxPasswordBytes keeps the password and its NUL terminator within
+// unix_chkpwd's MAXPASS (512) bytes whichever way its buffer is sized
+// (conservative; independent review).
+const maxPasswordBytes = 511
+
+// RunPassword runs unix_chkpwd.verify for user with password on stdin,
+// NUL-terminated as unix_chkpwd requires. The password is never an
+// argument. This stdin copy is cleared after the child exits; other copies
+// (the request frame, the decoded JSON string) stay in memory until garbage
+// collected, so this is best effort only.
+func (x *Root) RunPassword(ctx context.Context, t RootTemplate, password []byte, user string) (Result, error) {
+	if !templateFlagsByID[t].readsPassword {
+		return Result{}, ErrBadArg
+	}
+	if len(password) == 0 || len(password) > maxPasswordBytes || bytes.IndexByte(password, 0) >= 0 {
+		return Result{}, ErrBadArg
+	}
+	stdin := make([]byte, len(password)+1)
+	copy(stdin, password)
+	defer clear(stdin)
+	return x.run(ctx, t, stdin, user)
+}
+
+// Available reports whether template t could run now through this handle:
+// the handle allows it and its binary resolves and passes the ownership and
+// permission checks (read at call time). It runs nothing.
+func (x *Root) Available(t RootTemplate) error {
+	if x == nil || x.r == nil || (x.allowed != nil && !x.allowed[t]) {
+		return ErrNotAllowed
+	}
+	tpl, ok := rootTemplates[t]
+	if !ok {
+		return fmt.Errorf("%q: %w", t, ErrUnknownTemplate)
+	}
+	path, ok := x.r.paths[tpl.binary]
+	if !ok {
+		return fmt.Errorf("%s: %w", tpl.binary, os.ErrNotExist)
+	}
+	if err := checkBinary(path, x.r.skipOwnerCheck); err != nil {
+		return err
+	}
+	// Not executable would make every check fail as if the password were
+	// wrong; report it as unavailable instead.
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o111 == 0 {
+		return fmt.Errorf("%s is not executable", path)
+	}
+	return nil
+}
+
 func (x *Root) run(ctx context.Context, t RootTemplate, stdin []byte, targets ...string) (Result, error) {
-	if x == nil || x.r == nil {
+	if x == nil || x.r == nil || (x.allowed != nil && !x.allowed[t]) {
 		return Result{}, ErrNotAllowed
 	}
 	tpl, ok := rootTemplates[t]
 	if !ok {
 		return Result{}, fmt.Errorf("%q: %w", t, ErrUnknownTemplate)
 	}
-	if templateFlagsByID[t].readsStdin != (stdin != nil) {
+	if f := templateFlagsByID[t]; (f.readsStdin || f.readsPassword) != (stdin != nil) {
 		return Result{}, ErrBadArg
 	}
 	argv, err := RootArgv(t, targets...)

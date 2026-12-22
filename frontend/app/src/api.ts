@@ -14,6 +14,8 @@ export interface SessionInfo {
   version: string;
   /** When this session's password re-entry (D-3) lapses. */
   step_up_until?: string;
+  /** True when signed in as root (only while the root account is enabled; ADR 0018). */
+  root_account?: boolean;
 }
 
 export interface Meta {
@@ -130,14 +132,6 @@ export function login(username: string, password: string): Promise<SessionInfo> 
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
   });
-}
-
-/** Whether single sign-on is configured. Start is a plain navigation to
- * OIDC_START_PATH (a fetch or form POST cannot follow the provider redirect). */
-export const OIDC_START_PATH = '/api/v1/auth/oidc/start';
-
-export function getOIDCStatus(): Promise<{ enabled: boolean }> {
-  return request<{ enabled: boolean }>('/api/v1/auth/oidc');
 }
 
 export function logout(csrf: string): Promise<undefined> {

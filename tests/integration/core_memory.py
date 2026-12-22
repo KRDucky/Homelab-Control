@@ -86,16 +86,39 @@ def request(port, path, *, login=None, cookie=None):
 def measure(directory):
     account = pwd.getpwuid(os.getuid()).pw_name
     password = secrets.token_urlsafe(24)
-    subprocess.run(
-        [BIN / "hlctl", "user", "add", "--file", "users.json", "--username", "admin"],
-        input=password + "\n", text=True, check=True, cwd=directory, stdout=subprocess.DEVNULL,
-    )
+    # ADR 0018: system accounts. A test-only stand-in broker answers
+    # auth.verify for hc-api; fixture passwd/group files hold the account.
+    etc = directory / "etc"
+    etc.mkdir(mode=0o700)
+    (etc / "passwd").write_text("admin:x:1000:1000::/home/admin:/bin/bash\n")
+    (etc / "group").write_text("sudo:x:27:admin\n")
+    (directory / "accounts.json").write_text(json.dumps({"admins": {"admin": password}, "others": {}}))
+    auth_sock = directory / "auth.sock"
     sock = directory / "broker.sock"
+    fake = subprocess.Popen(
+        ["python3", "-I", Path(__file__).resolve().parent / "fake_broker.py", auth_sock, directory / "accounts.json"],
+        cwd=directory, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    with contextlib.ExitStack() as stack:
+        stack.callback(fake.wait, 5)
+        stack.callback(fake.terminate)
+        for _ in range(200):
+            if auth_sock.is_socket():
+                break
+            time.sleep(0.05)
+        else:
+            raise TimeoutError("test broker startup")
+        return measure_with(directory, account, password, sock, auth_sock)
+
+
+def measure_with(directory, account, password, sock, auth_sock):
+    # The real development broker runs only so its memory is measured; hc-api
+    # signs in through the test-only stand-in on auth_sock (ADR 0018).
     with child(directory, "hc-broker", "-dev-non-root", "-service-user", account,
                "-socket", sock, "-audit-log", "audit.jsonl", "-operations-journal", "ops.jsonl",
                "-modules-config", "modules.json") as broker, child(
         directory, "hc-api", "-dev-insecure-http", "-listen", "127.0.0.1:0",
-        "-broker-socket=", "-users-file", "users.json", "-state-db", directory / "state.db",
+        "-broker-socket", auth_sock, "-dev-etc-dir", directory / "etc", "-state-db", directory / "state.db",
         "-modules-config", "modules.json", "-files-config", "files.json",
         "-snapraid-config", "snapraid.conf",
     ) as api:

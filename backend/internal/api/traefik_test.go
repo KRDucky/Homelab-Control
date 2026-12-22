@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/modules"
 	"homelab-control/backend/internal/traefikclient"
 	"net/http"
@@ -134,12 +135,9 @@ func TestTraefikCapabilitiesAndRevocation(t *testing.T) {
 		t.Fatal(c)
 	}
 	h.users.Users[len(h.users.Users)-1].Scopes = nil
-	h.srv.users = auth.NewStore(h.users)
+	h.srv.users = authtest.New(h.users)
 	if rr := h.do("GET", proxyPath+"/inventory", "", packagesHeaders(h)); rr.Code != http.StatusForbidden {
 		t.Fatal("revocation ignored", rr.Code)
-	}
-	if strings.Contains(auth.DefaultScopes, auth.ScopeNetworkingProxyRead) {
-		t.Fatal("scope granted by default")
 	}
 	mods, _ := modules.Parse([]byte(`{"version":1,"disabled":["networking"]}`))
 	h.srv.WithModules(mods)

@@ -37,16 +37,17 @@ class DebianCopyright(unittest.TestCase):
         self.assertIn('"/usr/share/common-licenses/Apache-2.0"', c)
         self.assertEqual(c.count("\nLicense: Apache-2.0\n Licensed under"), 1)  # one standalone paragraph
 
-    def test_full_apache2_text_and_notice_kept_in_third_party_notices(self):
+    def test_full_apache2_text_kept_in_third_party_notices(self):
+        # Since ADR 0018 removed OIDC (go-oidc, go-jose), the Apache-2.0 texts
+        # come from Rust crates; the full terms stay in the notices file.
         n = read("docs", "compliance", "THIRD-PARTY-NOTICES.md")
-        for mod in ("github.com/coreos/go-oidc/v3", "github.com/go-jose/go-jose/v4"):
-            self.assertRegex(n, re.escape(f"## {mod} ") + r"\S+: LICENSE\n\n````text\n\s*Apache License\n")
-        self.assertRegex(n, r"## github\.com/coreos/go-oidc/v3 \S+: NOTICE\n\n````text\nCoreOS Project\nCopyright 2014 CoreOS, Inc")
+        self.assertRegex(n, r"## Rust: adler2 \S+ \(LICENSE-APACHE\)\n\n````text\n\s*Apache License\n")
         self.assertGreaterEqual(n.count("END OF TERMS AND CONDITIONS"), 2)
+        self.assertNotIn("go-oidc", n)
 
     def test_modified_apache2_terms_fail_closed(self):
         n = read("docs", "compliance", "THIRD-PARTY-NOTICES.md")
-        start = n.index("## github.com/coreos/go-oidc/v3")
+        start = re.search(r"\n## Rust: adler2 \S+ \(LICENSE-APACHE\)", n).start()
         body = n.index("````text\n", start) + len("````text\n")
         text = n[body:n.index("\n````", body)]
         gen.require_standard_apache2("canonical", text)  # unmodified terms are accepted
@@ -54,7 +55,6 @@ class DebianCopyright(unittest.TestCase):
                     text.replace("END OF TERMS AND CONDITIONS", "")):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 gen.require_standard_apache2("modified", bad)
-
 
 if __name__ == "__main__":
     unittest.main()

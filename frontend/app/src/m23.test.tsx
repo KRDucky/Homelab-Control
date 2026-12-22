@@ -250,7 +250,7 @@ describe('boot-time enable/disable', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Enable batch.service at boot' }));
     expect(await within(dialog).findByRole('alert')).toBeTruthy();
     expect(calls.some((c) => c.key.endsWith('/enablement/apply'))).toBe(false);
-    fireEvent.change(within(dialog).getByLabelText(/Re-enter your password/), { target: { value: 'pw' } });
+    fireEvent.change(within(dialog).getByLabelText(/Your sudo password/), { target: { value: 'pw' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Enable batch.service at boot' }));
     await within(dialog).findByText(/The service is enabled at boot/);
     expect(within(dialog).getByText('disabled → enabled')).toBeTruthy();
@@ -293,7 +293,7 @@ describe('boot-time enable/disable', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Enable at boot: batch.service' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(await within(dialog).findByLabelText(/Re-enter your password/), {
+    fireEvent.change(await within(dialog).findByLabelText(/Your sudo password/), {
       target: { value: 'pw' },
     });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Enable batch.service at boot' }));

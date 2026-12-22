@@ -80,24 +80,25 @@ Run Go tests as a **non-root** user: one test checks permission handling and is 
 ## Run locally (dev mode)
 ```bash
 make build
-mkdir -p .dev && chmod 700 .dev
-read -rs PW && printf '%s\n' "$PW" | build/hlctl user add --file .dev/users.json --username reader --scopes system.read; unset PW
+mkdir -p .dev/etc && chmod 700 .dev
+printf 'dev:x:1000:100::/home/dev:/bin/bash\n' > .dev/etc/passwd
+printf 'sudo:x:27:dev\n' > .dev/etc/group
+read -rs PW && printf '{"admins":{"dev":"%s"},"others":{}}\n' "$PW" > .dev/accounts.json; unset PW
+python3 tests/integration/fake_broker.py .dev/broker.sock .dev/accounts.json &
 build/hc-api -dev-insecure-http -listen 127.0.0.1:9180 \
-  -broker-socket="" -users-file .dev/users.json -state-db .dev/state.db
-# open http://127.0.0.1:9180/
+  -broker-socket .dev/broker.sock -dev-etc-dir .dev/etc -state-db .dev/state.db
+# open http://127.0.0.1:9180/ and sign in as dev
 ```
-This example disables the broker and grants only the `system.read` scope. For broker testing use
-a disposable machine and the [service management guide](../user/SERVICE-MANAGEMENT.md).
-Do not point this example at an installed broker or production account file.
+Sign-in uses system accounts checked by the root broker (ADR 0018). This example instead uses the
+test-only stand-in broker, which answers only `auth.verify` from `.dev/accounts.json`;
+`-dev-etc-dir` (loopback dev mode only) points the administrator re-check at the fixture files.
+Pages that need the real broker report it unavailable. For broker testing use a disposable machine
+and the [service management guide](../user/SERVICE-MANAGEMENT.md).
 
 The state database (`-state-db`, M2 PR-1a) holds persistent sessions (SHA-256 of the cookie only) and
 the API audit trail; its directory must be 0700 and owned by the user running `hc-api` (`.dev` above).
-`-state-db=""` falls back to in-memory sessions and the `-audit-log` JSONL file. The Audit page needs
-the `audit.read` scope, which is excluded from the defaults.
-
-Omitting `--scopes` grants [the default service permissions](../../README.md#default-account-scopes),
-including access to logs and unit contents and the ability to change services. To read service
-logs without management privileges, explicitly grant `system.read,services.read,services.logs`.
+`-state-db=""` falls back to in-memory sessions and the `-audit-log` JSONL file. A signed-in
+administrator holds every scope, including `audit.read` ([accounts](../../README.md#accounts)).
 The broker host must run systemd with journald and have a `systemd-journal` group. Verify an audit log, with an optional
 journal checkpoint (see `docs/security/AUDIT-LOG.md`):
 ```bash
