@@ -6,9 +6,11 @@ package storageapply
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -179,5 +181,63 @@ func TestApplyPinsTheDeviceForTheWrite(t *testing.T) {
 	}
 	if _, err := h.Devs[0].Stat(); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("pinned device left open: %v", err)
+	}
+}
+
+// Council S2-pin finding 1: an open file whose check fails for a reason other
+// than permission (EIO, ENOMEM) refuses the pin, and nothing runs. A file
+// that vanished (the process exited) is still skipped.
+func TestPinRefusesAnOpenFileThatCannotBeChecked(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{{"EIO", syscall.EIO}, {"ENOMEM", syscall.ENOMEM}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPinFixture(t)
+			fd := f.process(t, "4600", "qemu", "8:32")
+			rdevOf = func(p string) (string, bool, error) {
+				if p == fd {
+					return "", false, &fs.PathError{Op: "stat", Path: p, Err: tc.err}
+				}
+				return "", false, nil
+			}
+			dev, err := f.pin()
+			if dev != nil || RefusalCode(err) != CodeUnavailable || !strings.Contains(err.Error(), "process 4600") || !strings.Contains(err.Error(), "nothing was written") {
+				t.Fatalf("got %v %v", dev, err)
+			}
+		})
+	}
+	f := newPinFixture(t)
+	fd := f.process(t, "4601", "dd", "8:32")
+	rdevOf = func(p string) (string, bool, error) {
+		if p == fd {
+			return "", false, &fs.PathError{Op: "stat", Path: p, Err: syscall.ENOENT}
+		}
+		return "", false, nil
+	}
+	dev, err := f.pin()
+	if err != nil || dev == nil {
+		t.Fatalf("exited process: %v", err)
+	}
+	dev.Close()
+}
+
+// Apply runs no command when an open file cannot be checked.
+func TestApplyRunsNothingWhenAnOpenFileCannotBeChecked(t *testing.T) {
+	f := newPinFixture(t)
+	fd := f.process(t, "4602", "qemu", "8:32")
+	rdevOf = func(p string) (string, bool, error) {
+		if p == fd {
+			return "", false, &fs.PathError{Op: "stat", Path: p, Err: syscall.EIO}
+		}
+		return "", false, nil
+	}
+	_, pinErr := f.pin()
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{PinErr: pinErr}
+		res := reviewThenApply(t, h, req)
+		if res.Code != CodeUnavailable || len(h.Runs) != 0 {
+			t.Fatalf("%s: %+v runs=%d", req.Kind, res, len(h.Runs))
+		}
 	}
 }

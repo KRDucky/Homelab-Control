@@ -134,7 +134,9 @@ by-id path once and keeps that file open through the command and the GPT read-ba
   opener;
 - it scans `/proc/<pid>/fd` of every other process (at most 65,536 processes and 1,048,576 files) and
   refuses when one has the device or a related device open (a whole disk's partitions, or a partition's
-  disk), naming the process. A process whose open files cannot be read refuses the write. The scan is
+  disk), naming the process. A process whose open files cannot be read, or an open file whose device
+  cannot be checked for any reason other than having just closed (EACCES, EIO, ENOMEM), refuses the
+  write. The scan is
   repeated up to three times, 300 ms apart, so a udev probe right after a table change does not refuse;
 - sfdisk and mkfs.ext4 get that open file as their fd 3 and the path `/dev/fd/3`, never the by-id path,
   so a link that changes after the check cannot send the write to another disk.
@@ -152,7 +154,9 @@ Accepted residuals, stated so a later kind does not assume otherwise:
 
 - A program that opens the disk after the scan, in the moment before the command starts, is not seen;
   sfdisk and mkfs.ext4 then open it themselves (mkfs.ext4 with `O_EXCL`).
-- The rdev is checked again after the command and a change is reported as `uncertain`.
+- The rdev is checked again after the command and a change is reported as `uncertain`. Exit 0 is a
+  success only while the disk still reports the reviewed identity itself and no other disk reports it; a
+  disk that kept its device number but lost or shares that identity is `uncertain` (council S2-pin round 1).
 
 Kinds that act on a stack (S2 and later) need a narrower rule: they may touch the stack they target, and
 nothing else. Their amendment adds a protected list (`/etc/homelab-control/storage-protected`, readable by
