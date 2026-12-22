@@ -487,6 +487,7 @@ type Ext4FormatPlan struct {
 	ExpiresAt            time.Time `json:"expires_at"`
 	IdentityKind         string    `json:"identity_kind"`
 	Rdev                 string    `json:"rdev"`
+	Filesystem           string    `json:"filesystem"`
 	Effect               string    `json:"effect"`
 	Consequences         []string  `json:"consequences"`
 	Warnings             []string  `json:"warnings"`

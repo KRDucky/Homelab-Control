@@ -1915,8 +1915,8 @@ components:
                       error: { type: string, description: tune2fs could not describe this device. }
     Ext4FormatPlan:
       type: object
-      required: [action, risk, step_up_required, confirmation_required, token, expires_at, identity_kind, rdev, effect, consequences, warnings]
-      description: Review of one ext4 format. The disk is not formatted.
+      required: [action, risk, step_up_required, confirmation_required, token, expires_at, identity_kind, rdev, filesystem, effect, consequences, warnings]
+      description: Review of one format (ext4, XFS or single-device Btrfs). The disk is not formatted.
       properties:
         action: { type: string, const: format }
         risk: { type: string, const: destructive }
@@ -1926,6 +1926,7 @@ components:
         expires_at: { type: string, format: date-time }
         identity_kind: { type: string, enum: [wwn, nvme-uuid, serial] }
         rdev: { type: string }
+        filesystem: { type: string, enum: [ext4, xfs, btrfs] }
         effect: { type: string }
         consequences: { type: array, items: { type: string } }
         warnings: { type: array, items: { type: string } }
@@ -4627,7 +4628,7 @@ paths:
     post:
       parameters:
         - { $ref: '#/components/parameters/Origin' }
-      summary: Review a quiet ext4 format of one by-id disk (scope ext4.format, broker op ext4.format.plan). Nothing is formatted.
+      summary: Review a quiet ext4, XFS or Btrfs format of one by-id disk (scope ext4.format, broker op ext4.format.plan). Nothing is formatted.
       description: >
         Requires ext4.format. ext4.read does not grant this. The body names one
         /dev/disk/by-id path, a persist identity (wwn, nvme-uuid, or serial),
@@ -4651,6 +4652,7 @@ paths:
                 identity_kind: { type: string, enum: [wwn, nvme-uuid, serial] }
                 identity_value: { type: string, maxLength: 128 }
                 confirm: { type: array, items: { type: string }, minItems: 1, maxItems: 1 }
+                filesystem: { type: string, enum: [ext4, xfs, btrfs], description: 'Filesystem to make (S4). Absent or empty means ext4. btrfs is a single-device filesystem.' }
       responses:
         '200': { description: Plan token. The disk was not formatted., content: { application/json: { schema: { $ref: '#/components/schemas/Ext4FormatPlan' } } } }
         '400': { description: Invalid JSON or identity, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -4663,9 +4665,9 @@ paths:
     post:
       parameters:
         - { $ref: '#/components/parameters/Origin' }
-      summary: Format one reviewed disk with mkfs.ext4 -q (scope ext4.format, broker op ext4.format.apply).
+      summary: Format one reviewed disk with mkfs.ext4, mkfs.xfs or mkfs.btrfs -q (scope ext4.format, broker op ext4.format.apply).
       description: >
-        Runs mkfs.ext4 -q -- <one by-id path> in the storage write helper
+        Runs mkfs.<filesystem> -q -- <one by-id path> in the storage write helper
         (homelab-control-storage-apply.socket, ADR 0019). No -F. Requires the
         plan token and a recent password re-entry. The disk is checked again
         immediately before mkfs and after it. A killed format is not retried.
@@ -4687,6 +4689,7 @@ paths:
                 identity_kind: { type: string, enum: [wwn, nvme-uuid, serial] }
                 identity_value: { type: string, maxLength: 128 }
                 confirm: { type: array, items: { type: string }, minItems: 1, maxItems: 1 }
+                filesystem: { type: string, enum: [ext4, xfs, btrfs], description: 'Filesystem to make (S4). Absent or empty means ext4. btrfs is a single-device filesystem.' }
                 token: { type: string, description: Single-use plan token from POST /ext4/format/plan }
       responses:
         '200': { description: Outcome. Succeeded means mkfs.ext4 exited 0 and the device identity still matched., content: { application/json: { schema: { $ref: '#/components/schemas/Ext4FormatOutcome' } } } }

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 
 	"homelab-control/backend/internal/auth"
 	"homelab-control/backend/internal/broker/proto"
@@ -16,6 +17,7 @@ import (
 )
 
 type ext4FormatRequest struct {
+	Filesystem    string   `json:"filesystem"`
 	ByID          string   `json:"by_id"`
 	IdentityKind  string   `json:"identity_kind"`
 	IdentityValue string   `json:"identity_value"`
@@ -25,15 +27,23 @@ type ext4FormatRequest struct {
 
 func (req ext4FormatRequest) args() map[string]any {
 	return map[string]any{
-		"by_id": req.ByID, "identity_kind": req.IdentityKind, "identity_value": req.IdentityValue, "confirm": req.Confirm,
+		"filesystem": req.Filesystem, "by_id": req.ByID, "identity_kind": req.IdentityKind, "identity_value": req.IdentityValue, "confirm": req.Confirm,
 	}
 }
 
+// auditFSRE keeps a caller's filesystem out of the audit text unless it is a
+// short lowercase word (the broker checks the actual value).
+var auditFSRE = regexp.MustCompile(`^[a-z0-9]{0,8}$`)
+
 func ext4FormatAudit(req ext4FormatRequest) string {
-	if req.IdentityKind == "" {
+	if req.IdentityKind == "" || !auditFSRE.MatchString(req.Filesystem) {
 		return "invalid args"
 	}
-	return "kind=" + req.IdentityKind
+	fs := req.Filesystem
+	if fs == "" {
+		fs = "ext4"
+	}
+	return "kind=" + req.IdentityKind + " fs=" + fs
 }
 
 func (s *Server) handleExt4FormatPlan(w http.ResponseWriter, r *http.Request, sess *auth.Session, _ string) {

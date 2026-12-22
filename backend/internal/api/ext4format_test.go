@@ -66,3 +66,27 @@ func TestExt4FormatApplyMapsStepUp(t *testing.T) {
 		t.Fatalf("step-up: %d %s", rr.Code, rr.Body)
 	}
 }
+
+// The filesystem reaches the broker unchanged, and the audit names it only
+// when it is a short lowercase word (the broker decides whether it is valid).
+func TestFormatPassesTheFilesystem(t *testing.T) {
+	plan := map[string]any{"action": "format", "risk": "destructive", "step_up_required": true, "confirmation_required": true, "token": "hcp1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "expires_at": "2026-11-23T00:00:00Z", "identity_kind": "wwn", "rdev": "254:0", "filesystem": "xfs", "effect": "format", "consequences": []string{}, "warnings": []string{}}
+	fb := &fakeBroker{errs: map[string]error{}, results: map[string]any{"ext4.format.plan": plan}}
+	h := harnessWith(t, fb, []string{auth.ScopeExt4Format})
+	rr := h.post("/api/v1/ext4/format/plan", `{"filesystem":"xfs","by_id":"/dev/disk/by-id/virtio-mmvtestdisk01","identity_kind":"wwn","identity_value":"naa.5000cca252c8d2a1","confirm":["format"]}`)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"filesystem":"xfs"`) {
+		t.Fatalf("plan: %d %s", rr.Code, rr.Body)
+	}
+	if len(fb.args) != 1 || fb.args[0].(map[string]any)["filesystem"] != "xfs" {
+		t.Fatalf("broker args: %#v", fb.args)
+	}
+	if !strings.Contains(h.audit.String(), "kind=wwn fs=xfs") {
+		t.Fatalf("audit: %s", h.audit.String())
+	}
+	if got := ext4FormatAudit(ext4FormatRequest{IdentityKind: "wwn", Filesystem: "xfs /dev/sda"}); got != "invalid args" {
+		t.Errorf("audit took an unsafe filesystem: %q", got)
+	}
+	if got := ext4FormatAudit(ext4FormatRequest{IdentityKind: "wwn"}); got != "kind=wwn fs=ext4" {
+		t.Errorf("empty filesystem: %q", got)
+	}
+}
