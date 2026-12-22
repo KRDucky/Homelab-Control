@@ -301,6 +301,10 @@ and route keep their names to leave reviewed callers alone. Scope and risk are u
   as a stack member only when its device count is not one; a multi-device Btrfs is still refused for every
   kind. So ext4 may now overwrite a single-device Btrfs as it overwrites XFS (the page warns), and such a
   Btrfs mounts like the others (found by the first VM run, which refused the mount).
+- **Btrfs device numbers.** mountinfo gives a Btrfs mount an anonymous device number, so the busy check
+  and the after-mount check also resolve the mount source (`/dev/...`) to its device. Without this a
+  mounted Btrfs disk looked unmounted at review (the C-3-1 exclusive open still stopped a write), and every
+  Btrfs mount was rolled back as "did not show the reviewed disk" (found by the second VM run, Ubuntu).
 - **Missing tool.** A missing mkfs tool is refused at review as unavailable with the package that provides
   it, before the disk is read (found by the first VM run: Debian 13 ships without xfsprogs and btrfs-progs).
 - **Audit.** Broker and API audit add `fs=<name>`; any other caller text is kept out.

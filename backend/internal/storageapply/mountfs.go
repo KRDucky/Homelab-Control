@@ -144,6 +144,9 @@ func (d Disks) MountedAt(path string) (string, bool, error) {
 		f := strings.Fields(line)
 		if len(f) >= 5 && unescapeFstab(f[4]) == path {
 			rdev, ok = f[2], true
+			if r := mountSource(f, d.sourceRdev); r != "" { // Btrfs: field 3 is anonymous
+				rdev = r
+			}
 		}
 	}
 	return rdev, ok, nil

@@ -405,7 +405,7 @@ func TestPartitionSymlinkIsBusy(t *testing.T) {
 	if !parts["8:1"] || !parts["8:2"] || parts["8:0"] {
 		t.Fatalf("%#v", parts)
 	}
-	if !mountBusy("36 35 8:1 / /mnt rw - ext4 /dev/vda1 rw\n", "8:0", parts) {
+	if !mountBusy("36 35 8:1 / /mnt rw - ext4 /dev/vda1 rw\n", "8:0", parts, nil) {
 		t.Fatal("mounted symlink partition not busy")
 	}
 	if busy, err := d.swapBusy("Filename Type\n8:2 partition\n", "8:0", parts); err != nil || !busy {
@@ -415,9 +415,9 @@ func TestPartitionSymlinkIsBusy(t *testing.T) {
 
 func TestMountBusy(t *testing.T) {
 	parts := map[string]bool{"254:1": true}
-	if !mountBusy("36 35 254:0 / /mnt rw - ext4 /dev/vda rw\n", "254:0", nil) ||
-		!mountBusy("36 35 254:1 / /mnt rw - ext4 /dev/vda1 rw\n", "254:0", parts) ||
-		mountBusy("36 35 8:0 / / rw - ext4 /dev/sda rw\n", "254:0", parts) {
+	if !mountBusy("36 35 254:0 / /mnt rw - ext4 /dev/vda rw\n", "254:0", nil, nil) ||
+		!mountBusy("36 35 254:1 / /mnt rw - ext4 /dev/vda1 rw\n", "254:0", parts, nil) ||
+		mountBusy("36 35 8:0 / / rw - ext4 /dev/sda rw\n", "254:0", parts, nil) {
 		t.Fatal("mountBusy")
 	}
 }
@@ -751,5 +751,24 @@ func TestMissingMkfsToolNamesItsPackage(t *testing.T) {
 		if r := Review(h, req); r.Code != CodeUnavailable || !strings.Contains(r.Refused, "Install the pkg-of-"+MkfsTool(kind)+" package") {
 			t.Errorf("%s: %+v", kind, r)
 		}
+	}
+}
+
+// Btrfs reports an anonymous device number in mountinfo field 3; the disk is
+// still found busy through the mount source.
+func TestMountBusyFindsBtrfsBySource(t *testing.T) {
+	src := func(p string) string { return map[string]string{"/dev/vdc": "254:32", "/dev/vdc1": "254:33"}[p] }
+	line := "40 30 0:52 / /srv/b ro,relatime shared:1 - btrfs /dev/vdc ro,space_cache=v2\n"
+	if !mountBusy(line, "254:32", nil, src) {
+		t.Error("whole-disk btrfs not busy")
+	}
+	if !mountBusy("40 30 0:53 / /srv/c rw - btrfs /dev/vdc1 rw\n", "254:32", map[string]bool{"254:33": true}, src) {
+		t.Error("btrfs partition not busy")
+	}
+	if mountBusy(line, "254:48", nil, src) || mountBusy(line, "254:32", nil, nil) {
+		t.Error("wrong disk or no resolver reported busy")
+	}
+	if got := mountSource(strings.Fields(line), src); got != "254:32" {
+		t.Errorf("source %q", got)
 	}
 }
