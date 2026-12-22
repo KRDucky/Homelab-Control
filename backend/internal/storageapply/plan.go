@@ -100,7 +100,7 @@ func review(host Host, req Request) (plan, error) {
 		return plan{}, refuse(CodePolicy, "the disk carries a storage label ("+fact.Member+"). Remove it from its pool, volume group or array and clear the label first")
 	}
 	p.facts.Rdev = fact.Rdev
-	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev}
+	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent}
 	if req.Kind == KindPartitionGPT {
 		sector, size, err := host.Geometry(fact.Rdev)
 		if err != nil {

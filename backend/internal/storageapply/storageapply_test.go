@@ -10,6 +10,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -502,6 +503,8 @@ func TestMemberLabel(t *testing.T) {
 		"zfs label 0":      {put(zfsNVOffset+100, []byte("pool_guid")), "ZFS pool"},
 		"zfs label 1":      {put(zfsLabelSize+zfsNVOffset+9, []byte("pool_guid")), "ZFS pool"},
 		"zfs label 3 only": {put(size-zfsLabelSize+zfsNVOffset+77, []byte("pool_guid")), "ZFS pool"},
+		"zfs hot spare":    {put(zfsNVOffset+40, []byte("is_spare")), "ZFS pool"},
+		"zfs l2arc":        {put(zfsLabelSize+zfsNVOffset+40, []byte("is_l2cache")), "ZFS pool"},
 		"lvm sector 1":     {put(512, lvm), "LVM physical volume"},
 		"md 1.2":           {put(4096, le(mdMagic)), "md array"},
 		"md 1.0":           {put(((size/512-16)&^7)*512, le(mdMagic)), "md array"},
@@ -543,5 +546,90 @@ func TestMemberReadsTheNodeReadOnly(t *testing.T) {
 	}
 	if _, err := d.member("/dev/vdz"); RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing node: %v", err)
+	}
+}
+
+// A partition inherits its disk's holders, mounts and labels (review finding:
+// a whole-disk md member with end metadata, or a disk held by multipath, still
+// shows partitions that have none of their own). Siblings do not count.
+func TestPartitionParentDisk(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "proc/self/mountinfo"), "36 35 8:2 / /srv rw - ext4 /dev/vda2 rw\n")
+	writeFile(t, filepath.Join(root, "proc/swaps"), "Filename Type\n")
+	disk := filepath.Join(root, "sys/devices/virtual/block/vda")
+	writeFile(t, filepath.Join(disk, "dev"), "8:0\n")
+	for i, p := range []string{"vda1", "vda2"} {
+		writeFile(t, filepath.Join(disk, p, "dev"), fmt.Sprintf("8:%d\n", i+1))
+		writeFile(t, filepath.Join(disk, p, "partition"), fmt.Sprintf("%d\n", i+1))
+		writeFile(t, filepath.Join(disk, p, "start"), "2048\n")
+		writeFile(t, filepath.Join(disk, p, "size"), "1048576\n")
+	}
+	for _, n := range []string{"vda", "vda1", "vda2"} {
+		if err := os.MkdirAll(filepath.Join(root, "sys/class/block"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		target := "../../devices/virtual/block/vda"
+		if n != "vda" {
+			target += "/" + n
+		}
+		if err := os.Symlink(target, filepath.Join(root, "sys/class/block", n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, r := range []string{"8:0", "8:1", "8:2"} {
+		for _, sub := range []string{"holders", "slaves"} {
+			if err := os.MkdirAll(filepath.Join(root, "sys/dev/block", r, sub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	d := Disks{Root: root}
+	parent, ok, err := d.parentDisk("vda1")
+	if err != nil || !ok || parent != "vda" {
+		t.Fatalf("parent %q %v %v", parent, ok, err)
+	}
+	if _, ok, err := d.parentDisk("vda"); ok || err != nil {
+		t.Fatalf("whole disk has a parent: %v %v", ok, err)
+	}
+	if e, err := d.extent("vda1"); err != nil || e != "2048 1048576" {
+		t.Fatalf("extent %q %v", e, err)
+	}
+	// A mounted sibling (vda2) does not make vda1's parent busy.
+	if m, h, err := d.busy("8:0", nil); err != nil || m || h {
+		t.Fatalf("parent busy %v %v %v", m, h, err)
+	}
+	writeFile(t, filepath.Join(root, "sys/dev/block/8:0/holders/md0"), "")
+	if _, h, err := d.busy("8:0", nil); err != nil || !h {
+		t.Fatalf("parent holder not seen: %v %v", h, err)
+	}
+	// A broken class link fails closed.
+	if err := os.Remove(filepath.Join(root, "sys/class/block/vda1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "sys/class/block/vda1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "sys/class/block/vda1/partition"), "1\n")
+	if _, _, err := d.parentDisk("vda1"); RefusalCode(err) != CodeUnavailable {
+		t.Fatalf("unlinked partition: %v", err)
+	}
+}
+
+// The format digest binds the partition's extent: a table rewritten between
+// plan and apply keeps the rdev but moves the partition.
+func TestMkfsDigestBindsPartitionExtent(t *testing.T) {
+	extent := "2048 1048576"
+	h := &FakeHost{Facts: func(int) DeviceFact {
+		return DeviceFact{BlockDevice: true, Rdev: "254:1", Extent: extent}
+	}}
+	req := mkfsReq()
+	r := Review(h, req)
+	if r.Digest == "" {
+		t.Fatalf("%+v", r)
+	}
+	extent = "4096 1048576"
+	req.Mode, req.Digest = ModeApply, r.Digest
+	if a := Apply(context.Background(), h, req); a.Code != CodeConflict || h.writes() != 0 {
+		t.Fatalf("moved partition: %+v writes %d", a, h.writes())
 	}
 }

@@ -27,6 +27,9 @@ type DeviceFact struct {
 	// imported or not. Empty when none was found.
 	Member string
 	Rdev   string
+	// Extent is "start size" in 512-byte sectors for a partition, from sysfs;
+	// empty for a whole disk. It binds a format plan to the partition's place.
+	Extent string
 }
 
 // Disks reads devices under Root ("" is the real host; tests use a fixture
@@ -95,7 +98,64 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 	if err != nil {
 		return DeviceFact{}, err
 	}
-	return DeviceFact{BlockDevice: true, Mounted: mounted, HasHolders: holders, Member: member, Rdev: rdev}, nil
+	fact := DeviceFact{BlockDevice: true, Mounted: mounted, HasHolders: holders, Member: member, Rdev: rdev}
+	// A partition also inherits its disk's state: a whole-disk md member with
+	// metadata at the end, or a disk held by multipath, still shows its
+	// partitions, which have no holder and no label of their own. Sibling
+	// partitions do not count.
+	parent, ok, err := d.parentDisk(name)
+	if err != nil {
+		return DeviceFact{}, err
+	}
+	if ok {
+		if fact.Extent, err = d.extent(name); err != nil {
+			return DeviceFact{}, err
+		}
+		prdev, err := readText(d.path("/sys/class/block/"+parent+"/dev"), 64)
+		if err != nil {
+			return DeviceFact{}, unreadable("parent disk")
+		}
+		pm, ph, err := d.busy(strings.TrimSpace(prdev), nil)
+		if err != nil {
+			return DeviceFact{}, err
+		}
+		fact.Mounted, fact.HasHolders = fact.Mounted || pm, fact.HasHolders || ph
+		if fact.Member == "" {
+			if fact.Member, err = d.member("/dev/" + parent); err != nil {
+				return DeviceFact{}, err
+			}
+		}
+	}
+	return fact, nil
+}
+
+// parentDisk names the disk of a partition (ok false for a whole disk). The
+// sysfs class entry of a partition links into its disk's directory.
+func (d Disks) parentDisk(name string) (string, bool, error) {
+	if _, err := os.Stat(d.path("/sys/class/block/" + name + "/partition")); err != nil {
+		return "", false, nil
+	}
+	link, err := os.Readlink(d.path("/sys/class/block/" + name))
+	if err != nil {
+		return "", false, unreadable("parent disk")
+	}
+	parent := filepath.Base(filepath.Dir(link))
+	if !partitionEntry(parent, name) || refusedKernelDisk(parent) {
+		return "", false, unreadable("parent disk")
+	}
+	return parent, true, nil
+}
+
+func (d Disks) extent(name string) (string, error) {
+	start, err := d.sysfsUint("/sys/class/block/" + name + "/start")
+	if err != nil {
+		return "", unreadable("partition extent")
+	}
+	size, err := d.sysfsUint("/sys/class/block/" + name + "/size")
+	if err != nil {
+		return "", unreadable("partition extent")
+	}
+	return strconv.FormatUint(start, 10) + " " + strconv.FormatUint(size, 10), nil
 }
 
 // resolve follows the by-id symlink once, to one node directly under /dev.

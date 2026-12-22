@@ -107,7 +107,22 @@ of its partitions:
   running: a ZFS vdev label (any of the four), an LVM2 physical volume label, an md superblock (0.90, 1.0,
   1.1, 1.2) or a Btrfs superblock. A ZFS pool member has no holder and no mount, so this check is what
   keeps a partition or format kind off the disks of a pool such as `tank`. An exported or destroyed pool
-  refuses too. An unreadable device refuses.
+  refuses too. ZFS hot spares and cache devices are found by `is_spare` and `is_l2cache`. An unreadable
+  device refuses.
+
+A partition target also inherits its disk's state: the disk's own mounts, holders and labels refuse the
+partition (a whole-disk md member with metadata at the end, or a disk held by multipath, still shows
+partitions that have none of their own). Its sibling partitions do not.
+
+Accepted residuals, stated so a later kind does not assume otherwise:
+
+- A device that a process holds open without a mount or holder (a disk passed raw to a running VM, or a
+  mount in another mount namespace) is not seen. Reading `/proc/*/fd` of other users' processes needs
+  `CAP_SYS_PTRACE`, which the helper does not get.
+- sfdisk and mkfs open the by-id path themselves, so a udev relink between the check and the exec (for
+  example two disks reporting the same serial) could send the write elsewhere. The rdev is checked again
+  after the command and a change is reported as `uncertain`. The helper does not yet refuse a disk whose
+  serial or WWN another disk also reports; that check is an S2 item.
 
 Kinds that act on a stack (S2 and later) need a narrower rule: they may touch the stack they target, and
 nothing else. Their amendment adds a protected list (`/etc/homelab-control/storage-protected`, readable by
@@ -185,7 +200,7 @@ the Proposed text. Against the S1 implementation:
 
 | Finding | Response |
 |---|---|
-| C-3-1 identity, TOCTOU | The digest is SHA-256 over kind, identity kind and value, by-id path and rdev, plus sector size, disk size and the exact sfdisk script for `partition.gpt`; argv is fixed by kind and by-id path. Apply reviews again inside the host write lock immediately before the command, and inspects again after it. Residual: no file descriptor is held across the exec, because sfdisk and mkfs open the device exclusively themselves. Multi-disk kinds (S2) confirm each disk's label serial. |
+| C-3-1 identity, TOCTOU | The digest is SHA-256 over kind, identity kind and value, by-id path, rdev and, for a partition, its start and size, plus sector size, disk size and the exact sfdisk script for `partition.gpt`; argv is fixed by kind and by-id path. Apply reviews again inside the host write lock immediately before the command, and inspects again after it. Residual: no file descriptor is held across the exec, because sfdisk and mkfs open the device exclusively themselves. Multi-disk kinds (S2) confirm each disk's label serial. |
 | C-3-2 protected devices | Section 4: stack labels are read from the device, so `tank`-style pool members refuse without a list; partitions are walked for mounts, swap, holders and labels. The protected list is required for stack kinds and comes with them. |
 | C-3-3 argv grammar | Exactly three argv forms; the only operand is a by-id path under `/dev/disk/by-id/` (so never a leading dash), after `--`. Stdin exists only for the GPT write and is the planner's script, which is in the digest. No caller path or option. |
 | C-3-4 sandbox | The unit is narrower than `hc-storage-replace` (section 1). `TestStorageApplyHelperConfined` pins it. |

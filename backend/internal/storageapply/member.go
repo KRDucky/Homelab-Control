@@ -44,7 +44,7 @@ func (d Disks) member(node string) (string, error) {
 }
 
 // memberLabel looks for the label of a ZFS pool member (the name-value list of
-// any of the four vdev labels names pool_guid), an LVM2 physical volume
+// any of the four vdev labels names pool_guid, is_spare or is_l2cache), an LVM2 physical volume
 // (LABELONE with type LVM2 001 in one of the first four sectors), an md array
 // member (the superblock magic at the 0.90, 1.0, 1.1 or 1.2 offset) or a Btrfs
 // device (the superblock magic at 64 KiB). Offsets beyond the device are
@@ -66,7 +66,9 @@ func memberLabel(r io.ReaderAt, size int64) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if bytes.Contains(b, []byte("pool_guid")) {
+		// Pool members name pool_guid; hot spares and cache (L2ARC) devices
+		// carry is_spare or is_l2cache instead.
+		if bytes.Contains(b, []byte("pool_guid")) || bytes.Contains(b, []byte("is_spare")) || bytes.Contains(b, []byte("is_l2cache")) {
 			return "ZFS pool", nil
 		}
 	}
