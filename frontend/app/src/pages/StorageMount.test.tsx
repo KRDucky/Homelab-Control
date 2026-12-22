@@ -141,17 +141,33 @@ it('offers unmount only for a mount under /mnt or /srv and shows the refusal', a
   expect(screen.getByText(/not\s+managed here/)).toBeTruthy();
 });
 
-it('offers nothing for a filesystem that is not ext4', () => {
-  const { container } = render(
-    <MountPanel
-      node={{ ...disk, filesystem_type: 'xfs' }}
-      nodes={nodes}
-      edges={[]}
-      csrf="c"
-      onUnauthorized={() => undefined}
-    />,
-  );
-  expect(container.textContent).toBe('');
+it('offers a mount for ext4, XFS and Btrfs, and nothing for other filesystems', () => {
+  for (const fs of ['xfs', 'btrfs']) {
+    render(
+      <MountPanel
+        node={{ ...disk, filesystem_type: fs }}
+        nodes={nodes}
+        edges={[]}
+        csrf="c"
+        onUnauthorized={() => undefined}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Review mounting' })).toBeTruthy();
+    cleanup();
+  }
+  for (const fs of ['vfat', 'ntfs', 'swap']) {
+    const { container } = render(
+      <MountPanel
+        node={{ ...disk, filesystem_type: fs }}
+        nodes={nodes}
+        edges={[]}
+        csrf="c"
+        onUnauthorized={() => undefined}
+      />,
+    );
+    expect(container.textContent).toBe('');
+    cleanup();
+  }
 });
 
 it('uses the helper grammar for mount points', () => {

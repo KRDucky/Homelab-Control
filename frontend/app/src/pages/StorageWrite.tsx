@@ -44,6 +44,9 @@ const FORMAT_CHOICES: { id: FormatFilesystem; name: string; text: string }[] = [
   { id: 'btrfs', name: 'Btrfs', text: 'Btrfs (one device, snapshots)' },
 ];
 
+/** The filesystems hc-storage-apply mounts (it reads which from the superblock itself). */
+const MOUNTABLE = new Set(['ext4', 'xfs', 'btrfs']);
+
 /** Why an erasing write is withheld: there is no single label serial to type. */
 const NO_SERIAL =
   'The disk does not report exactly one serial of its own (an NVMe controller serial does not count), so there is no label serial to confirm the write with.';
@@ -303,7 +306,7 @@ export function PartitionWrite({
   );
 }
 
-/** Format a whole disk or a partition as ext4. ext4.format. */
+/** Format a whole disk or a partition as ext4, XFS or Btrfs. ext4.format. */
 export function Ext4Format({
   node,
   nodes,
@@ -371,7 +374,7 @@ export function Ext4Format({
 }
 
 /**
- * S4: mount an ext4 disk or partition under /mnt or /srv now and at every boot, or
+ * S4: mount an ext4, XFS or Btrfs disk or partition under /mnt or /srv now and at every boot, or
  * remove such a mount. storage.mount. hc-storage-apply reads the filesystem UUID,
  * writes one /etc/fstab line it marks as its own, and has systemd mount it.
  */
@@ -418,7 +421,7 @@ export function MountPanel({
       </div>
     );
   }
-  if (node.filesystem_type !== 'ext4') return null;
+  if (!MOUNTABLE.has(node.filesystem_type ?? '')) return null;
   const target = writeTarget(node, disk);
   const pathOk = validMountPath(path);
   const body = 'refused' in target ? null : { ...target, path, read_only: readOnly };
