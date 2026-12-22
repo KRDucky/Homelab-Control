@@ -113,7 +113,7 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 | Discovery NTFS/exFAT/FAT/ISO9660/UDF | mountinfo only | R | — | — | Partial |
 | mkfs ext4 | `ext4.format.*` through hc-storage-apply; Storage page format of a probed disk or partition (S2) | W | unit, Vitest, VM API + browser | — | Implemented (S2); VM evidence in PR |
 | mkfs other types | — | W | — | — | Missing |
-| Mount/unmount, temporary/persistent, read-only, options, fstab | — (mergerfs only) | W | — | — | Missing |
+| Mount/unmount, temporary/persistent, read-only, options, fstab | ext4 persistent mount/unmount: `fs.mount.ext4`/`fs.unmount` through hc-storage-apply (one marked fstab line by UUID, nofail, optional ro), `storage.mount.*` broker ops, Storage page Mount panel (S4, PR #240) | W | unit, Vitest, VM API | — | Validated (ext4 persistent only; temporary mounts, other filesystems and custom options Missing) |
 | Label, UUID | read | R | unit | — | Partial |
 | Check/repair/resize | — | W | — | — | Missing |
 | Software Center install offers | InstallPlanDialog | — | unit | — | Validated |
@@ -234,7 +234,7 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 
 | Requirement | Where | Auth | Tests | Design | Verdict |
 |---|---|---|---|---|---|
-| Local mount management | — | W | — | — | Missing |
+| Local mount management | ext4 persistent mounts (S4, PR #240); see section on filesystems | W | unit, Vitest, VM API | — | Partial |
 | SMB/NFS shares, CIFS/NFS remote mounts | — (docs/addons plan) | W | — | ShareList spec | Missing (coordinate with File Services addon) |
 
 ## 26. Unified topology
