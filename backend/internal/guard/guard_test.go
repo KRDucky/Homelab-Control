@@ -41,7 +41,7 @@ var forbiddenCalls = map[string]bool{
 // internal/netprobe/: the M11 hc-net-probe helper runs only nft -j list ruleset and nft list ruleset.
 // cmd/hc-storage-replace/: the M9-2 helper runs only replaceexec.ValidArgv commands.
 // internal/composeexec/: the M12-2 hc-docker-compose helper runs only composeexec.ValidArgv commands.
-var allowedExecRoots = []string{"internal/broker/runner/", "internal/storageprobe/", "cmd/hc-mergerfs-apply/", "internal/netprobe/", "cmd/hc-storage-replace/", "internal/composeexec/"}
+var allowedExecRoots = []string{"internal/broker/runner/", "internal/storageprobe/", "cmd/hc-mergerfs-apply/", "internal/netprobe/", "cmd/hc-storage-replace/", "internal/composeexec/", "cmd/hc-storage-apply/"}
 
 func TestNoProcessExecution(t *testing.T) {
 	root, err := filepath.Abs("../..")
@@ -238,6 +238,8 @@ func TestStorageProbeNoLinkPrivilegedCode(t *testing.T) {
 		"homelab-control/backend/internal/dockerprobe",
 		"homelab-control/backend/cmd/hc-storage-replace",
 		"homelab-control/backend/internal/replaceexec",
+		"homelab-control/backend/cmd/hc-storage-apply",
+		"homelab-control/backend/internal/storageapply",
 		"homelab-control/backend/cmd/hc-docker-compose",
 		"homelab-control/backend/internal/composeexec",
 	} {
@@ -275,8 +277,6 @@ var rootExecFiles = map[string]bool{
 	"internal/broker/ops/hostsettings_write.go": true, // M2-6 hostnamectl/timedatectl apply (Amendment 4)
 	"internal/broker/ops/ops.go":                true, // registry lists apply's templates (W1)
 	"internal/broker/ops/systemctl.go":          true, // services.systemctl apply (owner 2026-11-21)
-	"internal/broker/ops/ext4format.go":         true, // ext4.format.apply calls RootMkfsExt4
-	"internal/broker/ops/partapply.go":          true, // storage.partition.apply calls RootSfdiskGPT
 	"internal/broker/ops/authverify.go":         true, // auth.verify calls unix_chkpwd (ADR 0018)
 	"internal/broker/server/server.go":          true, // passes the handle to root-exec ops only
 	"cmd/hc-broker/main.go":                     true, // creates the single handle
@@ -289,8 +289,6 @@ var rootExecNames = map[string]bool{
 	"RootSystemctlShowInstall": true, "RootSystemctlShow": true, "RootSystemctlShowManager": true,
 	"RootHostnamectlSetStatic": true, "RootHostnamectlSetPretty": true, "RootHostnamectlStatus": true,
 	"RootTimedatectlSetTimezone": true, "RootTimedatectlStatus": true, "RootTimedatectlListTimezones": true,
-	"RootMkfsExt4":  true,
-	"RootSfdiskGPT": true,
 }
 
 func TestRootExecConfined(t *testing.T) {
@@ -343,18 +341,23 @@ func TestRootExecConfined(t *testing.T) {
 	}
 }
 
-// ext4FormatTemplateFiles are the only non-test files that may name the
-// ext4 format root template. Adding one is a review of a format caller.
+// ext4FormatTemplateFiles are the only non-test files that may name
+// mkfs.ext4. Adding one is a review of a format caller. ADR 0019: the format
+// runs in hc-storage-apply; the broker runner has no mkfs template.
 var ext4FormatTemplateFiles = map[string]bool{
-	"internal/broker/runner/runner.go":  true, // defines mkfs.ext4 -q -- <by-id>
-	"internal/broker/ops/ops.go":        true, // registry lists it on ext4.format.apply only
-	"internal/broker/ops/ext4format.go": true, // the only caller of RootMkfsExt4
+	"internal/storageapply/grammar.go":  true, // mkfs.ext4 -q -- <by-id>, the closed grammar
+	"internal/storageapply/plan.go":     true, // names the tool in outcome messages
+	"internal/storageapply/protocol.go": true, // documents the kind
+	"cmd/hc-storage-apply/main.go":      true, // tooling probe
+	"cmd/hc-storage-apply/run.go":       true, // trusted binary paths
+	"internal/broker/ops/ext4format.go": true, // describes the op; runs nothing
+	"internal/broker/ops/ops.go":        true, // op descriptions; runs nothing
 }
 
 // TestUnusedStorageRootTemplateConfined is T1 (PR #74 security review),
-// updated when ext4.format became the caller. The template stays out of
-// every other non-test file. TestRootExecConfined allows every root-template
-// ident in any reviewed root-exec file; this one still fails a second caller.
+// updated when ext4.format became the caller and again when the format moved
+// into hc-storage-apply (ADR 0019). mkfs stays out of every other non-test
+// file, and the broker runner can never hold it.
 func TestUnusedStorageRootTemplateConfined(t *testing.T) {
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -380,7 +383,7 @@ func TestUnusedStorageRootTemplateConfined(t *testing.T) {
 		}
 		s := string(b)
 		if strings.Contains(s, "RootMkfsExt4") || strings.Contains(s, "mkfs.ext4") {
-			t.Errorf("%s mentions the ext4 format root template; only ext4.format may call it", rel)
+			t.Errorf("%s mentions mkfs.ext4; only hc-storage-apply may run it (ADR 0019)", rel)
 		}
 		return nil
 	})
@@ -396,9 +399,14 @@ func TestUnusedStorageRootTemplateConfined(t *testing.T) {
 }
 
 var sfdiskTemplateFiles = map[string]bool{
-	"internal/broker/runner/runner.go": true,
-	"internal/broker/ops/ops.go":       true,
-	"internal/broker/ops/partapply.go": true,
+	// ADR 0019: GPT writes run in hc-storage-apply.
+	"internal/storageapply/grammar.go":  true,
+	"internal/storageapply/plan.go":     true,
+	"internal/storageapply/protocol.go": true,
+	"cmd/hc-storage-apply/main.go":      true,
+	"cmd/hc-storage-apply/run.go":       true,
+	"internal/broker/ops/ops.go":        true, // op descriptions; runs nothing
+	"internal/broker/ops/partapply.go":  true, // describes the op; runs nothing
 	// Parses `sfdisk --json` output for the read-back; it cannot execute
 	// anything (only the runner can, see the exec guards above).
 	"internal/partplan/readback.go": true,
@@ -432,7 +440,7 @@ func TestSfdiskTemplateConfined(t *testing.T) {
 			return err
 		}
 		if strings.Contains(string(b), "RootSfdiskGPT") || strings.Contains(string(b), "sfdisk") {
-			t.Errorf("%s mentions the partition root template; only storage.partition may call it", rel)
+			t.Errorf("%s mentions sfdisk; only hc-storage-apply may run it (ADR 0019)", rel)
 		}
 		return nil
 	})
@@ -827,6 +835,103 @@ func TestStorageReplaceHelperConfined(t *testing.T) {
 		}
 		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") {
 			t.Errorf("hc-storage-replace unit must not set %s", l)
+		}
+	}
+}
+
+// TestStorageApplyHelperConfined pins hc-storage-apply (ADR 0019): one exec
+// site, which checks the closed grammar itself; no network client; never
+// linked by hc-api or hlctl; a unit that is opt-in, socket-activated only, has
+// read-write access to whole disks and partitions only (never md, zvol,
+// device-mapper or a character device), CAP_SYS_ADMIN only and no network.
+func TestStorageApplyHelperConfined(t *testing.T) {
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"homelab-control/backend/cmd/hc-storage-apply", "homelab-control/backend/internal/storageapply"} {
+		for _, imp := range moduleImports(t, root, p) {
+			switch imp {
+			case "net", "net/http", "syscall/js", "plugin", "net/rpc", "crypto/tls":
+				t.Errorf("%s imports %s", p, imp)
+			}
+			if p == "homelab-control/backend/internal/storageapply" && imp == "os/exec" {
+				t.Errorf("internal/storageapply imports os/exec; only cmd/hc-storage-apply/run.go may execute")
+			}
+		}
+	}
+	for _, start := range []string{"homelab-control/backend/cmd/hc-api", "homelab-control/backend/cmd/hlctl"} {
+		visited := map[string]bool{}
+		queue := []string{start}
+		for len(queue) > 0 {
+			p := queue[0]
+			queue = queue[1:]
+			if visited[p] {
+				continue
+			}
+			visited[p] = true
+			if p == "homelab-control/backend/internal/storageapply" || p == "homelab-control/backend/cmd/hc-storage-apply" {
+				t.Errorf("%s links %s", start, p)
+			}
+			for _, imp := range moduleImports(t, root, p) {
+				if strings.HasPrefix(imp, "homelab-control/backend/") {
+					queue = append(queue, imp)
+				}
+			}
+		}
+	}
+	ents, err := os.ReadDir(filepath.Join(root, "cmd/hc-storage-apply"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(root, "cmd/hc-storage-apply", e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := strings.Count(string(src), "exec.Command")
+		if e.Name() != "run.go" && (n > 0 || strings.Contains(string(src), "\"os/exec\"")) {
+			t.Errorf("%s executes; only run.go may", e.Name())
+		}
+		if e.Name() == "run.go" && (n != 1 || !strings.Contains(string(src), "if !storageapply.ValidArgv(argv)")) {
+			t.Errorf("run.go must have exactly one exec.Command, guarded by storageapply.ValidArgv")
+		}
+	}
+	unit, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-storage-apply@.service"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := map[string]bool{}
+	for _, l := range strings.Split(string(unit), "\n") {
+		lines[strings.TrimSpace(l)] = true
+	}
+	for _, want := range []string{"CapabilityBoundingSet=CAP_SYS_ADMIN", "NoNewPrivileges=yes", "DevicePolicy=closed",
+		"PrivateNetwork=yes", "IPAddressDeny=any", "ProtectSystem=strict", "RuntimeDirectoryPreserve=yes",
+		"ConditionPathExists=/etc/homelab-control/storage-apply.enabled", "RefuseManualStart=yes"} {
+		if !lines[want] {
+			t.Errorf("hc-storage-apply unit lacks %q", want)
+		}
+	}
+	allowed := map[string]bool{"DeviceAllow=block-sd rw": true, "DeviceAllow=block-blkext rw": true, "DeviceAllow=block-virtblk rw": true,
+		"DeviceAllow=block-device-mapper r": true}
+	for l := range lines {
+		if strings.HasPrefix(l, "DeviceAllow=") && !allowed[l] {
+			t.Errorf("unreviewed device rule: %s", l)
+		}
+		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") || strings.HasPrefix(l, "ReadWritePaths=") {
+			t.Errorf("hc-storage-apply unit must not set %s", l)
+		}
+	}
+	sock, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-storage-apply.socket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"SocketMode=0600", "SocketUser=root", "Accept=yes", "ListenStream=/run/homelab-control/storage-apply.sock"} {
+		if !strings.Contains(string(sock), want) {
+			t.Errorf("hc-storage-apply socket lacks %q", want)
 		}
 	}
 }

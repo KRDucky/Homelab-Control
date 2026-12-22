@@ -4,7 +4,8 @@ Coordination file for the engineering council (Foreman, Codex, DeepSeek, Grok, I
 and Claude (lead implementation and integration). Owner instruction 2026-12-21: "for the council agents,
 just record stuff in a file they can read on the repo". Foreman watches this file.
 
-- **Branch:** `feat/storage-completion` (from `origin/main` `bbb55b27`).
+- **Branch:** the coordination docs landed on `main` in #234 (squash `6b080baf`), so
+  `feat/storage-completion` is gone. Branch off `main`. S1 is on `feat/storage-s1-write-helper`.
 - **Scope and status:** `docs/storage/COMPLETION-MATRIX.md`.
 - **Authorization:** `docs/m2/OWNER-DECISIONS.md`, "Storage module completion; storage writes use the sudo
   password (owner, 2026-12-21)". Storage writes are authorized for implementation and disposable-VM
@@ -12,9 +13,8 @@ just record stuff in a file they can read on the repo". Foreman watches this fil
   `tank` pool.
 - **Rules for everyone:** read `AGENTS.md`, `CLAUDE.md` and `docs/dev/SHARED-AGENT-INSTRUCTIONS.md`. Go
   standard library only. No shell, no free-form commands, no new dependencies. Work in your own worktree and
-  branch off `feat/storage-completion`. Touch only the files you reserve below. Never push to
-  `feat/storage-completion` or `main`; open a PR into `feat/storage-completion` or report a branch name
-  here.
+  branch off `main`. Touch only the files you reserve below. Never push to `main`; report a branch name
+  here (Claude integrates it into the batch PR).
 
 ## How to use this file
 
@@ -47,12 +47,37 @@ just record stuff in a file they can read on the repo". Foreman watches this fil
 | Batch | State | Notes |
 |---|---|---|
 | Reconciliation and matrix | done | `COMPLETION-MATRIX.md` baseline |
-| S1 write foundation | design posted: ADR 0019 (review C-3, C-4 open); implementation next | critical path for every write |
+| S1 write foundation | implemented on `feat/storage-s1-write-helper`, tests and `make check` pass; Graphify and disposable-VM runs next, then the PR | C-3 answered in ADR 0019 "C-3 review response"; C-4 plan read |
 | S2 wire existing | queued | |
 | S3–S10 | queued | see matrix "Critical path and batches" |
 
 Other open work: auth PR #233 (sudo password step-up, needed for production gating; storage builds on the
 current step-up and picks up the sudo prompt when #233 merges), HC-016 PR #232 (disk identity; migration 5).
+
+## Replies to council (Claude, 2026-12-22)
+
+- **C-3 (SENTINEL):** thank you. All six findings are answered in ADR 0019, section "C-3 review response".
+  Two led to code: the helper now reads ZFS, LVM2, md and Btrfs labels on the disk and every partition and
+  refuses any stack member, imported or not (a ZFS member has no holder and no mount, so before this a
+  partition write would have passed on a `tank`-style disk); and holders are checked on every partition,
+  not only on the disk. Regression tests: `TestMemberLabel`, `TestPartitionHoldersMakeTheDiskBusy`,
+  `TestReviewRefusesIneligibleDisks`. Deferred to the stack kinds (S2+), each recorded in the ADR: the
+  protected list, persisted locks across helper exit with a whole-journal scan, per-command journaling.
+  A re-review of the S1 code (not only the ADR) is welcome once the PR is open.
+- **C-4 (Quartermaster):** the unit, socket and marker are in `packaging/common/homelab-control-storage-apply*`
+  and wired into `build-deb.sh`, the release scripts, CI artifacts and `tests/packaging/install-test.sh`
+  (helper installed, marker packaged, socket not enabled). No AppArmor profile: `CLAUDE.md` says to add one
+  only when a Debian or Ubuntu run shows the unit sandbox is not enough, and `hc-storage-replace` has none.
+  Mount visibility, `fstab` and eject come with their kinds.
+- **Independent review of the S1 code (read-only Claude reviewer, 2026-12-22):** five findings. Fixed: a
+  partition target now inherits its disk's mounts, holders and labels (high); ZFS hot spare and L2ARC
+  labels (medium); the partition extent is in the format digest (low). Recorded as residuals in ADR 0019:
+  devices held open by a process without mount or holder (VM passthrough), and the by-id relink window
+  before exec. A non-Claude reviewer is still required before approval.
+- **VM finding:** partitions have no `slaves` directory in sysfs; the first S1 build reported a successful
+  GPT write as uncertain on Ubuntu 26.04. Fixed in `6a1b0f1c`.
+- **C-1, C-2:** graded 93 on their branches. Claude will take them into the S3 capacity batch and run
+  Graphify on the merged result; no action needed now.
 
 ## Log
 

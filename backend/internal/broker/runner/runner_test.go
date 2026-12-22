@@ -149,7 +149,6 @@ func TestAllowListedBinariesAreClosed(t *testing.T) {
 		"systemctl": true, "journalctl": true, "hostnamectl": true, "timedatectl": true,
 		// M4-1b (ADR 0008 Amendment 5, Proposed): read-only package managers.
 		"dpkg-query": true, "apt-cache": true, "apt": true, "apt-get": true, "apt-config": true, "rpm": true, "dnf": true, "zypper": true, "pacman": true,
-		"mkfs.ext4": true, "sfdisk": true,
 		// ADR 0018: auth.verify only, through the unix_chkpwd.* root templates.
 		"unix_chkpwd": true,
 	}
@@ -189,9 +188,6 @@ func TestRootTemplatesAreClosed(t *testing.T) {
 		RootTimedatectlSetTimezone:   {"timedatectl --no-ask-password set-timezone -- Europe/Berlin", []string{"Europe/Berlin"}},
 		RootTimedatectlStatus:        {"timedatectl --no-ask-password status", nil},
 		RootTimedatectlListTimezones: {"timedatectl --no-ask-password list-timezones", nil},
-		RootMkfsExt4:                 {"mkfs.ext4 -q -- /dev/disk/by-id/virtio-mmvtestdisk01", []string{"/dev/disk/by-id/virtio-mmvtestdisk01"}},
-		RootSfdiskGPT:                {"sfdisk --wipe=always --wipe-partitions=always -- /dev/disk/by-id/virtio-mmvtestdisk01", []string{"/dev/disk/by-id/virtio-mmvtestdisk01"}},
-		RootSfdiskJSON:               {"sfdisk --json -- /dev/disk/by-id/virtio-mmvtestdisk01", []string{"/dev/disk/by-id/virtio-mmvtestdisk01"}},
 		// services.systemctl (owner 2026-11-21). File-level verbs do not reload PID 1.
 		RootSystemctlStartUnit:       {"systemctl --no-ask-password --job-mode=fail start -- demo.service", []string{"demo.service"}},
 		RootSystemctlStopUnit:        {"systemctl --no-ask-password --job-mode=fail stop -- demo.service", []string{"demo.service"}},
@@ -259,7 +255,6 @@ func TestRootTemplatesAreClosed(t *testing.T) {
 		RootSystemctlShowManager: true,
 		RootHostnamectlSetStatic: true, RootHostnamectlSetPretty: true, RootHostnamectlStatus: true,
 		RootTimedatectlSetTimezone: true, RootTimedatectlStatus: true, RootTimedatectlListTimezones: true,
-		RootMkfsExt4: true,
 	}
 	for id, tpl := range rootTemplates {
 		if !legacy[id] {
@@ -377,107 +372,14 @@ func TestRootTargetValidation(t *testing.T) {
 	}
 }
 
-func TestRootMkfsExt4StorageByID(t *testing.T) {
-	ok := []string{
-		"/dev/disk/by-id/virtio-mmvtestdisk01",
-		"/dev/disk/by-id/wwn-0x5000c500a1b2c3d4",
-		"/dev/disk/by-id/wwn-0x5000c500a1b2c3d4-part1",
-		"/dev/disk/by-id/nvme-eui.0025385b71b0c123",
-		"/dev/disk/by-id/nvme-uuid.123e4567-e89b-12d3-a456-426614174000",
-		"/dev/disk/by-id/ata-SAMSUNG_SSD_850_EVO_500GB_S21NNXAG123456",
-		"/dev/disk/by-id/scsi-35000c500a1b2c3d4",
-	}
-	for _, p := range ok {
-		if argv, err := RootArgv(RootMkfsExt4, p); err != nil || len(argv) != 3 || argv[0] != "-q" || argv[1] != "--" || argv[2] != p {
-			t.Errorf("accept %s: %v %v", p, argv, err)
+// TestNoStorageWriteTemplates: sfdisk and mkfs are not broker templates; the
+// broker has no device access and storage writes run in hc-storage-apply
+// (ADR 0019).
+func TestNoStorageWriteTemplates(t *testing.T) {
+	for id, tpl := range rootTemplates {
+		if tpl.binary == "sfdisk" || strings.HasPrefix(tpl.binary, "mkfs") || tpl.binary == "wipefs" {
+			t.Errorf("%s runs %s in the broker", id, tpl.binary)
 		}
-	}
-	bad := []string{
-		"",
-		"/dev/sda",
-		"/dev/vda",
-		"/dev/nvme0n1",
-		"/dev/disk/by-path/pci-0000:00:01.0",
-		"/dev/disk/by-id/dm-name-vg-lv",
-		"/dev/disk/by-id/lvm-pv-uuid-abc",
-		"/dev/disk/by-id/md-uuid-1234:5678",
-		"/dev/disk/by-id/nvme-Samsung_SSD_980",
-		"/dev/disk/by-id/../sda",
-		"/dev/disk/by-id/virtio-foo/../../sda",
-		"/dev/disk/by-id/virtio-foo bar",
-		"/dev/disk/by-id/virtio-..hidden",
-		"/dev/disk/by-id/usb-SanDisk_123",
-		"/dev/disk/by-id/virtio-mmvtestdisk01\n",
-		"/dev/disk/by-id/wwn-0x5000c500a1b2c3d4-part1000",
-		"/dev/disk/by-id/wwn-0x",
-		"/dev/disk/by-id/wwn-0x5",
-		"/dev/disk/by-id/virtio-",
-		"/dev/disk/by-id/WWN-0x5000c500a1b2c3d4",
-		"/dev/disk/by-id/virtio-" + strings.Repeat("a", 200),
-		strings.Repeat("a", 20),
-	}
-	for _, p := range bad {
-		if _, err := RootArgv(RootMkfsExt4, p); !errors.Is(err, ErrBadArg) {
-			t.Errorf("reject %q: %v", p, err)
-		}
-	}
-	if _, err := RootArgv(RootMkfsExt4); !errors.Is(err, ErrBadArg) {
-		t.Errorf("no target: %v", err)
-	}
-	if _, err := RootArgv(RootMkfsExt4, ok[0], ok[1]); !errors.Is(err, ErrBadArg) {
-		t.Errorf("two targets: %v", err)
-	}
-	for _, a := range rootTemplates[RootMkfsExt4].argv {
-		if a == "-F" || a == "--force" {
-			t.Errorf("mkfs.ext4 must not force: %q", a)
-		}
-	}
-	if _, ok := allowlist[rootTemplates[RootMkfsExt4].binary]; !ok {
-		t.Fatal("mkfs.ext4 binary missing from allow-list")
-	}
-}
-
-func TestRootSfdiskGPTIsAWholeDisk(t *testing.T) {
-	argv, err := RootArgv(RootSfdiskGPT, "/dev/disk/by-id/virtio-mmvtestdisk01")
-	if err != nil || strings.Join(argv, " ") != "--wipe=always --wipe-partitions=always -- /dev/disk/by-id/virtio-mmvtestdisk01" {
-		t.Fatalf("%v %v", argv, err)
-	}
-	for _, p := range []string{
-		"/dev/disk/by-id/wwn-0x5000c500a1b2c3d4-part1",
-		"/dev/disk/by-id/virtio-mmvtestdisk01",
-	} {
-		if p == "/dev/disk/by-id/virtio-mmvtestdisk01" {
-			continue
-		}
-		if _, err := RootArgv(RootSfdiskGPT, p); !errors.Is(err, ErrBadArg) {
-			t.Errorf("partition path accepted: %v", err)
-		}
-	}
-	for _, a := range rootTemplates[RootSfdiskGPT].argv {
-		if a == "--force" || a == "-f" || a == "--no-reread" {
-			t.Errorf("sfdisk flag %q", a)
-		}
-	}
-	if _, err := new(Runner).RootExec().Run(t.Context(), RootSfdiskGPT, "/dev/disk/by-id/virtio-mmvtestdisk01"); !errors.Is(err, ErrBadArg) && !errors.Is(err, ErrNotAllowed) {
-		t.Errorf("sfdisk without stdin: %v", err)
-	}
-}
-
-// sfdisk.json is the read-back only: one whole by-id disk, nothing that writes.
-func TestRootSfdiskJSONIsReadOnlyOnAWholeDisk(t *testing.T) {
-	if _, err := RootArgv(RootSfdiskJSON, "/dev/disk/by-id/wwn-0x5000c500a1b2c3d4-part1"); !errors.Is(err, ErrBadArg) {
-		t.Errorf("partition path accepted: %v", err)
-	}
-	if _, err := RootArgv(RootSfdiskJSON, "/dev/disk/by-id/virtio-a", "/dev/disk/by-id/virtio-b"); !errors.Is(err, ErrBadArg) {
-		t.Errorf("two disks accepted: %v", err)
-	}
-	for _, a := range rootTemplates[RootSfdiskJSON].argv {
-		if strings.HasPrefix(a, "--wipe") || a == "--force" || a == "-f" || a == "--delete" {
-			t.Errorf("sfdisk read-back flag %q", a)
-		}
-	}
-	if templateFlagsByID[RootSfdiskJSON].readsStdin {
-		t.Error("the read-back reads stdin")
 	}
 }
 

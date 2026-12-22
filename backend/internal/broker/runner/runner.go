@@ -56,10 +56,6 @@ var allowlist = map[string][]string{
 	"dnf":        {"/usr/bin/dnf"},
 	"zypper":     {"/usr/bin/zypper"},
 	"pacman":     {"/usr/bin/pacman", "/usr/bin/pacman.static"},
-	// ext4.format.apply is the only caller. Quiet, no -F.
-	"mkfs.ext4": {"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"},
-	// storage.partition.apply is the only caller. GPT script on stdin.
-	"sfdisk": {"/usr/sbin/sfdisk", "/usr/bin/sfdisk", "/sbin/sfdisk"},
 	// auth.verify (ADR 0018): the distribution's PAM password helper, run
 	// as root through the two unix_chkpwd.* root templates only.
 	"unix_chkpwd": {"/usr/sbin/unix_chkpwd", "/sbin/unix_chkpwd"},
@@ -114,19 +110,8 @@ const (
 	RootTimedatectlListTimezones RootTemplate = "timedatectl.list-timezones"
 )
 
-// Closed mkfs.ext4 template. ext4.format.apply is the only caller.
-// Quiet only; no -F. The argv stays one by-id target.
-const (
-	RootMkfsExt4 RootTemplate = "mkfs.ext4"
-)
-
-// Closed sfdisk templates. storage.partition.apply is the only caller.
-// sfdisk.gpt: the script is stdin, not an argument. No --force.
-// sfdisk.json: read-only dump of the table just written (read-back).
-const (
-	RootSfdiskGPT  RootTemplate = "sfdisk.gpt"
-	RootSfdiskJSON RootTemplate = "sfdisk.json"
-)
+// There are no format or partition templates: storage writes run in
+// hc-storage-apply (ADR 0019), which has device access; this broker does not.
 
 // auth.verify (ADR 0018). unix_chkpwd takes "<user> <mode>" and no "--".
 // unix_chkpwd.verify reads the NUL-terminated password on stdin (RunPassword
@@ -299,12 +284,6 @@ var rootTemplates = map[RootTemplate]rootTemplate{
 	RootTimedatectlSetTimezone:   {"timedatectl", []string{"--no-ask-password", "set-timezone", "--"}, validTimezoneName, 1},
 	RootTimedatectlStatus:        {"timedatectl", []string{"--no-ask-password", "status"}, nil, 0},
 	RootTimedatectlListTimezones: {"timedatectl", []string{"--no-ask-password", "list-timezones"}, nil, 0},
-	// Quiet ext4 format of one by-id path. Called only by ext4.format.apply.
-	RootMkfsExt4: {"mkfs.ext4", []string{"-q", "--"}, validStorageByID, 1},
-	// GPT only. The script is stdin. Called only by storage.partition.apply.
-	RootSfdiskGPT: {"sfdisk", []string{"--wipe=always", "--wipe-partitions=always", "--"}, validWholeDiskByID, 1},
-	// Read-only: prints the partition table as JSON. Read-back after sfdisk.gpt.
-	RootSfdiskJSON: {"sfdisk", []string{"--json", "--"}, validWholeDiskByID, 1},
 	// auth.verify only. The target is the account name; no "--" because
 	// unix_chkpwd reads exactly two positional arguments.
 	RootUnixChkpwdVerify: {"unix_chkpwd", nil, sysaccount.ValidName, 1},
@@ -353,10 +332,8 @@ var templateFlagsByID = map[RootTemplate]templateFlags{
 	RootSystemctlAddWants:    {exact: true},
 	RootSystemctlAddRequires: {exact: true},
 	RootSystemctlEdit:        {leadPrefix: "--drop-in=", leadValid: validDropInName, readsStdin: true, exact: true},
-	RootSfdiskGPT:            {readsStdin: true, exact: true},
 	RootUnixChkpwdVerify:     {exact: true, trailing: []string{"nonull"}, readsPassword: true},
 	RootUnixChkpwdExpiry:     {exact: true, trailing: []string{"chkexpiry"}},
-	RootSfdiskJSON:           {exact: true},
 }
 
 func validStaticHostname(t string) bool { return hostinfo.ValidStaticHostname(t) == "" }
@@ -388,29 +365,6 @@ func validQueryPlain(t string) bool {
 var dropInNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,40}\.conf$`)
 
 func validDropInName(t string) bool { return dropInNameRE.MatchString(t) }
-
-// storageByIDRE is the exec-time discovery path for a storage root template.
-// Persist/write identity stays wwn / nvme-uuid / serial; kernel names, mapper
-// names, md/lvm/dm, by-path, and path traversal are refused. virtio- is for
-// guest MMV disks. Optional -partN is a udev partition symlink.
-var storageByIDRE = regexp.MustCompile(`^/dev/disk/by-id/(wwn-0x[0-9a-fA-F]{16}|wwn-0x[0-9a-fA-F]{32}|nvme-eui\.[0-9a-fA-F]{16}|nvme-uuid\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|ata-[A-Za-z0-9._-]+|scsi-[A-Za-z0-9._-]+|virtio-[A-Za-z0-9._-]+)(-part[0-9]{1,3})?$`)
-
-func validStorageByID(t string) bool {
-	if len(t) < 20 || len(t) > 128 {
-		return false
-	}
-	if strings.Contains(t, "..") || strings.Contains(t, "//") || strings.ContainsAny(t, " \t\n\r\x00") {
-		return false
-	}
-	return storageByIDRE.MatchString(t)
-}
-
-// wholeDiskByIDRE is validStorageByID without a partition symlink.
-var wholeDiskByIDRE = regexp.MustCompile(`^/dev/disk/by-id/(wwn-0x[0-9a-fA-F]{16}|wwn-0x[0-9a-fA-F]{32}|nvme-eui\.[0-9a-fA-F]{16}|nvme-uuid\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|ata-[A-Za-z0-9._-]+|scsi-[A-Za-z0-9._-]+|virtio-[A-Za-z0-9._-]+)$`)
-
-func validWholeDiskByID(t string) bool {
-	return validStorageByID(t) && wholeDiskByIDRE.MatchString(t) && !strings.Contains(t, "-part")
-}
 
 // Identity is the uid/gid children run as.
 type Identity struct {

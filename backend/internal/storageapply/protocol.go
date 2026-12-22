@@ -1,0 +1,102 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Package storageapply is the protocol, closed grammar and planner of
+// hc-storage-apply, the storage write helper (ADR 0019). The broker validates
+// the request, issues the plan token, takes the locks and journals; it holds no
+// device access. The helper re-reads the disk on every call (review, the check
+// just before exec, and the read-back) and runs only argv that ValidArgv
+// accepts. This package does no I/O of its own: the helper passes in a Host.
+package storageapply
+
+import (
+	"time"
+
+	"homelab-control/backend/internal/partplan"
+)
+
+// ProtocolVersion is the broker <-> hc-storage-apply protocol version.
+const ProtocolVersion = 1
+
+// Modes.
+const (
+	ModeReview = "review"
+	ModeApply  = "apply"
+)
+
+// Kinds. Each is a reviewed amendment to ADR 0019.
+const (
+	// KindPartitionGPT writes one GPT label from a reviewed layout
+	// (sfdisk --wipe=always --wipe-partitions=always -- <whole-disk by-id>).
+	KindPartitionGPT = "partition.gpt"
+	// KindMkfsExt4 formats one by-id path (mkfs.ext4 -q -- <by-id>).
+	KindMkfsExt4 = "fs.mkfs.ext4"
+)
+
+// Refusal codes. The broker maps them to its own error codes.
+const (
+	CodeBadRequest  = "bad_request"
+	CodePolicy      = "policy_denied"
+	CodeConflict    = "conflict"
+	CodeUnavailable = "unavailable"
+)
+
+// Device names the one disk or partition an action writes. The broker has
+// already checked that the by-id name agrees with the persist identity.
+type Device struct {
+	ByID          string `json:"by_id"`
+	IdentityKind  string `json:"identity_kind"`
+	IdentityValue string `json:"identity_value"`
+}
+
+// Partition is the reviewed layout of KindPartitionGPT.
+type Partition struct {
+	DiskBytes uint64           `json:"disk_bytes"`
+	Parts     []partplan.Slice `json:"parts"`
+}
+
+// Request asks the helper to review or apply one action. Apply carries the
+// digest the review returned; the helper applies only when a fresh review
+// gives the same digest.
+type Request struct {
+	Version   int        `json:"version"`
+	Mode      string     `json:"mode"`
+	Kind      string     `json:"kind"`
+	Device    Device     `json:"device"`
+	Partition *Partition `json:"partition,omitempty"`
+	Digest    string     `json:"digest,omitempty"`
+}
+
+// Facts are what the helper read from the disk.
+type Facts struct {
+	Rdev       string `json:"rdev,omitempty"`
+	SectorSize uint64 `json:"sector_size,omitempty"`
+	DiskBytes  uint64 `json:"disk_bytes,omitempty"`
+}
+
+// Result is the helper's answer.
+//
+// A review answers Facts and Digest, or Refused with Code. An apply that
+// Refused ran nothing. Otherwise Outcome is succeeded, failed (nothing ran) or
+// uncertain (the command may have written), and Message says what is known.
+type Result struct {
+	Version    int        `json:"version"`
+	Code       string     `json:"code,omitempty"`
+	Refused    string     `json:"refused,omitempty"`
+	Facts      Facts      `json:"facts"`
+	Digest     string     `json:"digest,omitempty"`
+	Outcome    string     `json:"outcome,omitempty"`
+	Message    string     `json:"message,omitempty"`
+	ExitCode   *int       `json:"exit_code,omitempty"`
+	Partitions int        `json:"partitions,omitempty"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// Outcomes, the same words as the broker's operation journal.
+const (
+	OutcomeSucceeded = "succeeded"
+	OutcomeFailed    = "failed"
+	OutcomeUncertain = "uncertain"
+)
