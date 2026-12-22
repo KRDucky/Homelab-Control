@@ -112,7 +112,7 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 | Discovery ext4/XFS/Btrfs/ZFS/F2FS | *info packages | R | unit / M7 | — | Validated |
 | Discovery NTFS/exFAT/FAT/ISO9660/UDF | mountinfo only | R | — | — | Partial |
 | mkfs ext4 | `ext4.format.*` through hc-storage-apply; Storage page format of a probed disk or partition (S2) | W | unit, Vitest, VM API + browser | — | Implemented (S2); VM evidence in PR |
-| mkfs other types | — | W | — | — | Missing |
+| mkfs other types | XFS and single-device Btrfs: `fs.mkfs.xfs`, `fs.mkfs.btrfs` through `ext4.format.*` with a filesystem field; format panel choice (S4, branch feat/storage-s4-mkfs) | W | unit, Vitest | — | Not validated (VM run pending); f2fs, exFAT, vfat, NTFS Missing |
 | Mount/unmount, temporary/persistent, read-only, options, fstab | ext4 persistent mount/unmount: `fs.mount.ext4`/`fs.unmount` through hc-storage-apply (one marked fstab line by UUID, nofail, optional ro), `storage.mount.*` broker ops, Storage page Mount panel (S4, PR #240) | W | unit, Vitest, VM API | — | Validated (ext4 persistent only; temporary mounts, other filesystems and custom options Missing) |
 | Label, UUID | read | R | unit | — | Partial |
 | Check/repair/resize | — | W | — | — | Missing |

@@ -89,8 +89,8 @@ Initial kinds, in delivery order (each a reviewed amendment to this ADR as it la
 | Kind | Tools | Destructive |
 |---|---|---|
 | `partition.gpt` (moved from the broker) | sfdisk | yes |
-| `fs.mkfs` (ext4 moved; then xfs, btrfs, f2fs, exfat, vfat, ntfs by capability) | mkfs.* | yes |
-| `fs.mount.ext4`, `fs.unmount` (S4, landed; see "Persistent mounts" below) | systemctl (systemd mounts) | no |
+| `fs.mkfs` (ext4 moved; `fs.mkfs.xfs`, `fs.mkfs.btrfs` landed in S4, see "XFS and Btrfs" below; then f2fs, exfat, vfat, ntfs by capability) | mkfs.* | yes |
+| `fs.mount.ext4` (ext4, XFS, Btrfs), `fs.unmount` (S4, landed; see "Persistent mounts" below) | systemctl (systemd mounts) | no |
 | `lvm.raid.create` (S3, landed; see "LVM RAID volume groups" below) | lvm pvcreate, vgcreate, vgextend, lvcreate, lvconvert, pvs, vgs, lvs, lvmconfig, lvmdevices | yes |
 | `lvm.pv`, `lvm.vg`, `lvm.lv` (linear, striped, raid0/1/4/5/6/10, thin), `lvm.cache`, `lvm.writecache`, `lvm.extend`, `lvm.scrub`, `lvm.repair`, `lvm.pvmove`, `lvm.convert` | pvcreate, vgcreate, vgextend, lvcreate, lvconvert, lvextend, lvchange, pvmove, vgcfgbackup | create on blank disks yes; others per kind |
 | `zfs.pool`, `zfs.dataset`, `zfs.snapshot`, `zfs.scrub`, `zfs.add`, `zfs.expand` | zpool, zfs | per kind |
@@ -274,6 +274,31 @@ is erased, but apply needs the sudo step-up (ADR 0018).
 - **Residuals.** systemd's mount runs as PID 1, outside the helper's sandbox. `daemon-reload` reloads every
   unit, as `systemctl daemon-reload` always does. ext4 only; other filesystems and network mounts are
   separate amendments.
+
+## XFS and Btrfs (S4, 2026-12-22)
+
+Kinds `fs.mkfs.xfs` and `fs.mkfs.btrfs`, reached through the existing broker op `ext4.format.*` and route
+`/api/v1/ext4/format/*` with a new `filesystem` field (`ext4`, `xfs`, `btrfs`; absent means ext4). The op
+and route keep their names to leave reviewed callers alone. Scope and risk are unchanged: `ext4.format`,
+`destructive`, step-up.
+
+- **Argv.** `mkfs.xfs -q -- <by-id>` and `mkfs.btrfs -q -- <by-id>`, run on the pinned device as
+  `/dev/fd/3` like ext4. No `-f`: both tools refuse a device that holds a filesystem. Btrfs is a
+  single-device filesystem here; multi-device Btrfs stays with the `btrfs.*` kinds.
+- **Existing filesystem.** The review reads the ext4, XFS and Btrfs superblocks and refuses an XFS or Btrfs
+  format over any of them. Without this the tool would refuse at apply and the outcome would read
+  "uncertain" although nothing was written. ext4 keeps overwriting, as reviewed for S2; the page warns.
+- **Token binding.** Each filesystem is its own helper kind and the state digest names the kind, so a
+  token reviewed for one filesystem cannot format another (tested).
+- **Tooling.** `mkfs.xfs` (package xfsprogs), `mkfs.btrfs` (btrfs-progs; btrfsprogs on SUSE), trusted
+  paths only. A missing tool is refused at review with the package name.
+- **Mounts.** `fs.mount.ext4` now reads the filesystem itself: ext4 at 1 KiB (magic 0xEF53), XFS at 0
+  (`XFSB`), Btrfs at 64 KiB (`_BHRfS_M`). Exactly one signature must be present with a non-zero UUID; two
+  (a disk reformatted without wiping) are refused, because which one mounts is then the kernel's choice.
+  The fstab line names the detected type with fsck pass 2 for ext4 and 0 for XFS and Btrfs, whose fsck
+  programs do nothing at boot. The wire kind keeps its name.
+- **Audit.** Broker and API audit add `fs=<name>`; any other caller text is kept out.
+- **Guard.** Every `mkfs.*` name is confined to the helper's files, not only `mkfs.ext4`.
 
 ## LVM RAID volume groups (S3, 2026-12-22)
 
