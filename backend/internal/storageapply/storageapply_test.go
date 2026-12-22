@@ -31,6 +31,7 @@ const (
 // FakeHost is a Host for tests. Facts returns the device state for the n-th
 // Inspect call (1-based).
 type FakeHost struct {
+	NoMountFS
 	mu       sync.Mutex
 	Facts    func(n int) DeviceFact
 	inspects int
@@ -78,7 +79,11 @@ func (h *FakeHost) Pin(string, string, []string) (*os.File, error) {
 }
 
 func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
-	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Package: "x", Installed: !h.Missing}}}
+	id := kind
+	if MountKind(kind) {
+		id = "systemctl"
+	}
+	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: id, Package: "x", Installed: !h.Missing}}}
 }
 
 func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration, _ *os.File) (int, []byte, error) {

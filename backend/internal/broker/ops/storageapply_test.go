@@ -33,6 +33,7 @@ const testDiskBytes = 8 << 20
 // applyHost is a fake storageapply.Host: fact(n) is the device state at the
 // n-th inspection.
 type applyHost struct {
+	storageapply.NoMountFS
 	mu       sync.Mutex
 	fact     func(n int) storageapply.DeviceFact
 	n        int

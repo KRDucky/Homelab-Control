@@ -27,6 +27,7 @@ const (
 var toolCandidates = map[string][]string{
 	"sfdisk":    {"/usr/sbin/sfdisk", "/usr/bin/sfdisk", "/sbin/sfdisk"},
 	"mkfs.ext4": {"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"},
+	"systemctl": {"/usr/bin/systemctl", "/bin/systemctl"},
 }
 
 // capped keeps the first n bytes written and counts the rest.
@@ -54,10 +55,15 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	if !storageapply.ValidArgv(argv) {
 		return -1, nil, errors.New("refused: outside the grammar")
 	}
-	if dev == nil {
+	args := slices.Clone(argv[1:])
+	switch {
+	case storageapply.UsesDevice(argv) && dev == nil:
 		return -1, nil, errors.New("refused: no pinned device")
+	case storageapply.UsesDevice(argv):
+		args[len(args)-1] = pinnedDevice
+	case dev != nil:
+		return -1, nil, errors.New("refused: this command takes no device")
 	}
-	args := append(slices.Clone(argv[1:len(argv)-1]), pinnedDevice)
 	if len(stdin) > 0 && !storageapply.ReadsStdin(argv) {
 		return -1, nil, errors.New("refused: this command takes no input")
 	}
@@ -68,7 +74,9 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.ExtraFiles = []*os.File{dev}
+	if dev != nil {
+		cmd.ExtraFiles = []*os.File{dev}
+	}
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	cmd.Stdin = bytes.NewReader(stdin)
 	stdout, stderr := &capped{n: maxStdout}, &capped{n: maxStderr}

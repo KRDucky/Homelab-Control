@@ -18,7 +18,10 @@ import (
 	"homelab-control/backend/internal/storagecap"
 )
 
-type noHost struct{ ran int }
+type noHost struct {
+	storageapply.NoMountFS
+	ran int
+}
 
 func (noHost) Inspect(string) (storageapply.DeviceFact, error) {
 	return storageapply.DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{"wwn:5000cca252c8d2a1"}}, nil
@@ -81,6 +84,10 @@ func TestRunRefusesBeforeExec(t *testing.T) {
 		if code, _, err := run(context.Background(), c.argv, c.stdin, time.Second, dev); err == nil || code != -1 || !strings.HasPrefix(err.Error(), "refused") {
 			t.Errorf("%v: %d %v", c.argv, code, err)
 		}
+	}
+	// systemctl never gets a device.
+	if code, _, err := run(context.Background(), []string{"systemctl", "daemon-reload"}, nil, time.Second, dev); err == nil || code != -1 || err.Error() != "refused: this command takes no device" {
+		t.Errorf("systemctl with a device: %d %v", code, err)
 	}
 	// C-3-1: a command in the grammar still needs the pinned device.
 	argv := []string{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"}

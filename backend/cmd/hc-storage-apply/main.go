@@ -74,6 +74,9 @@ func newHost() host {
 }
 
 func (h host) Tooling(kind string) storagecap.Tooling {
+	if storageapply.MountKind(kind) {
+		return storagecap.Probe(h.family, []storagecap.Spec{{ID: "systemctl", Package: "systemd", Paths: toolCandidates["systemctl"], Required: true}}, nil)
+	}
 	id := "mkfs.ext4"
 	pkg := map[string]string{"debian": "e2fsprogs", "fedora": "e2fsprogs", "suse": "e2fsprogs", "arch": "e2fsprogs"}[h.family]
 	if kind == storageapply.KindPartitionGPT {

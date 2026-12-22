@@ -925,7 +925,11 @@ func TestStorageApplyHelperConfined(t *testing.T) {
 		if strings.HasPrefix(l, "DeviceAllow=") && !allowed[l] {
 			t.Errorf("unreviewed device rule: %s", l)
 		}
-		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") || strings.HasPrefix(l, "ReadWritePaths=") {
+		// The mount kinds write /etc/fstab and create mount points; nothing else.
+		if strings.HasPrefix(l, "ReadWritePaths=") && l != "ReadWritePaths=/etc /mnt /srv" {
+			t.Errorf("unreviewed writable path: %s", l)
+		}
+		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") {
 			t.Errorf("hc-storage-apply unit must not set %s", l)
 		}
 	}

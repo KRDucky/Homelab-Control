@@ -40,6 +40,9 @@ func mkfsExt4Argv(byID string) []string { return []string{"mkfs.ext4", "-q", "--
 //	sfdisk --wipe=always --wipe-partitions=always -- <whole-disk by-id>   (script on stdin)
 //	sfdisk --json -- <whole-disk by-id>                                   (read-back)
 //	mkfs.ext4 -q -- <by-id>
+//	systemctl daemon-reload
+//	systemctl start -- <mount unit of a ValidMountPath>
+//	systemctl stop -- <mount unit of a ValidMountPath>
 //
 // No --force, -F, --no-reread or any caller option. The helper checks every
 // argv against this immediately before exec, whatever the planner returned.
@@ -56,8 +59,18 @@ func ValidArgv(a []string) bool {
 		return ValidWholeDiskByID(a[3])
 	case len(a) == 4 && a[0] == "mkfs.ext4" && a[1] == "-q" && a[2] == "--":
 		return ValidByID(a[3])
+	case len(a) == 2 && a[0] == "systemctl" && a[1] == "daemon-reload":
+		return true
+	case len(a) == 4 && a[0] == "systemctl" && (a[1] == "start" || a[1] == "stop") && a[2] == "--":
+		return mountUnitRE.MatchString(a[3])
 	}
 	return false
+}
+
+// UsesDevice reports whether an argv writes or reads a disk. Those run on the
+// pinned device (/dev/fd/3); systemctl never gets one.
+func UsesDevice(a []string) bool {
+	return len(a) > 0 && (a[0] == "sfdisk" || a[0] == "mkfs.ext4")
 }
 
 // ReadsStdin reports whether an argv takes its input on stdin. Only the GPT
