@@ -117,6 +117,9 @@ var opTimeouts = map[string]time.Duration{
 	"storage.mount.apply":   5 * time.Minute,
 	"storage.unmount.plan":  40 * time.Second,
 	"storage.unmount.apply": 4 * time.Minute,
+	// LVM create: apply's broker budget is 19 minutes.
+	"storage.lvm.create.plan":  50 * time.Second,
+	"storage.lvm.create.apply": 20 * time.Minute,
 }
 
 // helperClientMargin covers the broker's relay margin and the socket round

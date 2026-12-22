@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -48,10 +49,12 @@ func mountPathAudit(path string) string {
 	return "path=" + path
 }
 
-// mountCall is one of the four endpoints.
+// mountCall is one storage-apply endpoint: mount, unmount or LVM create.
 type mountCall struct {
 	op, noun string // broker op; what the user is told was not done
-	path     string
+	subject  string // what may or may not have changed
+	check    string // how to check it when the outcome is unknown
+	audit    string // validated audit text
 	token    string
 	args     map[string]any
 }
@@ -65,19 +68,30 @@ func (s *Server) mountPlan(w http.ResponseWriter, r *http.Request, sess *auth.Se
 		brokerError(w, brokerclient.ErrUnavailable)
 		return
 	}
-	var plan types.StorageMountPlan
-	err := s.broker.CallWithArgs(r.Context(), c.op, c.args, actorFor(sess), &plan)
+	// The broker's plan (types.StorageMountPlan or types.LVMCreatePlan) is
+	// passed through; only its risk is read for the audit line.
+	var raw json.RawMessage
+	err := s.broker.CallWithArgs(r.Context(), c.op, c.args, actorFor(sess), &raw)
 	if err != nil {
-		s.auditLog(c.op, sess.Username, r, errCode(err), mountPathAudit(c.path))
+		s.auditLog(c.op, sess.Username, r, errCode(err), c.audit)
 		writeOpError(w, err)
 		return
 	}
-	if aerr := s.auditLog(c.op, sess.Username, r, "success", mountPathAudit(c.path)+" risk="+plan.Risk); aerr != nil {
+	var plan struct {
+		Risk string `json:"risk"`
+	}
+	if json.Unmarshal(raw, &plan) != nil || !auditRiskRE.MatchString(plan.Risk) {
+		writeError(w, http.StatusBadGateway, "bad_gateway", "The privileged helper returned an unexpected plan.")
+		return
+	}
+	if aerr := s.auditLog(c.op, sess.Username, r, "success", c.audit+" risk="+plan.Risk); aerr != nil {
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "The audit log cannot be written, so the change cannot be reviewed.")
 		return
 	}
-	writeJSON(w, http.StatusOK, plan)
+	writeJSON(w, http.StatusOK, raw)
 }
+
+var auditRiskRE = regexp.MustCompile(`^[a-z]{1,16}$`)
 
 func (s *Server) mountApply(w http.ResponseWriter, r *http.Request, sess *auth.Session, c mountCall) {
 	if len(c.token) > 2048 || !planTokenRE.MatchString(c.token) {
@@ -92,7 +106,7 @@ func (s *Server) mountApply(w http.ResponseWriter, r *http.Request, sess *auth.S
 	if at, stepped := s.stepups.At(sess.Key, sess.Username); stepped {
 		actor.StepUpAt = at.Unix()
 	}
-	audit := mountPathAudit(c.path)
+	audit := c.audit
 	if aerr := s.auditLog(c.op, sess.Username, r, "requested", audit+" req="+actor.RequestID); aerr != nil {
 		writeError(w, http.StatusServiceUnavailable, "audit_unavailable", "The audit log cannot be written, so nothing was "+c.noun+".")
 		return
@@ -104,7 +118,7 @@ func (s *Server) mountApply(w http.ResponseWriter, r *http.Request, sess *auth.S
 		var pe *proto.Error
 		if !errors.As(err, &pe) {
 			s.auditLog(c.op, sess.Username, r, "outcome_unknown", audit+" req="+actor.RequestID)
-			writeError(w, http.StatusBadGateway, "outcome_unknown", "The privileged helper did not return a result, so "+c.path+" may or may not have been "+c.noun+". Check it with findmnt and /etc/fstab before trying again.")
+			writeError(w, http.StatusBadGateway, "outcome_unknown", "The privileged helper did not return a result, so "+c.subject+" may or may not have been "+c.noun+". "+c.check)
 			return
 		}
 		s.auditLog(c.op, sess.Username, r, errCode(err), audit+" req="+actor.RequestID)
@@ -116,14 +130,16 @@ func (s *Server) mountApply(w http.ResponseWriter, r *http.Request, sess *auth.S
 }
 
 func (req mountRequest) call(op string) mountCall {
-	return mountCall{op: op, noun: "mounted", path: req.Path, token: req.Token, args: map[string]any{
+	return mountCall{op: op, noun: "mounted", subject: req.Path, check: fstabCheck, audit: mountPathAudit(req.Path), token: req.Token, args: map[string]any{
 		"by_id": req.ByID, "identity_kind": req.IdentityKind, "identity_value": req.IdentityValue,
 		"path": req.Path, "read_only": req.ReadOnly, "confirm": req.Confirm,
 	}}
 }
 
+const fstabCheck = "Check it with findmnt and /etc/fstab before trying again."
+
 func (req unmountRequest) call(op string) mountCall {
-	return mountCall{op: op, noun: "unmounted", path: req.Path, token: req.Token,
+	return mountCall{op: op, noun: "unmounted", subject: req.Path, check: fstabCheck, audit: mountPathAudit(req.Path), token: req.Token,
 		args: map[string]any{"path": req.Path, "confirm": req.Confirm}}
 }
 

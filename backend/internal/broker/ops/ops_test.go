@@ -117,14 +117,16 @@ func TestRegistryIsClosed(t *testing.T) {
 		"files.permissions.apply": {PrivNone, "files.write", "apply"},
 		// ext4 format: destructive, not granted by ext4.read. ADR 0019: no
 		// broker privilege; hc-storage-apply does the device work.
-		"ext4.format.plan":        {PrivNone, "ext4.format", "plan"},
-		"ext4.format.apply":       {PrivNone, "ext4.format", "apply"},
-		"storage.partition.plan":  {PrivNone, "storage.partition", "plan"},
-		"storage.partition.apply": {PrivNone, "storage.partition", "apply"},
-		"storage.mount.plan":      {PrivNone, "storage.mount", "plan"},
-		"storage.mount.apply":     {PrivNone, "storage.mount", "apply"},
-		"storage.unmount.plan":    {PrivNone, "storage.mount", "plan"},
-		"storage.unmount.apply":   {PrivNone, "storage.mount", "apply"},
+		"ext4.format.plan":         {PrivNone, "ext4.format", "plan"},
+		"ext4.format.apply":        {PrivNone, "ext4.format", "apply"},
+		"storage.partition.plan":   {PrivNone, "storage.partition", "plan"},
+		"storage.partition.apply":  {PrivNone, "storage.partition", "apply"},
+		"storage.mount.plan":       {PrivNone, "storage.mount", "plan"},
+		"storage.mount.apply":      {PrivNone, "storage.mount", "apply"},
+		"storage.unmount.plan":     {PrivNone, "storage.mount", "plan"},
+		"storage.unmount.apply":    {PrivNone, "storage.mount", "apply"},
+		"storage.lvm.create.plan":  {PrivNone, "storage.lvm", "plan"},
+		"storage.lvm.create.apply": {PrivNone, "storage.lvm", "apply"},
 		// M9-2: no broker privilege; hc-storage-replace does the device work.
 		"storage.replace.plan":  {PrivNone, "storage.replace", "plan"},
 		"storage.replace.apply": {PrivNone, "storage.replace", "apply"},
@@ -144,7 +146,7 @@ func TestRegistryIsClosed(t *testing.T) {
 		phase := ""
 		if op.Write != nil {
 			phase = op.Write.Phase
-			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "storage-apply:<identity>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-apply:<identity>", "storage.mount": "storage-apply:<identity>", "storage.unmount": "storage-apply:mount:<path>", "storage.replace": "storage-replace:<technology>:<target>",
+			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "storage-apply:<identity>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-apply:<identity>", "storage.mount": "storage-apply:<identity>", "storage.unmount": "storage-apply:mount:<path>", "storage.lvm.create": "storage-apply:lvm:<vg>", "storage.replace": "storage-replace:<technology>:<target>",
 				"docker.onboarding": "docker-onboarding", "files.permissions": "files-permissions",
 				"docker.project.lifecycle": "docker-project:<endpoint>/<project>", "docker.project.destroy": "docker-project:<endpoint>/<project>",
 				"docker.project.adopt": "docker-project:<endpoint>/<project>", "docker.project.edit": "docker-project:<endpoint>/<project>"}[strings.TrimSuffix(strings.TrimSuffix(name, ".plan"), ".apply")]
@@ -420,6 +422,8 @@ func TestAdmissionClasses(t *testing.T) {
 		"storage.mount.apply":            AdmissionControlApply,
 		"storage.unmount.plan":           AdmissionControlPlan,
 		"storage.unmount.apply":          AdmissionControlApply,
+		"storage.lvm.create.plan":        AdmissionControlPlan,
+		"storage.lvm.create.apply":       AdmissionControlApply,
 		"network.ports.list":             AdmissionSystemRead,
 		"network.firewall.config":        AdmissionSystemRead,
 		"docker.endpoints.list":          AdmissionSystemRead,

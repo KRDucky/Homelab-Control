@@ -308,6 +308,8 @@ func (s *Server) routes() {
 	s.handle("POST /api/v1/storage/mount/apply", auth.ScopeStorageMount, s.handleMountApply)
 	s.handle("POST /api/v1/storage/unmount/plan", auth.ScopeStorageMount, s.handleUnmountPlan)
 	s.handle("POST /api/v1/storage/unmount/apply", auth.ScopeStorageMount, s.handleUnmountApply)
+	s.handle("POST /api/v1/storage/lvm/create/plan", auth.ScopeStorageLVM, s.handleLVMCreatePlan)
+	s.handle("POST /api/v1/storage/lvm/create/apply", auth.ScopeStorageLVM, s.handleLVMCreateApply)
 	s.handle("GET /api/v1/files/roots", auth.ScopeFilesRead, s.handleFilesRoots)
 	s.handle("GET /api/v1/files/entries", auth.ScopeFilesRead, s.handleFilesEntries)
 	// File-manager read/write slice (2026-11-20): content read/download keep

@@ -57,7 +57,7 @@ var registry = []Module{
 		ID:          "storage",
 		Title:       "Storage",
 		Description: "disk inventory, a non-executing partition dry run, a GPT partition plan/apply, persistent ext4 mounts under /mnt and /srv, on-demand probing and manual drive-bay layouts",
-		Scopes:      []string{"storage.read", "storage.probe", "layout.manage", "storage.partition", "storage.mount"},
+		Scopes:      []string{"storage.read", "storage.probe", "layout.manage", "storage.partition", "storage.mount", "storage.lvm"},
 		APIPrefix:   "/api/v1/storage",
 		OpPrefix:    "storage.",
 		Path:        "/storage",
