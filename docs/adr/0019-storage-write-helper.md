@@ -90,7 +90,7 @@ Initial kinds, in delivery order (each a reviewed amendment to this ADR as it la
 |---|---|---|
 | `partition.gpt` (moved from the broker) | sfdisk | yes |
 | `fs.mkfs` (ext4 moved; then xfs, btrfs, f2fs, exfat, vfat, ntfs by capability) | mkfs.* | yes |
-| `fs.mount`, `fs.unmount`, `fs.fstab` | mount, umount, findmnt | no |
+| `fs.mount.ext4`, `fs.unmount` (S3, landed; see "Persistent mounts" below) | systemctl (systemd mounts) | no |
 | `lvm.pv`, `lvm.vg`, `lvm.lv` (linear, striped, raid0/1/4/5/6/10, thin), `lvm.cache`, `lvm.writecache`, `lvm.extend`, `lvm.scrub`, `lvm.repair`, `lvm.pvmove`, `lvm.convert` | pvcreate, vgcreate, vgextend, lvcreate, lvconvert, lvextend, lvchange, pvmove, vgcfgbackup | create on blank disks yes; others per kind |
 | `zfs.pool`, `zfs.dataset`, `zfs.snapshot`, `zfs.scrub`, `zfs.add`, `zfs.expand` | zpool, zfs | per kind |
 | `md.create`, `md.grow`, `md.check`, `md.spare` | mdadm | per kind |
@@ -164,8 +164,10 @@ duplicate refusal) runs on the helper's fresh facts, and the stack label check r
 
 ### 5. Configuration ownership
 
-The helper writes only lines it owns: an fstab line carries a `# homelab-control:<id>` marker, and only
-marked lines are changed or removed. Unmanaged lines are never rewritten. `mdadm.conf` and LVM metadata
+The helper writes only lines it owns: an fstab line carries the mount option `x-homelab-control` (S3;
+this replaces the `# homelab-control:<id>` comment proposed here, because a comment is a separate line
+that an editor can separate from its entry, while an `x-` option is part of the entry and is ignored by
+mount(8) and systemd), and only marked lines are changed or removed. Unmanaged lines are never rewritten. `mdadm.conf` and LVM metadata
 are updated only through the tools themselves (`mdadm --detail --scan` append with a marker,
 `vgcfgbackup`).
 
@@ -237,3 +239,37 @@ the Proposed text. Against the S1 implementation:
 | C-3-5 locks | The host write lock belongs to the helper process and survives a broker restart while a write runs. sfdisk and mkfs finish when they exit; no kernel work continues. Persisted locks across helper exit, and a whole-journal recovery scan, are required for long-running kinds (section 7) and come with them. |
 | C-3-6 partial failure | Each S1 kind is one command plus a read-only read-back. Any failure is `uncertain`, never retried, never undone. Kinds with more than one command journal each command before it runs (S2 requirement). |
 
+
+## Persistent mounts (S3, 2026-12-22)
+
+Kinds `fs.mount.ext4` and `fs.unmount`, broker ops `storage.mount.*` and `storage.unmount.*`, scope
+`storage.mount` (implied by nothing; partition and format do not grant it). Risk is `disruptive`: nothing
+is erased, but apply needs the sudo step-up (ADR 0018).
+
+- **Mount point.** One to three plain names under `/mnt` or `/srv` (`ValidMountPath`); every existing
+  component must be a real directory, not a link; the last may be missing (the helper creates it 0755) or an
+  empty directory that is not a mount point. Nothing else is accepted.
+- **Filesystem.** The helper reads the ext4 superblock itself (magic and UUID at offset 1024) and refuses a
+  zero UUID. The device passes the same gate as a format (block device, unmounted, no holders, identity
+  read back from sysfs, no storage label).
+- **fstab.** Refused when any line already names the path, the UUID, or (resolved through
+  `/dev/disk/by-*`) the same device. The added line is
+  `UUID=<uuid> <path> ext4 defaults,nofail,x-systemd.device-timeout=10s,x-homelab-control[,ro] 0 2`:
+  a missing disk does not stop the boot. The current table is copied to `/etc/fstab.hc-storage-bak`, then
+  replaced atomically (write and rename, 0644). The digest covers the SHA-256 of the whole table, so any
+  edit between review and apply is a conflict.
+- **Mounting.** systemd mounts, not the helper: `systemctl daemon-reload`, then
+  `systemctl start -- <unit>` where the unit is `systemd-escape --path --suffix=mount` of the path
+  (`MountUnit`, tested against systemd's own output). The grammar admits only `daemon-reload` and
+  `start`/`stop` of a mount unit under `mnt-` or `srv-`; `systemctl` never receives the pinned device.
+  The helper keeps `@mount` denied. The unit gains `ReadWritePaths=/etc /mnt /srv` (guard-pinned).
+- **Read back and rollback.** After the start the helper reads its mountinfo; the device number at the path
+  must be the reviewed one. Otherwise it stops the unit, and only once nothing is mounted there restores
+  the table, reloads, and removes a directory it created; the result is `failed`. If it cannot confirm the
+  path unmounted, it leaves the line and reports `uncertain`.
+- **Unmount.** Removes only a line carrying `x-homelab-control` (refuses a foreign line or two lines for
+  the path). It stops the unit first and changes the table only when nothing is mounted at the path, so a
+  busy mount fails with fstab unchanged. The directory and the data are kept.
+- **Residuals.** systemd's mount runs as PID 1, outside the helper's sandbox. `daemon-reload` reloads every
+  unit, as `systemctl daemon-reload` always does. ext4 only; other filesystems and network mounts are
+  separate amendments.
