@@ -741,6 +741,8 @@ export interface StorageWritePlan {
   mount_unit?: string;
   fstab_line?: string;
   fs_uuid?: string;
+  /** Format plans: the filesystem the helper will make. */
+  filesystem?: string;
   /** LVM create plans: the size the helper computed from the disks' extents. */
   usable_bytes?: number;
   cache_bytes?: number;
@@ -782,16 +784,32 @@ export function applyPartitionWrite(
 }
 
 /** Review formatting a disk or partition as ext4. ext4.format. Nothing is formatted. */
-export function planExt4Format(csrf: string, body: StorageWriteTarget): Promise<StorageWritePlan> {
-  return postJSON<StorageWritePlan>('/api/v1/ext4/format/plan', csrf, { ...body, confirm: ['format'] });
+/** The filesystems ext4.format can make (S4); btrfs is a single-device filesystem. */
+export type FormatFilesystem = 'ext4' | 'xfs' | 'btrfs';
+
+export function planExt4Format(
+  csrf: string,
+  body: StorageWriteTarget,
+  filesystem: FormatFilesystem = 'ext4',
+): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/ext4/format/plan', csrf, {
+    ...body,
+    filesystem,
+    confirm: ['format'],
+  });
 }
 
 /** Format a reviewed target as ext4. ext4.format and a fresh step-up. */
 export function applyExt4Format(
   csrf: string,
   body: StorageWriteTarget & { token: string },
+  filesystem: FormatFilesystem = 'ext4',
 ): Promise<StorageWriteOutcome> {
-  return postJSON<StorageWriteOutcome>('/api/v1/ext4/format/apply', csrf, { ...body, confirm: ['format'] });
+  return postJSON<StorageWriteOutcome>('/api/v1/ext4/format/apply', csrf, {
+    ...body,
+    filesystem,
+    confirm: ['format'],
+  });
 }
 
 /** S4: a persistent ext4 mount under /mnt or /srv. storage.mount. */

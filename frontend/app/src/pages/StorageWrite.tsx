@@ -16,6 +16,7 @@ import {
   planUnmount,
   stepUp,
   type LVMCreateBody,
+  type FormatFilesystem,
   type StorageWriteOutcome,
   type StorageWritePlan,
 } from '../api';
@@ -35,6 +36,13 @@ import {
   type LVMProfile,
 } from '../storageWrite';
 import { explain } from '../useData';
+
+/** The filesystems the page offers to make; the helper accepts these three only. */
+const FORMAT_CHOICES: { id: FormatFilesystem; name: string; text: string }[] = [
+  { id: 'ext4', name: 'ext4', text: 'ext4 (general purpose)' },
+  { id: 'xfs', name: 'XFS', text: 'XFS (large files)' },
+  { id: 'btrfs', name: 'Btrfs', text: 'Btrfs (one device, snapshots)' },
+];
 
 /** Why an erasing write is withheld: there is no single label serial to type. */
 const NO_SERIAL =
@@ -310,9 +318,13 @@ export function Ext4Format({
   const busy = looksFormattable(node, edges);
   const target = writeTarget(node, disk);
   const serial = disk ? confirmSerial(disk) : null;
+  const [fs, setFs] = useState<FormatFilesystem>('ext4');
+  // mkfs.xfs and mkfs.btrfs do not overwrite a filesystem; the helper refuses too.
+  const signed = Boolean(node.filesystem_type);
+  const name = FORMAT_CHOICES.find((c) => c.id === fs)?.name ?? fs;
   return (
     <div className="ext4-format">
-      <h3 className="subhead">Format as ext4</h3>
+      <h3 className="subhead">Format</h3>
       {busy ? (
         <p className="muted">Not offered: {busy}</p>
       ) : 'refused' in target ? (
@@ -327,16 +339,29 @@ export function Ext4Format({
         <>
           {node.filesystem_type && (
             <p className="banner" role="status">
-              It carries a {node.filesystem_type} signature. Formatting erases it and everything stored in it.
+              It carries a {node.filesystem_type} signature. Formatting as ext4 erases it and everything
+              stored in it. XFS and Btrfs do not overwrite an existing filesystem.
             </p>
           )}
+          <p>
+            <label>
+              Filesystem{' '}
+              <select value={fs} onChange={(e) => setFs(e.target.value as FormatFilesystem)}>
+                {FORMAT_CHOICES.map((c) => (
+                  <option key={c.id} value={c.id} disabled={signed && c.id !== 'ext4'}>
+                    {c.text}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </p>
           <WriteReview
-            key={JSON.stringify(target)}
-            reviewLabel="Review formatting as ext4"
-            runLabel="Format as ext4"
+            key={JSON.stringify([target, fs])}
+            reviewLabel={`Review formatting as ${name}`}
+            runLabel={`Format as ${name}`}
             serial={serial}
-            review={() => planExt4Format(common.csrf, target)}
-            apply={(token) => applyExt4Format(common.csrf, { ...target, token })}
+            review={() => planExt4Format(common.csrf, target, fs)}
+            apply={(token) => applyExt4Format(common.csrf, { ...target, token }, fs)}
             {...common}
           />
         </>

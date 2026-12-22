@@ -165,8 +165,66 @@ it('formats a partition with the -partN name and the disk identity', async () =>
     by_id: '/dev/disk/by-id/virtio-HCTESTA01-part1',
     identity_kind: 'serial',
     identity_value: 'HCTESTA01',
+    filesystem: 'ext4',
     confirm: ['format'],
   });
+});
+
+it('formats as XFS when chosen, through review and apply', async () => {
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+      if (url.endsWith('/format/plan')) return json({ ...plan, step_up_required: false, filesystem: 'xfs' });
+      return json({
+        operation_id: 'op-2',
+        action: 'format',
+        outcome: 'succeeded',
+        message: 'mkfs.xfs exited 0.',
+      });
+    }),
+  );
+  const blank = disk; // no filesystem_type: a blank disk
+  render(
+    <Ext4Format
+      node={blank}
+      nodes={new Map([[disk.id, blank]])}
+      edges={[]}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText('Filesystem'), { target: { value: 'xfs' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review formatting as XFS' }));
+  const run = await screen.findByRole('button', { name: 'Format as XFS' });
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.click(run);
+  expect(await screen.findByText(/mkfs.xfs exited 0/)).toBeTruthy();
+  expect(calls.map((c) => [c.url.replace(/^.*\/api\/v1/, ''), c.body.filesystem])).toEqual([
+    ['/ext4/format/plan', 'xfs'],
+    ['/ext4/format/apply', 'xfs'],
+  ]);
+});
+
+it('offers only ext4 over an existing filesystem', () => {
+  const signed: StorageNode = { ...disk, filesystem_type: 'ext4' };
+  render(
+    <Ext4Format
+      node={signed}
+      nodes={new Map([[disk.id, signed]])}
+      edges={[]}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  const opts = Array.from((screen.getByLabelText('Filesystem') as HTMLSelectElement).options);
+  expect(opts.map((o) => [o.value, o.disabled])).toEqual([
+    ['ext4', false],
+    ['xfs', true],
+    ['btrfs', true],
+  ]);
+  expect(screen.getByText(/XFS and Btrfs do not overwrite an existing filesystem/)).toBeTruthy();
 });
 
 it('does not offer to format a mounted partition', () => {
