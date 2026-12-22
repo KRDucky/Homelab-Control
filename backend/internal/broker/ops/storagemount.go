@@ -101,7 +101,7 @@ func unmountRequest(a unmountArgs) (storageapply.Request, string, error) {
 
 func mountPlanResult(action string, res storageapply.Result, tok string, exp time.Time, effect string, consequences []string) StorageMountPlan {
 	return StorageMountPlan{Action: action, Risk: RiskDisruptive, StepUpRequired: true, ConfirmationRequired: true,
-		Token: tok, ExpiresAt: exp, MountUnit: res.Facts.MountUnit, FstabLine: res.Facts.FstabLine, FSUUID: res.Facts.FSUUID,
+		Token: tok, ExpiresAt: exp, MountUnit: res.Facts.MountUnit, FstabLine: res.Facts.FstabLine, FSType: res.Facts.FSType, FSUUID: res.Facts.FSUUID,
 		Effect: effect, Consequences: consequences,
 		Warnings: []string{"The change runs in the storage write helper (homelab-control-storage-apply.socket)."}}
 }

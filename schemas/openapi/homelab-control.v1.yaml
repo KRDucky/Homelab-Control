@@ -338,6 +338,7 @@ components:
         path: { type: string }
         mount_unit: { type: string, description: The systemd mount unit (systemd-escape --path). }
         fstab_line: { type: string, description: The /etc/fstab line that is added or removed. }
+        fs_type: { type: string, enum: [ext4, xfs, btrfs], description: The filesystem the helper read from the superblock. }
         fs_uuid: { type: string }
         effect: { type: string }
         consequences: { type: array, items: { type: string } }

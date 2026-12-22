@@ -741,6 +741,8 @@ export interface StorageWritePlan {
   mount_unit?: string;
   fstab_line?: string;
   fs_uuid?: string;
+  /** Mount plans: the filesystem the helper read from the superblock. */
+  fs_type?: string;
   /** Format plans: the filesystem the helper will make. */
   filesystem?: string;
   /** LVM create plans: the size the helper computed from the disks' extents. */

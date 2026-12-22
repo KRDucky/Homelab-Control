@@ -83,7 +83,7 @@ func TestMountAndUnmountThroughTheHelper(t *testing.T) {
 	}
 	plan := got.(StorageMountPlan)
 	if plan.Risk != RiskDisruptive || !plan.StepUpRequired || plan.MountUnit != "mnt-data.mount" || plan.Path != "/mnt/data" ||
-		plan.FSUUID != "3f1c2a9e-4401-4b7a-8c3d-001122334455" || !strings.HasSuffix(plan.FstabLine, ",x-homelab-control 0 2") {
+		plan.FSUUID != "3f1c2a9e-4401-4b7a-8c3d-001122334455" || plan.FSType != "ext4" || !strings.HasSuffix(plan.FstabLine, ",x-homelab-control 0 2") {
 		t.Fatalf("plan: %+v", plan)
 	}
 	if strings.Contains(m.fstab, "/mnt/data") || len(m.calls) != 0 {

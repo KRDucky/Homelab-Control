@@ -537,6 +537,7 @@ type StorageMountPlan struct {
 	Path                 string    `json:"path"`
 	MountUnit            string    `json:"mount_unit"`
 	FstabLine            string    `json:"fstab_line"`
+	FSType               string    `json:"fs_type,omitempty"`
 	FSUUID               string    `json:"fs_uuid,omitempty"`
 	Effect               string    `json:"effect"`
 	Consequences         []string  `json:"consequences"`
