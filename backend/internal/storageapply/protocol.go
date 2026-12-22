@@ -32,8 +32,15 @@ const (
 	KindPartitionGPT = "partition.gpt"
 	// KindMkfsExt4 formats one by-id path (mkfs.ext4 -q -- <by-id>).
 	KindMkfsExt4 = "fs.mkfs.ext4"
-	// KindMountExt4 adds one managed /etc/fstab line for an ext4 disk or
-	// partition and has systemd mount it (systemctl start -- <path>.mount).
+	// KindMkfsXFS formats one by-id path (mkfs.xfs -q -- <by-id>).
+	KindMkfsXFS = "fs.mkfs.xfs"
+	// KindMkfsBtrfs formats one by-id path as a single-device Btrfs
+	// (mkfs.btrfs -q -- <by-id>).
+	KindMkfsBtrfs = "fs.mkfs.btrfs"
+	// KindMountExt4 adds one managed /etc/fstab line for an ext4, XFS or
+	// Btrfs disk or partition (the helper reads which from the superblocks)
+	// and has systemd mount it (systemctl start -- <path>.mount). The name
+	// predates XFS and Btrfs and is kept on the wire.
 	KindMountExt4 = "fs.mount.ext4"
 	// KindUnmount stops a managed mount and removes its /etc/fstab line.
 	KindUnmount = "fs.unmount"
@@ -114,6 +121,7 @@ type Facts struct {
 	SectorSize uint64 `json:"sector_size,omitempty"`
 	DiskBytes  uint64 `json:"disk_bytes,omitempty"`
 	// Mount kinds: the filesystem UUID, the systemd unit and the fstab line.
+	FSType    string `json:"fs_type,omitempty"`
 	FSUUID    string `json:"fs_uuid,omitempty"`
 	MountUnit string `json:"mount_unit,omitempty"`
 	FstabLine string `json:"fstab_line,omitempty"`
@@ -146,3 +154,8 @@ const (
 	OutcomeFailed    = "failed"
 	OutcomeUncertain = "uncertain"
 )
+
+// MkfsTool is the format command of a format kind, or "" for any other kind.
+func MkfsTool(kind string) string {
+	return map[string]string{KindMkfsExt4: "mkfs.ext4", KindMkfsXFS: "mkfs.xfs", KindMkfsBtrfs: "mkfs.btrfs"}[kind]
+}

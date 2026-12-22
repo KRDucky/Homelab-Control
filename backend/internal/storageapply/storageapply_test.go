@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -174,6 +175,8 @@ func TestValidArgv(t *testing.T) {
 		{"mkfs.ext4", "-q", "--", testByID},
 		{"mkfs.ext4", "-q", "--", testByID + "-part1"},
 		{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/virtio-mmvtestdisk01"},
+		{"mkfs.xfs", "-q", "--", testByID},
+		{"mkfs.btrfs", "-q", "--", testByID + "-part1"},
 	}
 	for _, a := range ok {
 		if !ValidArgv(a) {
@@ -190,7 +193,10 @@ func TestValidArgv(t *testing.T) {
 		{"mkfs.ext4", "-q", "--", "/dev/disk/by-path/pci-0000:00:1f.2-ata-1"},
 		{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/dm-name-vg-lv"},
 		{"mkfs.ext4", "-q", "--", testByID, testByID},
-		{"mkfs.xfs", "-q", "--", testByID},
+		{"mkfs.vfat", "-q", "--", testByID},
+		{"mkfs.xfs", "-f", "--", testByID},
+		{"mkfs.btrfs", "-q", "-f", "--", testByID},
+		{"mkfs.xfs", "-q", "--", "/dev/vda"},
 		{"wipefs", "-a", testByID},
 		{"sh", "-c", "true"},
 		{},
@@ -296,7 +302,7 @@ func TestReviewRefusesIneligibleDisks(t *testing.T) {
 		t.Errorf("weak identity: %+v", r)
 	}
 	req = mkfsReq()
-	req.Kind = "fs.mkfs.xfs"
+	req.Kind = "fs.mkfs.vfat"
 	if r := Review(&FakeHost{}, req); r.Code != CodeBadRequest {
 		t.Errorf("unknown kind: %+v", r)
 	}
@@ -666,5 +672,27 @@ func TestHoldersDirectoryRequired(t *testing.T) {
 	}
 	if _, err := (Disks{Root: root}).hasHolders("8:1"); RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing holders: %v", err)
+	}
+}
+
+// Each format kind plans exactly its own tool's one argv form, on the pinned
+// path, with the format confirmation.
+func TestReviewPlansEachFormatKind(t *testing.T) {
+	for kind, tool := range map[string]string{KindMkfsExt4: "mkfs.ext4", KindMkfsXFS: "mkfs.xfs", KindMkfsBtrfs: "mkfs.btrfs"} {
+		req := mkfsReq()
+		req.Kind = kind
+		p, err := review(&FakeHost{}, req)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if want := []string{tool, "-q", "--", req.Device.ByID}; !slices.Equal(p.argv, want) || p.tool != tool {
+			t.Errorf("%s: argv %q tool %q", kind, p.argv, p.tool)
+		}
+		if MkfsTool(kind) != tool {
+			t.Errorf("MkfsTool(%s) = %q", kind, MkfsTool(kind))
+		}
+	}
+	if MkfsTool(KindMountExt4) != "" || MkfsTool(KindLVMRAIDCreate) != "" {
+		t.Error("MkfsTool names a tool for a kind that formats nothing")
 	}
 }

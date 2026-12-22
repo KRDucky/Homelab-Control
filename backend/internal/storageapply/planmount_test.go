@@ -23,6 +23,7 @@ type mountHost struct {
 	dirs      map[string]bool // existing empty directories
 	mounted   map[string]string
 	sb        []byte
+	sbs       map[int64][]byte
 	specs     map[string]string // fstab source → rdev
 	startFail bool
 	wrongDev  bool
@@ -38,9 +39,22 @@ func newMountHost() *mountHost {
 	}
 }
 
-func (h *mountHost) Superblock(string) ([]byte, error) { return h.sb, nil }
-func (h *mountHost) ReadFstab() (string, error)        { return h.fstab, nil }
-func (h *mountHost) WriteFstab(t string) error         { h.fstab = t; h.writes++; return nil }
+// Superblock serves h.sb at the ext4 offset, or h.sbs when a test sets other
+// offsets, and zeros elsewhere.
+func (h *mountHost) Superblock(_ string, off int64) ([]byte, error) {
+	if h.sbs != nil {
+		if b, ok := h.sbs[off]; ok {
+			return b, nil
+		}
+		return make([]byte, superblockSize), nil
+	}
+	if off == superblockOffset {
+		return h.sb, nil
+	}
+	return make([]byte, superblockSize), nil
+}
+func (h *mountHost) ReadFstab() (string, error) { return h.fstab, nil }
+func (h *mountHost) WriteFstab(t string) error  { h.fstab = t; h.writes++; return nil }
 func (h *mountHost) MountPoint(p string) (bool, error) {
 	if _, ok := h.mounted[p]; ok {
 		return false, refuse(CodePolicy, p+" is already a mount point")
@@ -105,7 +119,7 @@ func TestMountAddsOneLineAndMounts(t *testing.T) {
 	before := h.fstab
 	r := Review(h, mountReq())
 	if r.Refused != "" || r.Facts.FSUUID != testFSUUID || r.Facts.MountUnit != "mnt-data.mount" ||
-		r.Facts.FstabLine != ManagedLine(testFSUUID, "/mnt/data", false) {
+		r.Facts.FstabLine != ManagedLine("ext4", testFSUUID, "/mnt/data", false) {
 		t.Fatalf("review: %+v", r)
 	}
 	req := mountReq()
@@ -114,7 +128,7 @@ func TestMountAddsOneLineAndMounts(t *testing.T) {
 	if out.Outcome != OutcomeSucceeded {
 		t.Fatalf("apply: %+v", out)
 	}
-	if h.fstab != before+ManagedLine(testFSUUID, "/mnt/data", false)+"\n" || !h.dirs["/mnt/data"] || h.mounted["/mnt/data"] != "254:0" {
+	if h.fstab != before+ManagedLine("ext4", testFSUUID, "/mnt/data", false)+"\n" || !h.dirs["/mnt/data"] || h.mounted["/mnt/data"] != "254:0" {
 		t.Errorf("fstab %q dirs %v mounted %v", h.fstab, h.dirs, h.mounted)
 	}
 	want := []string{"systemctl daemon-reload", "systemctl start -- mnt-data.mount"}

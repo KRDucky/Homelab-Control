@@ -85,7 +85,13 @@ func (h host) Tooling(kind string) storagecap.Tooling {
 	}
 	id := "mkfs.ext4"
 	pkg := map[string]string{"debian": "e2fsprogs", "fedora": "e2fsprogs", "suse": "e2fsprogs", "arch": "e2fsprogs"}[h.family]
-	if kind == storageapply.KindPartitionGPT {
+	switch kind {
+	case storageapply.KindMkfsXFS:
+		id, pkg = "mkfs.xfs", "xfsprogs" // the same package name on every family
+	case storageapply.KindMkfsBtrfs:
+		id = "mkfs.btrfs"
+		pkg = map[string]string{"debian": "btrfs-progs", "fedora": "btrfs-progs", "suse": "btrfsprogs", "arch": "btrfs-progs"}[h.family]
+	case storageapply.KindPartitionGPT:
 		id = "sfdisk"
 		pkg = map[string]string{"debian": "fdisk", "fedora": "util-linux", "suse": "util-linux", "arch": "util-linux"}[h.family]
 	}

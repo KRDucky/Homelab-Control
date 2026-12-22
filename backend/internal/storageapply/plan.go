@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"homelab-control/backend/internal/partplan"
@@ -98,11 +99,12 @@ func review(host Host, req Request) (plan, error) {
 			return plan{}, refuse(CodeBadRequest, "a GPT write needs a whole-disk by-id path and a layout")
 		}
 		p.argv, p.tool, p.timeout = gptArgv(req.Device.ByID), "sfdisk", PartitionTimeout
-	case KindMkfsExt4:
+	case KindMkfsExt4, KindMkfsXFS, KindMkfsBtrfs:
 		if req.Partition != nil || !ValidByID(req.Device.ByID) {
-			return plan{}, refuse(CodeBadRequest, "an ext4 format needs one by-id path and nothing else")
+			return plan{}, refuse(CodeBadRequest, "a format needs one by-id path and nothing else")
 		}
-		p.argv, p.tool, p.timeout = mkfsExt4Argv(req.Device.ByID), "mkfs.ext4", MkfsTimeout
+		tool := MkfsTool(req.Kind)
+		p.argv, p.tool, p.timeout = mkfsArgv(tool, req.Device.ByID), tool, MkfsTimeout
 	default:
 		return plan{}, refuse(CodeBadRequest, "unknown action")
 	}
@@ -181,7 +183,7 @@ func gate(tool storagecap.Tooling, dev storagecap.DeviceRef, fact DeviceFact, ki
 	switch kind {
 	case KindPartitionGPT:
 		extra = []storagecap.ExtraConfirm{storagecap.ConfirmPartition}
-	case KindMkfsExt4, KindLVMRAIDCreate:
+	case KindMkfsExt4, KindMkfsXFS, KindMkfsBtrfs, KindLVMRAIDCreate:
 		extra = []storagecap.ExtraConfirm{storagecap.ConfirmFormat}
 	}
 	devs := []storagecap.DeviceRef{dev}
@@ -277,8 +279,8 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 		return OutcomeUncertain, p.tool + " failed and the device identity could not be read back, so the result is not verified."
 	case exit != 0:
 		return OutcomeUncertain, fmt.Sprintf("%s exited with status %d. The disk may already have been written. Nothing further was run.", p.tool, exit)
-	case p.tool == "mkfs.ext4":
-		return OutcomeSucceeded, "mkfs.ext4 exited 0 and the device identity still matches the plan. The superblock was not read back."
+	case strings.HasPrefix(p.tool, "mkfs."):
+		return OutcomeSucceeded, p.tool + " exited 0 and the device identity still matches the plan. The superblock was not read back."
 	default:
 		return OutcomeSucceeded, p.tool + " exited 0 and the device identity still matches the plan."
 	}

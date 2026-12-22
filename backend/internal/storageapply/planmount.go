@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -94,13 +95,13 @@ func reviewMount(host Host, req Request) (plan, error) {
 	if other, shared := fact.Shared[key]; shared {
 		return plan{}, refuse(CodePolicy, "another disk ("+other+") reports the same "+string(dev.Kind)+" identity, so the mount cannot be tied to one disk")
 	}
-	sb, err := host.Superblock(req.Device.ByID)
-	if err != nil {
+	fs, uuid, err := DetectFS(func(off int64) ([]byte, error) { return host.Superblock(req.Device.ByID, off) })
+	var r *refusal
+	switch {
+	case errors.As(err, &r):
 		return plan{}, err
-	}
-	uuid, err := Ext4UUID(sb)
-	if err != nil {
-		return plan{}, refuse(CodePolicy, "no ext4 filesystem here ("+err.Error()+"); format it first")
+	case err != nil:
+		return plan{}, refuse(CodePolicy, "the device cannot be mounted here: "+err.Error()+". Format it first")
 	}
 	for _, e := range entries {
 		switch {
@@ -118,10 +119,10 @@ func reviewMount(host Host, req Request) (plan, error) {
 		return plan{}, err
 	}
 	m.create, m.rdev = create, fact.Rdev
-	m.line = ManagedLine(uuid, path, req.Mount.ReadOnly)
+	m.line = ManagedLine(fs, uuid, path, req.Mount.ReadOnly)
 	m.after = AppendLine(fstab, m.line)
-	p.facts.Rdev, p.facts.FSUUID, p.facts.FstabLine = fact.Rdev, uuid, m.line
-	p.digest = digest([]string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, uuid, path,
+	p.facts.Rdev, p.facts.FSType, p.facts.FSUUID, p.facts.FstabLine = fact.Rdev, fs, uuid, m.line
+	p.digest = digest([]string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fs, uuid, path,
 		strconv.FormatBool(req.Mount.ReadOnly), strconv.FormatBool(create), fstabDigest(fstab)})
 	return p, nil
 }

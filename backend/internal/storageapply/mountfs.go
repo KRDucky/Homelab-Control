@@ -17,8 +17,8 @@ import (
 
 // MountFS is what the mount kinds read and change on the host.
 type MountFS interface {
-	// Superblock returns the 1024 bytes at offset 1024 of byID.
-	Superblock(byID string) ([]byte, error)
+	// Superblock returns the 1024 bytes at offset of byID (zeros past its end).
+	Superblock(byID string, offset int64) ([]byte, error)
 	ReadFstab() (string, error)
 	// WriteFstab copies the current table to FstabBackup, then replaces it.
 	WriteFstab(text string) error
@@ -37,14 +37,14 @@ type MountFS interface {
 
 const maxFstabBytes = 1 << 20
 
-func (d Disks) Superblock(byID string) ([]byte, error) {
+func (d Disks) Superblock(byID string, offset int64) ([]byte, error) {
 	f, err := os.OpenFile(d.path(byID), os.O_RDONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, refuse(CodeUnavailable, "the disk could not be opened to read its filesystem")
 	}
 	defer f.Close()
 	sb := make([]byte, superblockSize)
-	if _, err := f.ReadAt(sb, superblockOffset); err != nil && !errors.Is(err, io.EOF) {
+	if _, err := f.ReadAt(sb, offset); err != nil && !errors.Is(err, io.EOF) {
 		return nil, unreadable("filesystem superblock")
 	}
 	return sb, nil
@@ -178,11 +178,11 @@ type NoMountFS struct{}
 
 var errNoMounts = refuse(CodeUnavailable, "mounts are not available here")
 
-func (NoMountFS) Superblock(string) ([]byte, error)      { return nil, errNoMounts }
-func (NoMountFS) ReadFstab() (string, error)             { return "", errNoMounts }
-func (NoMountFS) WriteFstab(string) error                { return errNoMounts }
-func (NoMountFS) MountPoint(string) (bool, error)        { return false, errNoMounts }
-func (NoMountFS) MakeDir(string) error                   { return errNoMounts }
-func (NoMountFS) RemoveDir(string) error                 { return errNoMounts }
-func (NoMountFS) MountedAt(string) (string, bool, error) { return "", false, errNoMounts }
-func (NoMountFS) SpecRdev(string) (string, bool)         { return "", false }
+func (NoMountFS) Superblock(string, int64) ([]byte, error) { return nil, errNoMounts }
+func (NoMountFS) ReadFstab() (string, error)               { return "", errNoMounts }
+func (NoMountFS) WriteFstab(string) error                  { return errNoMounts }
+func (NoMountFS) MountPoint(string) (bool, error)          { return false, errNoMounts }
+func (NoMountFS) MakeDir(string) error                     { return errNoMounts }
+func (NoMountFS) RemoveDir(string) error                   { return errNoMounts }
+func (NoMountFS) MountedAt(string) (string, bool, error)   { return "", false, errNoMounts }
+func (NoMountFS) SpecRdev(string) (string, bool)           { return "", false }

@@ -31,8 +31,11 @@ func newMemMounts() *memMounts {
 		mounted: map[string]string{}, dirs: map[string]bool{}}
 }
 
-func (m *memMounts) Superblock(string) ([]byte, error) {
+func (m *memMounts) Superblock(_ string, off int64) ([]byte, error) {
 	sb := make([]byte, 1024)
+	if off != 1024 {
+		return sb, nil // only the ext4 superblock carries a signature here
+	}
 	binary.LittleEndian.PutUint16(sb[0x38:], 0xEF53)
 	copy(sb[0x68:], []byte{0x3f, 0x1c, 0x2a, 0x9e, 0x44, 0x01, 0x4b, 0x7a, 0x8c, 0x3d, 0, 0x11, 0x22, 0x33, 0x44, 0x55})
 	return sb, nil
@@ -159,7 +162,7 @@ func TestUnmountNeedsStepUp(t *testing.T) {
 	e := newApplyEnv(t)
 	m := newMemMounts()
 	e.host.MountFS = m
-	m.fstab += storageapply.ManagedLine("3f1c2a9e-4401-4b7a-8c3d-001122334455", "/mnt/data", false) + "\n"
+	m.fstab += storageapply.ManagedLine("ext4", "3f1c2a9e-4401-4b7a-8c3d-001122334455", "/mnt/data", false) + "\n"
 	m.mounted["/mnt/data"] = readyFact().Rdev
 	got, err := storageUnmountPlan(context.Background(), e.env, unmountRaw("/mnt/data", ""))
 	if err != nil {
