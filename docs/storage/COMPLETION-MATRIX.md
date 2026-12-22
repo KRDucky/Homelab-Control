@@ -147,7 +147,7 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 |---|---|---|---|---|---|
 | PV/VG/LV discovery incl. RAID images/meta, sync, cache, thin | `lvm.status`; LVM.tsx; Storage.tsx LVM tables | R | unit / M7 | — | Validated |
 | PV create, VG create/extend | `lvm.raid.create` through hc-storage-apply; `storage.lvm.create.*`; Storage page LVM panel (S3, PR #241): pvcreate, vgcreate (tagged), vgextend for the cache disk | W | unit, Vitest, VM API | — | Partial (create only, as part of an LV create; extending an existing VG Missing) |
-| LV linear/striped/RAID0/1/4/5/6/10 create | `lvm.raid.create` through hc-storage-apply; `storage.lvm.create.*`; Storage page LVM panel (S3, PR #241): raid1, raid5, raid6, raid10 | W | unit, Vitest, VM API | — | Validated: raid1, raid6. Not validated: raid5, raid10 (unit only). Missing: linear, striped, raid0, raid4 |
+| LV linear/striped/RAID0/1/4/5/6/10 create | `lvm.raid.create` through hc-storage-apply; `storage.lvm.create.*`; Storage page LVM panel (S3, PR #241): raid1, raid5, raid6, raid10 | W | unit, Vitest, VM API | — | Validated: raid1, raid5, raid6, raid10. Missing: linear, striped, raid0, raid4 |
 | Extent-accurate allocatable capacity per layout | internal/capacity CalculateLVM (PR #238), used by the S3 plan | R | unit, real-VM vectors, VM API (1530 extents exact) | — | Validated (RAID profiles) |
 | Sync, scrub (check/repair), repair, replace, pvmove | — | W | — | — | Missing |
 | Reshape/convert (lvconvert) | — | W | — | — | Missing |
