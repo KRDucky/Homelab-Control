@@ -1,0 +1,547 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package storageapply
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"homelab-control/backend/internal/partplan"
+	"homelab-control/backend/internal/storagecap"
+)
+
+const (
+	testByID = "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"
+	testWWN  = "naa.5000cca252c8d2a1"
+	diskSize = 8 << 20
+)
+
+// FakeHost is a Host for tests. Facts returns the device state for the n-th
+// Inspect call (1-based).
+type FakeHost struct {
+	mu       sync.Mutex
+	Facts    func(n int) DeviceFact
+	inspects int
+	Missing  bool
+	Exit     int
+	RunErr   error
+	ReadBack func() (int, []byte, error)
+	Runs     [][]string
+	Stdins   [][]byte
+	// Entered is closed when the first write starts; the write then waits
+	// for Release.
+	Entered, Release chan struct{}
+}
+
+func ready() DeviceFact { return DeviceFact{BlockDevice: true, Rdev: "254:0"} }
+
+func (h *FakeHost) Inspect(string) (DeviceFact, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.inspects++
+	if h.Facts == nil {
+		return ready(), nil
+	}
+	return h.Facts(h.inspects), nil
+}
+
+func (h *FakeHost) Geometry(string) (uint64, uint64, error) { return 512, diskSize, nil }
+
+func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
+	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Package: "x", Installed: !h.Missing}}}
+}
+
+func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration) (int, []byte, error) {
+	if !ValidArgv(argv) {
+		panic("argv outside the grammar: " + strings.Join(argv, " "))
+	}
+	h.mu.Lock()
+	h.Runs = append(h.Runs, argv)
+	h.Stdins = append(h.Stdins, stdin)
+	first := len(h.Runs) == 1
+	h.mu.Unlock()
+	if argv[1] == "--json" {
+		if h.ReadBack != nil {
+			return h.ReadBack()
+		}
+		return 0, SfdiskJSON(partSlice()), nil
+	}
+	if first && h.Entered != nil {
+		close(h.Entered)
+		<-h.Release
+	}
+	return h.Exit, nil, h.RunErr
+}
+
+func (h *FakeHost) writes() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, r := range h.Runs {
+		if r[1] != "--json" {
+			n++
+		}
+	}
+	return n
+}
+
+func partSlice() []partplan.Slice {
+	return []partplan.Slice{{StartBytes: 1 << 20, SizeBytes: 2 << 20, FSType: "ext4"}}
+}
+
+// SfdiskJSON is `sfdisk --json` output for the table GPTScript writes.
+func SfdiskJSON(parts []partplan.Slice) []byte {
+	rows, err := partplan.GPTRows(partplan.Request{DiskBytes: diskSize, Parts: parts}, 512)
+	if err != nil {
+		panic(err)
+	}
+	type entry struct {
+		Start uint64 `json:"start"`
+		Size  uint64 `json:"size"`
+		Type  string `json:"type"`
+	}
+	tbl := struct {
+		Label      string  `json:"label"`
+		Partitions []entry `json:"partitions"`
+	}{Label: "gpt"}
+	for _, r := range rows {
+		tbl.Partitions = append(tbl.Partitions, entry{r.Start, r.Size, r.Type})
+	}
+	b, _ := json.Marshal(map[string]any{"partitiontable": tbl})
+	return b
+}
+
+func dev() Device { return Device{ByID: testByID, IdentityKind: "wwn", IdentityValue: testWWN} }
+
+func mkfsReq() Request {
+	return Request{Version: ProtocolVersion, Mode: ModeReview, Kind: KindMkfsExt4, Device: dev()}
+}
+
+func gptReq() Request {
+	return Request{Version: ProtocolVersion, Mode: ModeReview, Kind: KindPartitionGPT, Device: dev(),
+		Partition: &Partition{DiskBytes: diskSize, Parts: partSlice()}}
+}
+
+func reviewThenApply(t *testing.T, h Host, req Request) Result {
+	t.Helper()
+	r := Review(h, req)
+	if r.Refused != "" || r.Digest == "" {
+		t.Fatalf("review: %+v", r)
+	}
+	req.Mode, req.Digest = ModeApply, r.Digest
+	return Apply(context.Background(), h, req)
+}
+
+func TestValidArgv(t *testing.T) {
+	ok := [][]string{
+		{"sfdisk", "--wipe=always", "--wipe-partitions=always", "--", testByID},
+		{"sfdisk", "--json", "--", testByID},
+		{"mkfs.ext4", "-q", "--", testByID},
+		{"mkfs.ext4", "-q", "--", testByID + "-part1"},
+		{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/virtio-mmvtestdisk01"},
+	}
+	for _, a := range ok {
+		if !ValidArgv(a) {
+			t.Errorf("refused %v", a)
+		}
+	}
+	bad := [][]string{
+		{"sfdisk", "--wipe=always", "--wipe-partitions=always", "--", testByID + "-part1"},
+		{"sfdisk", "--force", "--", testByID},
+		{"sfdisk", "--json", "--", "/dev/sda"},
+		{"mkfs.ext4", "-F", "--", testByID},
+		{"mkfs.ext4", "-q", "--", "/dev/vda"},
+		{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/../../vda"},
+		{"mkfs.ext4", "-q", "--", "/dev/disk/by-path/pci-0000:00:1f.2-ata-1"},
+		{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/dm-name-vg-lv"},
+		{"mkfs.ext4", "-q", "--", testByID, testByID},
+		{"mkfs.xfs", "-q", "--", testByID},
+		{"wipefs", "-a", testByID},
+		{"sh", "-c", "true"},
+		{},
+	}
+	for _, a := range bad {
+		if ValidArgv(a) {
+			t.Errorf("accepted %v", a)
+		}
+	}
+	if ReadsStdin([]string{"sfdisk", "--json", "--", testByID}) || !ReadsStdin(gptArgv(testByID)) {
+		t.Error("stdin rule")
+	}
+}
+
+func TestMkfsReviewApply(t *testing.T) {
+	h := &FakeHost{}
+	out := reviewThenApply(t, h, mkfsReq())
+	if out.Outcome != OutcomeSucceeded || out.ExitCode == nil || *out.ExitCode != 0 || len(h.Runs) != 1 {
+		t.Fatalf("%+v runs %v", out, h.Runs)
+	}
+	if strings.Join(h.Runs[0], " ") != "mkfs.ext4 -q -- "+testByID || len(h.Stdins[0]) != 0 {
+		t.Fatalf("argv %v stdin %q", h.Runs[0], h.Stdins[0])
+	}
+}
+
+func TestGPTReviewApplyReadsBack(t *testing.T) {
+	h := &FakeHost{}
+	out := reviewThenApply(t, h, gptReq())
+	if out.Outcome != OutcomeSucceeded || out.Partitions != 1 || !strings.Contains(out.Message, "reads back the planned table (1 partitions)") {
+		t.Fatalf("%+v", out)
+	}
+	if len(h.Runs) != 2 || strings.Join(h.Runs[1], " ") != "sfdisk --json -- "+testByID || !strings.Contains(string(h.Stdins[0]), "label: gpt") {
+		t.Fatalf("runs %v stdin %q", h.Runs, h.Stdins)
+	}
+}
+
+func TestGPTReadBackMismatchOrFailureIsUncertain(t *testing.T) {
+	other := []partplan.Slice{{StartBytes: 1 << 20, SizeBytes: 1 << 20, FSType: "ext4"}}
+	for name, rb := range map[string]func() (int, []byte, error){
+		"different table": func() (int, []byte, error) { return 0, SfdiskJSON(other), nil },
+		"non-zero":        func() (int, []byte, error) { return 1, nil, nil },
+		"no run":          func() (int, []byte, error) { return -1, nil, ErrTimeout },
+	} {
+		h := &FakeHost{ReadBack: rb}
+		out := reviewThenApply(t, h, gptReq())
+		if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "could not be confirmed") {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+}
+
+func TestCommandFailuresAreUncertainAndNotRetried(t *testing.T) {
+	for name, h := range map[string]*FakeHost{
+		"non-zero": {Exit: 1},
+		"timeout":  {RunErr: ErrTimeout},
+		"no start": {RunErr: os.ErrNotExist},
+		"gone":     {Facts: func(n int) DeviceFact { return map[bool]DeviceFact{true: ready()}[n <= 2] }},
+		"mounted": {Facts: func(n int) DeviceFact {
+			return map[bool]DeviceFact{true: ready(), false: {BlockDevice: true, Mounted: true, Rdev: "254:0"}}[n <= 2]
+		}},
+	} {
+		out := reviewThenApply(t, h, mkfsReq())
+		if out.Outcome != OutcomeUncertain || h.writes() != 1 {
+			t.Errorf("%s: %+v runs %d", name, out, h.writes())
+		}
+	}
+}
+
+func TestReviewRefusesIneligibleDisks(t *testing.T) {
+	for name, f := range map[string]DeviceFact{
+		"not a block device": {},
+		"mounted":            {BlockDevice: true, Mounted: true, Rdev: "254:0"},
+		"holders":            {BlockDevice: true, HasHolders: true, Rdev: "254:0"},
+		"pool member":        {BlockDevice: true, Member: "ZFS pool", Rdev: "254:0"},
+	} {
+		h := &FakeHost{Facts: func(int) DeviceFact { return f }}
+		if r := Review(h, mkfsReq()); r.Code != CodePolicy || r.Digest != "" {
+			t.Errorf("%s: %+v", name, r)
+		}
+	}
+	if r := Review(&FakeHost{Missing: true}, mkfsReq()); r.Code != CodePolicy {
+		t.Errorf("tool missing: %+v", r)
+	}
+	member := &FakeHost{Facts: func(int) DeviceFact {
+		return DeviceFact{BlockDevice: true, Member: "LVM physical volume", Rdev: "254:0"}
+	}}
+	if r := Review(member, gptReq()); r.Code != CodePolicy || !strings.Contains(r.Refused, "storage label (LVM physical volume)") || member.writes() != 0 {
+		t.Errorf("GPT over a volume group member: %+v", r)
+	}
+	req := gptReq()
+	req.Partition.DiskBytes = diskSize * 2
+	if r := Review(&FakeHost{}, req); r.Code != CodeConflict {
+		t.Errorf("size mismatch: %+v", r)
+	}
+	req = gptReq()
+	req.Device.ByID += "-part1"
+	if r := Review(&FakeHost{}, req); r.Code != CodeBadRequest {
+		t.Errorf("GPT on a partition: %+v", r)
+	}
+	req = mkfsReq()
+	req.Device.IdentityKind = "kernel"
+	if r := Review(&FakeHost{}, req); r.Code != CodeBadRequest {
+		t.Errorf("weak identity: %+v", r)
+	}
+	req = mkfsReq()
+	req.Kind = "fs.mkfs.xfs"
+	if r := Review(&FakeHost{}, req); r.Code != CodeBadRequest {
+		t.Errorf("unknown kind: %+v", r)
+	}
+}
+
+func TestApplyRunsNothingWhenTheDiskChanged(t *testing.T) {
+	// Mounted between review and apply.
+	h := &FakeHost{Facts: func(n int) DeviceFact {
+		if n == 1 {
+			return ready()
+		}
+		return DeviceFact{BlockDevice: true, Mounted: true, Rdev: "254:0"}
+	}}
+	if out := reviewThenApply(t, h, mkfsReq()); out.Refused == "" || out.Code != CodePolicy || len(h.Runs) != 0 {
+		t.Fatalf("%+v", out)
+	}
+	// A different device number (another disk took the name).
+	h = &FakeHost{Facts: func(n int) DeviceFact {
+		if n == 1 {
+			return ready()
+		}
+		return DeviceFact{BlockDevice: true, Rdev: "254:16"}
+	}}
+	if out := reviewThenApply(t, h, mkfsReq()); out.Code != CodeConflict || len(h.Runs) != 0 {
+		t.Fatalf("%+v", out)
+	}
+	// A different layout than reviewed.
+	h = &FakeHost{}
+	r := Review(h, gptReq())
+	req := gptReq()
+	req.Partition.Parts = []partplan.Slice{{StartBytes: 1 << 20, SizeBytes: 1 << 20, FSType: "ext4"}}
+	req.Mode, req.Digest = ModeApply, r.Digest
+	if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.Runs) != 0 {
+		t.Fatalf("%+v", out)
+	}
+	// No digest.
+	if out := Apply(context.Background(), h, Request{Version: ProtocolVersion, Mode: ModeApply, Kind: KindMkfsExt4, Device: dev()}); out.Code != CodeBadRequest {
+		t.Fatalf("%+v", out)
+	}
+}
+
+func TestHandleRunsOneWriteAtATime(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "write.lock")
+	h := &FakeHost{Entered: make(chan struct{}), Release: make(chan struct{})}
+	r := Review(h, mkfsReq())
+	req := mkfsReq()
+	req.Mode, req.Digest = ModeApply, r.Digest
+	done := make(chan Result, 1)
+	go func() { done <- Handle(context.Background(), h, req, lock) }()
+	<-h.Entered
+	// The same disk under another alias, or any other disk: refused.
+	second := Handle(context.Background(), h, req, lock)
+	close(h.Release)
+	first := <-done
+	if first.Outcome != OutcomeSucceeded || second.Code != CodeConflict || second.Refused == "" || h.writes() != 1 {
+		t.Fatalf("first %+v second %+v writes %d", first, second, h.writes())
+	}
+	// Review does not take the lock.
+	if r := Handle(context.Background(), h, mkfsReq(), lock); r.Digest == "" {
+		t.Fatalf("%+v", r)
+	}
+	if r := Handle(context.Background(), h, Request{Version: ProtocolVersion, Mode: "run"}, lock); r.Code != CodeBadRequest {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// Device fixtures (moved from the broker's ext4 inspector).
+
+func writeFile(t *testing.T, p, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPartitionSymlinkIsBusy(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "sys/class/block/vda1/dev"), "8:1\n")
+	block := filepath.Join(root, "sys/block/vda")
+	writeFile(t, filepath.Join(block, "dev"), "8:0\n")
+	if err := os.Symlink("../../class/block/vda1", filepath.Join(block, "vda1")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(block, "vda2/dev"), "8:2\n")
+	d := Disks{Root: root}
+	parts, _, err := d.partitions("vda")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !parts["8:1"] || !parts["8:2"] || parts["8:0"] {
+		t.Fatalf("%#v", parts)
+	}
+	if !mountBusy("36 35 8:1 / /mnt rw - ext4 /dev/vda1 rw\n", "8:0", parts) {
+		t.Fatal("mounted symlink partition not busy")
+	}
+	if busy, err := d.swapBusy("Filename Type\n8:2 partition\n", "8:0", parts); err != nil || !busy {
+		t.Fatalf("swap partition busy %v err %v", busy, err)
+	}
+}
+
+func TestMountBusy(t *testing.T) {
+	parts := map[string]bool{"254:1": true}
+	if !mountBusy("36 35 254:0 / /mnt rw - ext4 /dev/vda rw\n", "254:0", nil) ||
+		!mountBusy("36 35 254:1 / /mnt rw - ext4 /dev/vda1 rw\n", "254:0", parts) ||
+		mountBusy("36 35 8:0 / / rw - ext4 /dev/sda rw\n", "254:0", parts) {
+		t.Fatal("mountBusy")
+	}
+}
+
+func TestLinuxRdevMatchesDevNull(t *testing.T) {
+	fi, err := os.Stat("/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := linuxRdev(fi); !ok || got != "1:3" {
+		t.Fatalf("rdev %q ok %v", got, ok)
+	}
+}
+
+func TestInspectRefusesARegularFileAndKernelNodes(t *testing.T) {
+	root := t.TempDir()
+	byID := "/dev/disk/by-id/virtio-mmvtestdisk01"
+	writeFile(t, filepath.Join(root, "dev/vda"), "not a disk")
+	if err := os.MkdirAll(filepath.Join(root, "dev/disk/by-id"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../vda", filepath.Join(root, byID)); err != nil {
+		t.Fatal(err)
+	}
+	d := Disks{Root: root}
+	fact, err := d.Inspect(byID)
+	if err != nil || fact.BlockDevice {
+		t.Fatalf("%+v %v", fact, err)
+	}
+	for _, node := range []string{"dm-0", "md127", "loop0", "zd0"} {
+		writeFile(t, filepath.Join(root, "dev", node), "x")
+		link := filepath.Join(root, "dev/disk/by-id/virtio-"+node)
+		if err := os.Symlink("../../"+node, link); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.Inspect("/dev/disk/by-id/virtio-" + node); RefusalCode(err) != CodePolicy {
+			t.Errorf("%s: %v", node, err)
+		}
+	}
+	if _, err := d.Inspect("/dev/disk/by-id/virtio-absent"); RefusalCode(err) != CodeUnavailable {
+		t.Errorf("absent: %v", err)
+	}
+}
+
+// A partition has no /sys/block/<name>; its busy check must still work, so a
+// partition can be formatted (the broker inspector refused every partition).
+func TestPartitionTargetBusyCheck(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "sys/class/block/vda1/partition"), "1\n")
+	d := Disks{Root: root}
+	parts, _, err := d.partitions("vda1")
+	if err != nil || len(parts) != 0 {
+		t.Fatalf("%v %v", parts, err)
+	}
+	if _, _, err := d.partitions("vdz"); RefusalCode(err) != CodeUnavailable {
+		t.Fatalf("unknown disk: %v", err)
+	}
+}
+
+func TestGeometry(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "sys/dev/block/254:0/queue/logical_block_size"), "4096\n")
+	writeFile(t, filepath.Join(root, "sys/dev/block/254:0/size"), "16384\n")
+	d := Disks{Root: root}
+	sector, size, err := d.Geometry("254:0")
+	if err != nil || sector != 4096 || size != 16384*512 {
+		t.Fatalf("%d %d %v", sector, size, err)
+	}
+	if _, _, err := d.Geometry("../x"); RefusalCode(err) != CodePolicy {
+		t.Fatal(err)
+	}
+	if _, _, err := d.Geometry("254:1"); RefusalCode(err) != CodeUnavailable {
+		t.Fatal(err)
+	}
+}
+
+// A partition that is an LVM physical volume or md member has its holder
+// under its own sysfs entry, not the disk's.
+func TestPartitionHoldersMakeTheDiskBusy(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "proc/self/mountinfo"), "")
+	writeFile(t, filepath.Join(root, "proc/swaps"), "Filename Type\n")
+	writeFile(t, filepath.Join(root, "sys/block/vda/vda1/dev"), "8:1\n")
+	for _, r := range []string{"8:0", "8:1"} {
+		for _, sub := range []string{"holders", "slaves"} {
+			if err := os.MkdirAll(filepath.Join(root, "sys/dev/block", r, sub), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	d := Disks{Root: root}
+	parts, _, err := d.partitions("vda")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, holders, err := d.busy("8:0", parts); err != nil || holders {
+		t.Fatalf("idle disk: holders %v err %v", holders, err)
+	}
+	writeFile(t, filepath.Join(root, "sys/dev/block/8:1/holders/dm-0"), "")
+	if _, holders, err := d.busy("8:0", parts); err != nil || !holders {
+		t.Fatalf("partition holder not seen: holders %v err %v", holders, err)
+	}
+}
+
+func TestMemberLabel(t *testing.T) {
+	const size = 64 << 20
+	put := func(off int64, b []byte) []byte {
+		img := make([]byte, size)
+		copy(img[off:], b)
+		return img
+	}
+	le := func(v uint32) []byte { b := make([]byte, 4); binary.LittleEndian.PutUint32(b, v); return b }
+	lvm := append(append([]byte("LABELONE"), make([]byte, 16)...), []byte("LVM2 001")...)
+	for name, c := range map[string]struct {
+		img  []byte
+		want string
+	}{
+		"blank":            {make([]byte, size), ""},
+		"zfs label 0":      {put(zfsNVOffset+100, []byte("pool_guid")), "ZFS pool"},
+		"zfs label 1":      {put(zfsLabelSize+zfsNVOffset+9, []byte("pool_guid")), "ZFS pool"},
+		"zfs label 3 only": {put(size-zfsLabelSize+zfsNVOffset+77, []byte("pool_guid")), "ZFS pool"},
+		"lvm sector 1":     {put(512, lvm), "LVM physical volume"},
+		"md 1.2":           {put(4096, le(mdMagic)), "md array"},
+		"md 1.0":           {put(((size/512-16)&^7)*512, le(mdMagic)), "md array"},
+		"md 0.90":          {put(size-64<<10, le(mdMagic)), "md array"},
+		"btrfs":            {put(64<<10+64, []byte("_BHRfS_M")), "Btrfs"},
+		"ext4 is not one":  {put(1024+0x38, []byte{0x53, 0xef}), ""},
+		"name outside nv":  {put(zfsLabelSize-8, []byte("pool_guid")), ""},
+	} {
+		got, err := memberLabel(bytes.NewReader(c.img), size)
+		if err != nil || got != c.want {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+	}
+	// A device too small for any label offset is read without error.
+	if got, err := memberLabel(bytes.NewReader(make([]byte, 1000)), 1000); err != nil || got != "" {
+		t.Errorf("tiny: %q %v", got, err)
+	}
+	// A read error fails closed.
+	if _, err := memberLabel(failingReader{}, size); err == nil {
+		t.Error("read error ignored")
+	}
+}
+
+type failingReader struct{}
+
+func (failingReader) ReadAt([]byte, int64) (int, error) { return 0, errors.New("EIO") }
+
+func TestMemberReadsTheNodeReadOnly(t *testing.T) {
+	root := t.TempDir()
+	img := make([]byte, 4<<20)
+	copy(img[512:], append(append([]byte("LABELONE"), make([]byte, 16)...), []byte("LVM2 001")...))
+	writeFile(t, filepath.Join(root, "dev/vda1"), string(img))
+	if err := os.Chmod(filepath.Join(root, "dev/vda1"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	d := Disks{Root: root}
+	if m, err := d.member("/dev/vda1"); err != nil || m != "LVM physical volume" {
+		t.Fatalf("%q %v", m, err)
+	}
+	if _, err := d.member("/dev/vdz"); RefusalCode(err) != CodeUnavailable {
+		t.Fatalf("missing node: %v", err)
+	}
+}

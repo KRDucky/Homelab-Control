@@ -95,6 +95,7 @@ jobs:
             build/hc-docker-probe
             build/hc-files-perms
             build/hc-storage-replace
+            build/hc-storage-apply
             build/hc-docker-compose
             build/hlctl
             build/SHA256SUMS

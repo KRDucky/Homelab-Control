@@ -1,0 +1,250 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package storageapply
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"homelab-control/backend/internal/partplan"
+	"homelab-control/backend/internal/storagecap"
+)
+
+// ErrTimeout is what Host.Run returns when a command ran past its budget.
+var ErrTimeout = errors.New("timeout")
+
+// Host is the helper's I/O. The helper implements it on the real host; tests
+// use a fake.
+type Host interface {
+	// Inspect reads one by-id path now (see Disks.Inspect).
+	Inspect(byID string) (DeviceFact, error)
+	// Geometry reads a disk's logical block size and size in bytes.
+	Geometry(rdev string) (sector, bytes uint64, err error)
+	// Tooling reports whether the kind's tool is installed.
+	Tooling(kind string) storagecap.Tooling
+	// Run executes one ValidArgv command with stdin. err is set only when the
+	// command could not be started or did not finish (ErrTimeout).
+	Run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration) (exit int, out []byte, err error)
+}
+
+// Command budgets, independent of the request context.
+var (
+	PartitionTimeout = 2 * time.Minute
+	MkfsTimeout      = 8 * time.Minute
+	readbackTimeout  = 30 * time.Second
+)
+
+// plan is one reviewed action.
+type plan struct {
+	facts   Facts
+	argv    []string
+	stdin   []byte
+	rows    []partplan.Row // the GPT read back must equal these
+	digest  string
+	tool    string // the command name in messages
+	timeout time.Duration
+}
+
+// Review re-reads the disk and returns the facts and digest of the action,
+// or a refusal. Nothing is written.
+func Review(host Host, req Request) Result {
+	p, err := review(host, req)
+	if err != nil {
+		return refused(err)
+	}
+	return Result{Version: ProtocolVersion, Facts: p.facts, Digest: p.digest}
+}
+
+func refused(err error) Result {
+	return Result{Version: ProtocolVersion, Code: RefusalCode(err), Refused: err.Error()}
+}
+
+func review(host Host, req Request) (plan, error) {
+	if req.Version != ProtocolVersion {
+		return plan{}, refuse(CodeBadRequest, "unsupported protocol version")
+	}
+	dev, err := deviceRef(req.Device)
+	if err != nil {
+		return plan{}, err
+	}
+	var p plan
+	switch req.Kind {
+	case KindPartitionGPT:
+		if req.Partition == nil || !ValidWholeDiskByID(req.Device.ByID) {
+			return plan{}, refuse(CodeBadRequest, "a GPT write needs a whole-disk by-id path and a layout")
+		}
+		p.argv, p.tool, p.timeout = gptArgv(req.Device.ByID), "sfdisk", PartitionTimeout
+	case KindMkfsExt4:
+		if req.Partition != nil || !ValidByID(req.Device.ByID) {
+			return plan{}, refuse(CodeBadRequest, "an ext4 format needs one by-id path and nothing else")
+		}
+		p.argv, p.tool, p.timeout = mkfsExt4Argv(req.Device.ByID), "mkfs.ext4", MkfsTimeout
+	default:
+		return plan{}, refuse(CodeBadRequest, "unknown action")
+	}
+	fact, err := host.Inspect(req.Device.ByID)
+	if err != nil {
+		return plan{}, err
+	}
+	if err := gate(host.Tooling(req.Kind), dev, fact, req.Kind); err != nil {
+		return plan{}, err
+	}
+	if fact.Member != "" {
+		return plan{}, refuse(CodePolicy, "the disk carries a storage label ("+fact.Member+"). Remove it from its pool, volume group or array and clear the label first")
+	}
+	p.facts.Rdev = fact.Rdev
+	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev}
+	if req.Kind == KindPartitionGPT {
+		sector, size, err := host.Geometry(fact.Rdev)
+		if err != nil {
+			return plan{}, err
+		}
+		if size != req.Partition.DiskBytes {
+			return plan{}, refuse(CodeConflict, "disk_bytes does not match the disk")
+		}
+		layout := partplan.Request{DiskBytes: size, Parts: req.Partition.Parts}
+		script, err := partplan.GPTScript(layout, sector)
+		if err != nil {
+			return plan{}, refuse(CodeBadRequest, err.Error())
+		}
+		rows, err := partplan.GPTRows(layout, sector)
+		if err != nil {
+			return plan{}, refuse(CodeBadRequest, err.Error())
+		}
+		p.stdin, p.rows = []byte(script), rows
+		p.facts.SectorSize, p.facts.DiskBytes = sector, size
+		fields = append(fields, strconv.FormatUint(sector, 10), strconv.FormatUint(size, 10), script)
+	}
+	if !ValidArgv(p.argv) {
+		return plan{}, refuse(CodePolicy, "the command is outside the helper's grammar")
+	}
+	p.digest = digest(fields)
+	return p, nil
+}
+
+func deviceRef(d Device) (storagecap.DeviceRef, error) {
+	k := storagecap.IdentityKind(d.IdentityKind)
+	if !k.Strongest() || d.IdentityValue == "" || len(d.IdentityValue) > 256 {
+		return storagecap.DeviceRef{}, refuse(CodeBadRequest, "persist identity must be wwn, nvme-uuid, or serial")
+	}
+	return storagecap.DeviceRef{Kind: k, Value: d.IdentityValue}, nil
+}
+
+// gate runs the storagecap phase machine on the fresh facts: tooling
+// installed, a block device, unmounted, no holders, the extra confirmation
+// of the kind acknowledged (the broker took it from the request).
+func gate(tool storagecap.Tooling, dev storagecap.DeviceRef, fact DeviceFact, kind string) error {
+	extra := storagecap.ConfirmFormat
+	if kind == KindPartitionGPT {
+		extra = storagecap.ConfirmPartition
+	}
+	devs := []storagecap.DeviceRef{dev}
+	next := storagecap.Advance(storagecap.Op{
+		Phase:          storagecap.PhaseConfirm,
+		Tooling:        tool,
+		Devices:        devs,
+		Extra:          []storagecap.ExtraConfirm{extra},
+		Acked:          []storagecap.ExtraConfirm{extra},
+		IdentityDigest: storagecap.DigestDevices(devs),
+		ObservedDigest: storagecap.DigestDevices(devs),
+		PlannedRdev:    []string{fact.Rdev},
+		Preflight: []storagecap.DevicePreflight{{
+			Device: dev, BlockDevice: fact.BlockDevice, Mounted: fact.Mounted, HasHolders: fact.HasHolders, Rdev: fact.Rdev,
+		}},
+	})
+	if next.Block != "" || next.Phase != storagecap.PhaseExecute {
+		msg := next.Reason
+		if msg == "" {
+			msg = "the disk is not eligible"
+		}
+		return refuse(CodePolicy, msg)
+	}
+	return nil
+}
+
+func digest(fields []string) string {
+	h := sha256.New()
+	for _, f := range fields {
+		h.Write([]byte(f))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Apply reviews again and runs the action only when the fresh digest equals
+// the reviewed one. It never retries. After the command it reads the device
+// again, and for a GPT write reads the table back.
+func Apply(ctx context.Context, host Host, req Request) Result {
+	if req.Mode != ModeApply || req.Digest == "" {
+		return refused(refuse(CodeBadRequest, "apply needs the reviewed digest"))
+	}
+	p, err := review(host, req)
+	if err != nil {
+		return refused(fmt.Errorf("the disk was not eligible at the moment of the write: %w", err))
+	}
+	if p.digest != req.Digest {
+		return refused(refuse(CodeConflict, "the disk or the layout changed since it was reviewed"))
+	}
+	started := time.Now().UTC()
+	exit, _, runErr := host.Run(ctx, p.argv, p.stdin, p.timeout)
+	after, afterErr := host.Inspect(req.Device.ByID)
+	out := Result{Version: ProtocolVersion, Facts: p.facts, Digest: p.digest, StartedAt: &started}
+	if runErr == nil {
+		out.ExitCode = &exit
+	}
+	out.Outcome, out.Message = classify(p, exit, runErr, after, afterErr)
+	if out.Outcome == OutcomeSucceeded && req.Kind == KindPartitionGPT {
+		if err := readBack(ctx, host, req.Device.ByID, p.rows); err != nil {
+			out.Outcome = OutcomeUncertain
+			out.Message = "sfdisk exited 0, but the new partition table could not be confirmed: " + err.Error() + ". No filesystem was formatted. Nothing further was run."
+		} else {
+			out.Partitions = len(p.rows)
+			out.Message = fmt.Sprintf("sfdisk exited 0, the device identity still matches the plan, and sfdisk --json reads back the planned table (%d partitions). No filesystem was formatted.", len(p.rows))
+		}
+	}
+	finished := time.Now().UTC()
+	out.FinishedAt = &finished
+	return out
+}
+
+func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) (string, string) {
+	same := afterErr == nil && after.BlockDevice && after.Rdev == p.facts.Rdev && !after.Mounted && !after.HasHolders
+	switch {
+	case errors.Is(runErr, ErrTimeout):
+		return OutcomeUncertain, p.tool + " did not finish within " + p.timeout.String() + ". The result is not verified. It was not retried."
+	case runErr != nil:
+		return OutcomeUncertain, p.tool + " could not be started or did not return. The result is not verified. It was not retried."
+	case !same && exit == 0:
+		return OutcomeUncertain, p.tool + " exited 0, but the device identity could not be read back, so the result is not verified."
+	case !same:
+		return OutcomeUncertain, p.tool + " failed and the device identity could not be read back, so the result is not verified."
+	case exit != 0:
+		return OutcomeUncertain, fmt.Sprintf("%s exited with status %d. The disk may already have been written. Nothing further was run.", p.tool, exit)
+	case p.tool == "mkfs.ext4":
+		return OutcomeSucceeded, "mkfs.ext4 exited 0 and the device identity still matches the plan. The superblock was not read back."
+	default:
+		return OutcomeSucceeded, p.tool + " exited 0 and the device identity still matches the plan."
+	}
+}
+
+func readBack(ctx context.Context, host Host, byID string, want []partplan.Row) error {
+	argv := gptReadArgv(byID)
+	if !ValidArgv(argv) {
+		return errors.New("the read-back is outside the helper's grammar")
+	}
+	exit, out, err := host.Run(ctx, argv, nil, readbackTimeout)
+	if err != nil {
+		return errors.New("sfdisk --json could not run")
+	}
+	if exit != 0 {
+		return fmt.Errorf("sfdisk --json exited with status %d", exit)
+	}
+	return partplan.CheckSfdiskJSON(out, want)
+}

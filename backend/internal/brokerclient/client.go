@@ -107,11 +107,11 @@ var opTimeouts = map[string]time.Duration{
 	"services.systemctl.apply": 70 * time.Second,
 	// ext4 format: plan is a 15s root read; apply's broker budget is 9 minutes
 	// so a large disk can finish. The client must outlive both.
-	"ext4.format.plan":  20 * time.Second,
-	"ext4.format.apply": 10 * time.Minute,
+	"ext4.format.plan":  40 * time.Second,
+	"ext4.format.apply": 11 * time.Minute,
 	// GPT partition: plan is a short root read; apply's broker budget is 3 minutes.
-	"storage.partition.plan":  20 * time.Second,
-	"storage.partition.apply": 4 * time.Minute,
+	"storage.partition.plan":  40 * time.Second,
+	"storage.partition.apply": 6 * time.Minute,
 }
 
 // helperClientMargin covers the broker's relay margin and the socket round

@@ -1,0 +1,67 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+//
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+package storageapply
+
+import (
+	"regexp"
+	"strings"
+)
+
+// storageByID is a whole disk or one partition, named by the persistent
+// identities udev builds. Kernel names (/dev/sdX) are never accepted.
+var storageByID = regexp.MustCompile(`^/dev/disk/by-id/(wwn-0x[0-9a-fA-F]{16}|wwn-0x[0-9a-fA-F]{32}|nvme-eui\.[0-9a-fA-F]{16}|nvme-uuid\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|ata-[A-Za-z0-9._-]+|scsi-[A-Za-z0-9._-]+|virtio-[A-Za-z0-9._-]+)(-part[0-9]{1,3})?$`)
+
+// ValidByID accepts one by-id path of a disk or partition.
+func ValidByID(p string) bool {
+	if len(p) < 20 || len(p) > 128 || strings.Contains(p, "..") || strings.Contains(p, "//") {
+		return false
+	}
+	return storageByID.MatchString(p)
+}
+
+// ValidWholeDiskByID accepts one by-id path of a whole disk.
+func ValidWholeDiskByID(p string) bool {
+	return ValidByID(p) && !strings.Contains(p, "-part")
+}
+
+// Argv the helper runs, by kind. Nothing else is ever executed.
+func gptArgv(byID string) []string {
+	return []string{"sfdisk", "--wipe=always", "--wipe-partitions=always", "--", byID}
+}
+
+func gptReadArgv(byID string) []string { return []string{"sfdisk", "--json", "--", byID} }
+
+func mkfsExt4Argv(byID string) []string { return []string{"mkfs.ext4", "-q", "--", byID} }
+
+// ValidArgv is the closed grammar of hc-storage-apply:
+//
+//	sfdisk --wipe=always --wipe-partitions=always -- <whole-disk by-id>   (script on stdin)
+//	sfdisk --json -- <whole-disk by-id>                                   (read-back)
+//	mkfs.ext4 -q -- <by-id>
+//
+// No --force, -F, --no-reread or any caller option. The helper checks every
+// argv against this immediately before exec, whatever the planner returned.
+func ValidArgv(a []string) bool {
+	for _, x := range a {
+		if x == "" || strings.ContainsAny(x, " \t\r\n\x00") {
+			return false
+		}
+	}
+	switch {
+	case len(a) == 5 && a[0] == "sfdisk" && a[1] == "--wipe=always" && a[2] == "--wipe-partitions=always" && a[3] == "--":
+		return ValidWholeDiskByID(a[4])
+	case len(a) == 4 && a[0] == "sfdisk" && a[1] == "--json" && a[2] == "--":
+		return ValidWholeDiskByID(a[3])
+	case len(a) == 4 && a[0] == "mkfs.ext4" && a[1] == "-q" && a[2] == "--":
+		return ValidByID(a[3])
+	}
+	return false
+}
+
+// ReadsStdin reports whether an argv takes its input on stdin. Only the GPT
+// write does; every other command gets an empty stdin.
+func ReadsStdin(a []string) bool {
+	return len(a) == 5 && a[0] == "sfdisk" && a[1] == "--wipe=always"
+}

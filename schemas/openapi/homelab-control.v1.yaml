@@ -4582,18 +4582,20 @@ paths:
         '403': { description: 'Missing ext4.format, policy refusal, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: Another format of this disk is in progress, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: 'Broker, disk visibility, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, disk visibility, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /ext4/format/apply:
     post:
       parameters:
         - { $ref: '#/components/parameters/Origin' }
       summary: Format one reviewed disk with mkfs.ext4 -q (scope ext4.format, broker op ext4.format.apply).
       description: >
-        Runs the closed template mkfs.ext4 -q -- <one by-id path>. No -F.
-        Requires the plan token and a recent password re-entry. The disk is
-        checked again immediately before exec. A killed format is not retried.
-        ext4.read does not grant this. The main broker unit is unchanged
-        (PrivateDevices=yes). Origin and X-CSRF-Token are required.
+        Runs mkfs.ext4 -q -- <one by-id path> in the storage write helper
+        (homelab-control-storage-apply.socket, ADR 0019). No -F. Requires the
+        plan token and a recent password re-entry. The disk is checked again
+        immediately before mkfs and after it. A killed format is not retried.
+        ext4.read does not grant this. The main broker has no device access.
+        A disk that changed since the plan is 409 and nothing is run.
+        Origin and X-CSRF-Token are required.
       security: [{ session: [], csrf: [] }]
       x-required-scope: ext4.format
       requestBody:
@@ -5447,8 +5449,10 @@ paths:
       description: >
         Requires storage.partition. storage.read and ext4.format do not grant
         this. The body names one whole /dev/disk/by-id path, a persist identity
-        that matches that name, confirm ["partition"], and a layout. The broker
-        checks that the disk is a block device, unmounted, and without holders.
+        that matches that name, confirm ["partition"], and a layout. The storage
+        write helper (homelab-control-storage-apply.socket, ADR 0019) checks
+        that the disk is a block device, unmounted, without holders, and of
+        the stated size. 503 when the helper is not enabled.
         Origin and X-CSRF-Token are required. The audit record is the identity
         kind and the slice count.
       security: [{ session: [], csrf: [] }]
@@ -5466,13 +5470,19 @@ paths:
         '400': { description: Malformed body or a layout the GPT script rejects, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing storage.partition, policy refusal, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Another write to this disk is in progress, or disk_bytes does not match the disk', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, disk visibility, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/partition/apply:
     post:
       summary: Write one reviewed GPT layout with sfdisk (scope storage.partition). No filesystem is formatted.
       description: >
-        Requires the plan token and a recent password re-entry. The disk is
-        checked again immediately before sfdisk. A non-zero or killed sfdisk is
-        uncertain and is not retried. storage.read does not grant this.
+        Requires the plan token and a recent password re-entry. The storage
+        write helper checks the disk again immediately before sfdisk, and after
+        exit 0 reads the table back; it must equal the plan. A non-zero or
+        killed sfdisk, or a table that does not read back, is uncertain and is
+        not retried. A disk that changed since the plan is 409 and nothing is
+        run. storage.read does not grant this.
       security: [{ session: [], csrf: [] }]
       x-required-scope: storage.partition
       parameters:
@@ -5492,7 +5502,10 @@ paths:
         '400': { description: Malformed token or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing storage.partition, step-up required, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: The disk or layout changed since review, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Plan invalid, expired, already used, another write in progress, or the disk or layout changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Audit unavailable before exec, the broker journal is down, or the storage write helper is not enabled', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/replace/review:
     post:
       summary: Review running a drive replacement (scope storage.replace). Nothing is run.
