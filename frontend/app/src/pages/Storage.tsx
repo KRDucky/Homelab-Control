@@ -10,7 +10,7 @@ import { Section } from '../ui';
 import { DriveBays } from './DriveBays';
 import { PartitionPlan } from './PartitionPlan';
 import { Ext4Format } from './StorageWrite';
-import { retryRateLimited } from '../storageWrite';
+import { carrySelection, retryRateLimited } from '../storageWrite';
 import { DriveSwap } from './DriveSwap';
 import { ReplacePlan } from './ReplacePlan';
 import { explain, useData } from '../useData';
@@ -73,7 +73,9 @@ export function Storage({
         () => setProbeMessage('The disks changed. Waiting for the storage probe to run again…'),
       );
       setProbed(result);
-      if (!keepSelection) setSelected(null);
+      // A selection belongs to one snapshot. After a write, carry it to the new one
+      // when the node is still there (block node ids are kernel device numbers).
+      setSelected((s) => (keepSelection ? carrySelection(s, result) : null));
       setProbeMessage(
         result.graph.status === 'partial'
           ? 'Probe complete; some devices were skipped or failed and are shown as partial.'

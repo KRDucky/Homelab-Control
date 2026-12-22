@@ -8,7 +8,7 @@
 // only decides whether the page offers the write and what it sends.
 
 import { ApiError, type StorageWriteTarget } from './api';
-import type { StorageEdge, StorageNode } from './storageModel';
+import type { StorageEdge, StorageInventory, StorageNode } from './storageModel';
 
 const BY_ID = '/dev/disk/by-id/';
 const NAME =
@@ -121,4 +121,13 @@ export async function retryRateLimited<T>(
       await wait();
     }
   }
+}
+
+/** A selection belongs to one snapshot; move it to `next` when its node is still there. */
+export function carrySelection(
+  selected: { id: string; at: string } | null,
+  next: StorageInventory,
+): { id: string; at: string } | null {
+  if (!selected || !next.graph.nodes.some((n) => n.id === selected.id)) return null;
+  return { id: selected.id, at: next.collected_at };
 }

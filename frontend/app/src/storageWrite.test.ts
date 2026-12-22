@@ -4,7 +4,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { StorageNode } from './storageModel';
 import { ApiError } from './api';
-import { containingDisk, looksFormattable, retryRateLimited, writeTarget } from './storageWrite';
+import {
+  carrySelection,
+  containingDisk,
+  looksFormattable,
+  retryRateLimited,
+  writeTarget,
+} from './storageWrite';
+import type { StorageInventory } from './storageModel';
 
 function node(over: Partial<StorageNode>): StorageNode {
   return {
@@ -153,5 +160,22 @@ describe('retryRateLimited', () => {
     const other = vi.fn().mockRejectedValue(new ApiError(502, 'broker_error', 'x'));
     await expect(retryRateLimited(other, 5, wait)).rejects.toMatchObject({ status: 502 });
     expect(other).toHaveBeenCalledOnce();
+  });
+});
+
+describe('carrySelection', () => {
+  const inv = (ids: string[], at: string) =>
+    ({ collected_at: at, graph: { nodes: ids.map((id) => node({ id })) } }) as unknown as StorageInventory;
+
+  it('moves the selection to the new snapshot when the node is still there', () => {
+    expect(carrySelection({ id: 'block:8:0', at: 't1' }, inv(['block:8:0'], 't2'))).toEqual({
+      id: 'block:8:0',
+      at: 't2',
+    });
+  });
+
+  it('drops a selection whose node is gone', () => {
+    expect(carrySelection({ id: 'block:8:1', at: 't1' }, inv(['block:8:0'], 't2'))).toBeNull();
+    expect(carrySelection(null, inv(['block:8:0'], 't2'))).toBeNull();
   });
 });

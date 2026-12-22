@@ -55,6 +55,9 @@ function WriteReview({
 
   const fail = (e: unknown) => {
     if (e instanceof ApiError && e.status === 401) onUnauthorized();
+    // The server's message is the refusal reason here (wrong sudo password, mounted,
+    // a storage label); the page-level wording of explain() would hide it.
+    else if (e instanceof ApiError) setError(e.message);
     else setError(explain(e instanceof Error ? e : new Error(String(e))));
   };
   const doReview = async () => {

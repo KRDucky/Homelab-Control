@@ -111,7 +111,7 @@ it('drops the reviewed plan when the write is refused, so the next try reviews a
   fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
   fireEvent.change(await screen.findByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
   fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
-  expect(await screen.findByRole('alert')).toBeTruthy();
+  expect((await screen.findByRole('alert')).textContent).toBe('The disk changed since the review.');
   expect(screen.getByRole('button', { name: 'Review writing this partition table' })).toBeTruthy();
 });
 
