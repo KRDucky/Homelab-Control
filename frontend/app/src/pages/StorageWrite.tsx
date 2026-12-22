@@ -5,16 +5,26 @@ import { useState } from 'react';
 import {
   ApiError,
   applyExt4Format,
+  applyMount,
   applyPartitionWrite,
+  applyUnmount,
   planExt4Format,
+  planMount,
   planPartitionWrite,
+  planUnmount,
   stepUp,
   type StorageWriteOutcome,
   type StorageWritePlan,
 } from '../api';
 import { labelSerial } from '../driveSwap';
 import type { StorageEdge, StorageNode } from '../storageModel';
-import { containingDisk, looksFormattable, writeTarget } from '../storageWrite';
+import {
+  containingDisk,
+  looksFormattable,
+  suggestMountPath,
+  validMountPath,
+  writeTarget,
+} from '../storageWrite';
 import { explain } from '../useData';
 
 type Common = {
@@ -41,8 +51,11 @@ function WriteReview({
 }: Common & {
   reviewLabel: string;
   runLabel: string;
-  /** What the person types to confirm: the serial on the disk label. */
-  serial: string;
+  /**
+   * What the person types to confirm a destructive write: the serial on the disk label.
+   * Undefined for a change that erases nothing (mount, unmount): the sudo password is enough.
+   */
+  serial?: string | undefined;
   review: () => Promise<StorageWritePlan>;
   apply: (token: string) => Promise<StorageWriteOutcome>;
 }) {
@@ -109,6 +122,11 @@ function WriteReview({
         >
           <p className="preview-bar">Preview · nothing has been changed yet</p>
           <p>{plan.effect}</p>
+          {plan.fstab_line && (
+            <p>
+              Line in /etc/fstab: <span className="mono">{plan.fstab_line}</span>
+            </p>
+          )}
           <ul>
             {plan.consequences.map((c) => (
               <li key={c}>{c}</li>
@@ -119,10 +137,12 @@ function WriteReview({
               {w}
             </p>
           ))}
-          <label>
-            Type the serial printed on the disk&apos;s label (<span className="mono">{serial}</span>){' '}
-            <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" required />
-          </label>{' '}
+          {serial !== undefined && (
+            <label>
+              Type the serial printed on the disk&apos;s label (<span className="mono">{serial}</span>){' '}
+              <input value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" required />
+            </label>
+          )}{' '}
           {plan.step_up_required && (
             <label>
               Your sudo password{' '}
@@ -135,7 +155,7 @@ function WriteReview({
               />
             </label>
           )}{' '}
-          <button type="submit" disabled={busy || typed.trim() !== serial}>
+          <button type="submit" disabled={busy || (serial !== undefined && typed.trim() !== serial)}>
             {runLabel}
           </button>{' '}
           <button type="button" className="ghost" disabled={busy} onClick={() => setPlan(null)}>
@@ -239,6 +259,104 @@ export function Ext4Format({
             apply={(token) => applyExt4Format(common.csrf, { ...target, token })}
             {...common}
           />
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * S3: mount an ext4 disk or partition under /mnt or /srv now and at every boot, or
+ * remove such a mount. storage.mount. hc-storage-apply reads the filesystem UUID,
+ * writes one /etc/fstab line it marks as its own, and has systemd mount it.
+ */
+export function MountPanel({
+  node,
+  nodes,
+  edges,
+  ...common
+}: Common & {
+  node: StorageNode;
+  nodes: Map<string, StorageNode>;
+  edges: StorageEdge[];
+}) {
+  const disk = containingDisk(node, nodes, edges);
+  const [path, setPath] = useState(() => suggestMountPath(disk ? labelSerial(disk) : ''));
+  const [readOnly, setReadOnly] = useState(false);
+
+  if (node.mountpoint) {
+    const mounted = node.mountpoint;
+    return (
+      <div className="storage-mount">
+        <h3 className="subhead">Mount</h3>
+        {validMountPath(mounted) ? (
+          <>
+            <p>
+              Mounted at <span className="mono">{mounted}</span>. Only a mount that Homelab Control added can
+              be removed here.
+            </p>
+            <WriteReview
+              key={`unmount-${mounted}`}
+              reviewLabel="Review unmounting"
+              runLabel="Unmount"
+              review={() => planUnmount(common.csrf, mounted)}
+              apply={(token) => applyUnmount(common.csrf, mounted, token)}
+              {...common}
+            />
+          </>
+        ) : (
+          <p className="muted">
+            Mounted at <span className="mono">{mounted}</span>. Mounts outside /mnt and /srv are not managed
+            here.
+          </p>
+        )}
+      </div>
+    );
+  }
+  if (node.filesystem_type !== 'ext4') return null;
+  const target = writeTarget(node, disk);
+  const pathOk = validMountPath(path);
+  const body = 'refused' in target ? null : { ...target, path, read_only: readOnly };
+  return (
+    <div className="storage-mount">
+      <h3 className="subhead">Mount</h3>
+      {'refused' in target ? (
+        <p className="banner" role="status">
+          This cannot be mounted from here. {target.refused}
+        </p>
+      ) : (
+        <>
+          <p>
+            <label>
+              Mount point{' '}
+              <input
+                value={path}
+                onChange={(e) => setPath(e.target.value.trim())}
+                aria-invalid={!pathOk}
+                aria-describedby="mount-path-rule"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>{' '}
+            <label>
+              <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} />{' '}
+              Read-only
+            </label>
+          </p>
+          <p id="mount-path-rule" className={pathOk ? 'muted' : 'banner'} role={pathOk ? undefined : 'alert'}>
+            One to three plain names under /mnt or /srv, for example /mnt/media. A missing folder is created;
+            an existing one must be empty.
+          </p>
+          {pathOk && body && (
+            <WriteReview
+              key={JSON.stringify(body)}
+              reviewLabel="Review mounting"
+              runLabel="Mount"
+              review={() => planMount(common.csrf, body)}
+              apply={(token) => applyMount(common.csrf, { ...body, token })}
+              {...common}
+            />
+          )}
         </>
       )}
     </div>
