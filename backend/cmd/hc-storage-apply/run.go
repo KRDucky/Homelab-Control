@@ -28,6 +28,7 @@ var toolCandidates = map[string][]string{
 	"sfdisk":    {"/usr/sbin/sfdisk", "/usr/bin/sfdisk", "/sbin/sfdisk"},
 	"mkfs.ext4": {"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"},
 	"systemctl": {"/usr/bin/systemctl", "/bin/systemctl"},
+	"lvm":       {"/usr/sbin/lvm", "/sbin/lvm"},
 }
 
 // capped keeps the first n bytes written and counts the rest.

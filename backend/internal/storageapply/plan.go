@@ -60,6 +60,7 @@ type plan struct {
 	timeout time.Duration
 	related []string // device numbers no other program may have open (Pin)
 	mount   *mountPlan
+	lvm     *lvmPlan
 }
 
 // Review re-reads the disk and returns the facts and digest of the action,
@@ -79,6 +80,9 @@ func refused(err error) Result {
 func review(host Host, req Request) (plan, error) {
 	if MountKind(req.Kind) {
 		return reviewMount(host, req)
+	}
+	if req.Kind == KindLVMRAIDCreate {
+		return reviewLVM(host, req)
 	}
 	if req.Version != ProtocolVersion {
 		return plan{}, refuse(CodeBadRequest, "unsupported protocol version")
@@ -102,24 +106,9 @@ func review(host Host, req Request) (plan, error) {
 	default:
 		return plan{}, refuse(CodeBadRequest, "unknown action")
 	}
-	fact, err := host.Inspect(req.Device.ByID)
+	fact, err := vetDevice(host, req.Kind, dev, req.Device.ByID)
 	if err != nil {
 		return plan{}, err
-	}
-	if err := gate(host.Tooling(req.Kind), dev, fact, req.Kind); err != nil {
-		return plan{}, err
-	}
-	if fact.Member != "" {
-		return plan{}, refuse(CodePolicy, "the disk carries a storage label ("+fact.Member+"). Remove it from its pool, volume group or array and clear the label first")
-	}
-	// C-3-1: the disk must report the reviewed identity itself, and no other
-	// disk may report it (multipath, a cloned serial).
-	key := identityKey(string(dev.Kind), dev.Value)
-	if !slices.Contains(fact.Identities, key) {
-		return plan{}, refuse(CodePolicy, "the disk does not report the reviewed "+string(dev.Kind)+" identity; it may have been replaced or relinked")
-	}
-	if other, shared := fact.Shared[key]; shared {
-		return plan{}, refuse(CodePolicy, "another disk ("+other+") reports the same "+string(dev.Kind)+" identity, so the write cannot be tied to one disk")
 	}
 	p.facts.Rdev, p.related = fact.Rdev, fact.Related
 	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent}
@@ -151,6 +140,31 @@ func review(host Host, req Request) (plan, error) {
 	return p, nil
 }
 
+// vetDevice reads one by-id path now and checks it for a write of kind: the
+// storagecap gate (block device, unmounted, no holders), no storage label, and
+// C-3-1: the disk reports the reviewed identity itself and no other disk
+// reports it (multipath, a cloned serial).
+func vetDevice(host Host, kind string, dev storagecap.DeviceRef, byID string) (DeviceFact, error) {
+	fact, err := host.Inspect(byID)
+	if err != nil {
+		return DeviceFact{}, err
+	}
+	if err := gate(host.Tooling(kind), dev, fact, kind); err != nil {
+		return DeviceFact{}, err
+	}
+	if fact.Member != "" {
+		return DeviceFact{}, refuse(CodePolicy, "the disk carries a storage label ("+fact.Member+"). Remove it from its pool, volume group or array and clear the label first")
+	}
+	key := identityKey(string(dev.Kind), dev.Value)
+	if !slices.Contains(fact.Identities, key) {
+		return DeviceFact{}, refuse(CodePolicy, "the disk does not report the reviewed "+string(dev.Kind)+" identity; it may have been replaced or relinked")
+	}
+	if other, shared := fact.Shared[key]; shared {
+		return DeviceFact{}, refuse(CodePolicy, "another disk ("+other+") reports the same "+string(dev.Kind)+" identity, so the write cannot be tied to one disk")
+	}
+	return fact, nil
+}
+
 func deviceRef(d Device) (storagecap.DeviceRef, error) {
 	k := storagecap.IdentityKind(d.IdentityKind)
 	if !k.Strongest() || d.IdentityValue == "" || len(d.IdentityValue) > 256 {
@@ -167,7 +181,7 @@ func gate(tool storagecap.Tooling, dev storagecap.DeviceRef, fact DeviceFact, ki
 	switch kind {
 	case KindPartitionGPT:
 		extra = []storagecap.ExtraConfirm{storagecap.ConfirmPartition}
-	case KindMkfsExt4:
+	case KindMkfsExt4, KindLVMRAIDCreate:
 		extra = []storagecap.ExtraConfirm{storagecap.ConfirmFormat}
 	}
 	devs := []storagecap.DeviceRef{dev}
@@ -219,6 +233,9 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 	}
 	if p.mount != nil {
 		return applyMount(ctx, host, req, p)
+	}
+	if p.lvm != nil {
+		return applyLVM(ctx, host, p)
 	}
 	dev, err := host.Pin(req.Device.ByID, p.facts.Rdev, p.related)
 	if err != nil {

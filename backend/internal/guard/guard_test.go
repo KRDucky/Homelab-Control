@@ -919,14 +919,18 @@ func TestStorageApplyHelperConfined(t *testing.T) {
 			t.Errorf("hc-storage-apply unit lacks %q", want)
 		}
 	}
+	// LVM (lvm.raid.create) creates device-mapper devices: dm block devices and
+	// /dev/mapper/control, nothing else.
 	allowed := map[string]bool{"DeviceAllow=block-sd rw": true, "DeviceAllow=block-blkext rw": true, "DeviceAllow=block-virtblk rw": true,
-		"DeviceAllow=block-device-mapper r": true}
+		"DeviceAllow=block-device-mapper rw": true, "DeviceAllow=/dev/mapper/control rw": true}
+	writable := map[string]bool{"ReadWritePaths=/etc /mnt /srv": true,
+		"ReadWritePaths=-/run/lvm -/run/lock/lvm -/run/dmeventd-server -/run/dmeventd-client": true}
 	for l := range lines {
 		if strings.HasPrefix(l, "DeviceAllow=") && !allowed[l] {
 			t.Errorf("unreviewed device rule: %s", l)
 		}
-		// The mount kinds write /etc/fstab and create mount points; nothing else.
-		if strings.HasPrefix(l, "ReadWritePaths=") && l != "ReadWritePaths=/etc /mnt /srv" {
+		// Mounts write /etc/fstab and mount points; LVM its run-time state.
+		if strings.HasPrefix(l, "ReadWritePaths=") && !writable[l] {
 			t.Errorf("unreviewed writable path: %s", l)
 		}
 		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") {
