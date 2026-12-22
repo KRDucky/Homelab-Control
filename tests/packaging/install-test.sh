@@ -52,7 +52,7 @@ check "storage probe helper installed, marker packaged" "1 1" "$([ -x /usr/lib/h
 check "mergerfs apply helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-mergerfs-apply ] && echo 1 || echo 0) $([ -e /etc/homelab-control/mergerfs-apply.enabled ] && echo 1 || echo 0)"
 check "mergerfs marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/mergerfs-apply.enabled)"
 units=10
-case "$pkg" in *.deb) units=22 ;; esac  # Debian/Ubuntu also ship the APT settings, live firewall, drive replacement, network probe, Docker probe, Docker Compose and ownership helper units.
+case "$pkg" in *.deb) units=24 ;; esac  # Debian/Ubuntu also ship the APT settings, live firewall, drive replacement, storage write, network probe, Docker probe, Docker Compose and ownership helper units.
 check "units installed" "$units" "$(find /usr/lib/systemd/system -maxdepth 1 -type f -name 'homelab-control*' | wc -l)"
 aa=0
 [ -f /usr/lib/systemd/system/homelab-control-mergerfs-apply@.service.d/apparmor.conf ] && aa=1
@@ -76,6 +76,7 @@ case "$pkg" in
     check "storage replace helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-storage-replace ] && echo 1 || echo 0) $([ -e /etc/homelab-control/storage-replace.enabled ] && echo 1 || echo 0)"
     check "storage replace socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-storage-replace.socket 2>/dev/null || true)"
     check "storage write helper installed, marker packaged" "1 1" "$([ -x /usr/lib/homelab-control/hc-storage-apply ] && echo 1 || echo 0) $([ -e /etc/homelab-control/storage-apply.enabled ] && echo 1 || echo 0)"
+    check "storage write marker owner/mode" "640 root:homelab-control" "$(stat -c '%a %U:%G' /etc/homelab-control/storage-apply.enabled)"
     check "storage write socket not enabled by the package" disabled "$(systemctl is-enabled homelab-control-storage-apply.socket 2>/dev/null || true)" ;;
   *) check "mergerfs apparmor drop-in absent" 0 "$aa" ;;
 esac
