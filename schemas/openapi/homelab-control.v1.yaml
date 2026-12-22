@@ -4616,7 +4616,7 @@ paths:
         '200': { description: Outcome. Succeeded means mkfs.ext4 exited 0 and the device identity still matched., content: { application/json: { schema: { $ref: '#/components/schemas/Ext4FormatOutcome' } } } }
         '400': { description: Invalid JSON or malformed token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: No session, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'Missing ext4.format, step-up required, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing ext4.format, step-up required, or CSRF/Origin rejected, or the disk is no longer eligible (for example mounted since review); nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'Plan invalid, expired, already used, or the disk changed', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -5501,7 +5501,7 @@ paths:
         '200': { description: 'Partition result. succeeded means sfdisk exited 0, the device identity still matched, and sfdisk --json read back exactly the planned table.', content: { application/json: { schema: { $ref: '#/components/schemas/PartitionWriteOutcome' } } } }
         '400': { description: Malformed token or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'Missing storage.partition, step-up required, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.partition, step-up required, or CSRF/Origin rejected, or the disk is no longer eligible (for example mounted since review); nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'Plan invalid, expired, already used, another write in progress, or the disk or layout changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }

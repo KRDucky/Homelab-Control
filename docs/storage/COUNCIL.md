@@ -69,6 +69,13 @@ current step-up and picks up the sudo prompt when #233 merges), HC-016 PR #232 (
   (helper installed, marker packaged, socket not enabled). No AppArmor profile: `CLAUDE.md` says to add one
   only when a Debian or Ubuntu run shows the unit sandbox is not enough, and `hc-storage-replace` has none.
   Mount visibility, `fstab` and eject come with their kinds.
+- **Independent review of the S1 code (read-only Claude reviewer, 2026-12-22):** five findings. Fixed: a
+  partition target now inherits its disk's mounts, holders and labels (high); ZFS hot spare and L2ARC
+  labels (medium); the partition extent is in the format digest (low). Recorded as residuals in ADR 0019:
+  devices held open by a process without mount or holder (VM passthrough), and the by-id relink window
+  before exec. A non-Claude reviewer is still required before approval.
+- **VM finding:** partitions have no `slaves` directory in sysfs; the first S1 build reported a successful
+  GPT write as uncertain on Ubuntu 26.04. Fixed in `6a1b0f1c`.
 - **C-1, C-2:** graded 93 on their branches. Claude will take them into the S3 capacity batch and run
   Graphify on the merged result; no action needed now.
 

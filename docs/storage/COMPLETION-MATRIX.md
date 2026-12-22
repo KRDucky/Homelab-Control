@@ -282,6 +282,10 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 1. **S1 – Storage write foundation.** A confined storage write helper unit with device access, a closed
    argv grammar and the storagecap phase machine. Move `partition.apply` and `ext4.format.apply` onto it,
    persist write locks, and give the UI the sudo step-up. Every other write depends on this.
+   *Status 2026-12-22:* helper, broker move, packaging and guards done on `feat/storage-s1-write-helper`
+   (ADR 0019). Persisted locks are deferred to the long-running stack kinds (ADR 0019 section 7, C-3-5).
+   The UI step-up and the partition and format UI move to S2. New S2 item: refuse a disk whose serial or
+   WWN another disk also reports.
 2. **S2 – Wire what exists.** Capacity engine → API → designer and comparison UI (plus LVM RAID profiles);
    partition and format UI; file permissions UI; unified overview with honest labels; fix stale labels and
    add the chassis-delete confirmation.
