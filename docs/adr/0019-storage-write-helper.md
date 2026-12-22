@@ -39,8 +39,9 @@ later kind widens it only as its amendment is reviewed:
   `block-virtblk` (whole disks and partitions), and read-only for `block-device-mapper`. md, zvol and
   device-mapper nodes are refused as targets. Later kinds add `block-md`, `/dev/zfs` and
   `/dev/mapper/control` when they need them.
-- `CAP_SYS_ADMIN` (sfdisk re-reading the table) and, since the C-3-1 pin, `CAP_SYS_PTRACE` only to read
-  `/proc/<pid>/fd` (section 4); the ptrace system calls stay denied by `~@debug`. No network
+- `CAP_SYS_ADMIN` (sfdisk re-reading the table) and, since the C-3-1 pin, `CAP_SYS_PTRACE` and
+  `CAP_DAC_READ_SEARCH` only to read `/proc/<pid>/fd` (section 4); the ptrace system calls stay denied
+  by `~@debug`. No network
   (`PrivateNetwork=yes`).
 - `ProtectSystem=strict`: the only writable path is the runtime directory that holds the write lock.
   Later kinds add their own paths (`/etc/fstab` managed lines, `/etc/lvm`, `/etc/zfs`, `/etc/mdadm`).
@@ -138,9 +139,14 @@ by-id path once and keeps that file open through the command and the GPT read-ba
 - sfdisk and mkfs.ext4 get that open file as their fd 3 and the path `/dev/fd/3`, never the by-id path,
   so a link that changes after the check cannot send the write to another disk.
 
-This needs `CAP_SYS_PTRACE` in the unit, which the first version of this ADR withheld; the capability is
-used only to read other processes' fd links, and `~@debug` still denies the ptrace system calls. It is
-recorded here for the council's security review.
+This needs `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` in the unit, which the first version of this ADR
+withheld. `/proc/<pid>/fd` is mode 0500 and owned by the process's user, so listing it needs
+`CAP_DAC_READ_SEARCH`, and each entry is ptrace-checked, so reading it needs `CAP_SYS_PTRACE`. Measured on
+Debian 13 under the unit's sandbox: with both, all 453 open files on the guest were readable; with
+`CAP_DAC_READ_SEARCH` alone, 449 were refused; with neither, the fd directories of every non-root
+process were refused. They are used only for this scan; `~@debug` still denies the ptrace system calls,
+and `ProtectHome`, `ProtectSystem=strict` and `InaccessiblePaths` still limit what the helper can read
+or write. Recorded here for the council's security review.
 
 Accepted residuals, stated so a later kind does not assume otherwise:
 
