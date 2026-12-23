@@ -5,8 +5,11 @@
 package storageapply
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -33,6 +36,15 @@ type lvmHost struct {
 	created     map[string]bool
 	onRun       func(argv []string) // called for each recorded write command
 	onPin       func(byID string)   // called after each pin
+	relink      map[string]string   // by-id path -> the device it now leads to (rdevOf only)
+	pvs         map[string]bool     // by-id paths pvcreate has run on
+	registered  map[string]bool     // by-id paths lvmdevices --adddev has run on
+	corigSeg    string              // segtype of the RAID LV under a cache, if not the profile
+	imageOn     map[int]string      // RAID image -> the by-id path lvs reports it on
+	cvolOn      string              // the by-id path lvs reports the cache volume on
+	pvReads     [][]string          // every pvs command
+	dropImage   int                 // RAID image lvs leaves out, when > 0
+	topDevices  string              // devices lvs reports for the cached LV, if not media_corig(0)
 }
 
 func (h *lvmHost) Pin(byID, rdev string, related []string) (*os.File, error) {
@@ -111,10 +123,28 @@ func (h *lvmHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duratio
 		return 0, []byte("use_devicesfile=0\n"), nil
 	case "vgcreate":
 		h.vgs = append(h.vgs, argv[9])
+	case "pvcreate":
+		if h.pvs == nil {
+			h.pvs = map[string]bool{}
+		}
+		for _, d := range argv[6:] {
+			h.pvs[d] = true
+		}
+	case "lvmdevices":
+		if h.registered == nil {
+			h.registered = map[string]bool{}
+		}
+		if !h.pvs[argv[3]] {
+			panic("lvmdevices --adddev before pvcreate: " + argv[3])
+		}
+		h.registered[argv[3]] = true
 	case "pvs":
-		devs := strings.Split(argv[3], ",")
+		h.pvReads = append(h.pvReads, argv)
 		rows := []string{}
-		for _, d := range devs {
+		for _, d := range slices.Sorted(maps.Keys(h.pvs)) {
+			if argv[2] == "--devices" && !slices.Contains(strings.Split(argv[3], ","), d) || argv[2] != "--devices" && !h.registered[d] {
+				continue
+			}
 			rows = append(rows, fmt.Sprintf(`{"pv_name":%q,"vg_name":"tank2","pv_pe_count":"%d","pv_uuid":"x"}`, d, int(pe(h.sizes[d]))+h.pvPEDelta))
 		}
 		return 0, []byte(`{"report":[{"pv":[` + strings.Join(rows, ",") + `]}]}`), nil
@@ -125,6 +155,8 @@ func (h *lvmHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duratio
 			seg = h.segtype
 		}
 		var size, mode string
+		var data []string
+		cached := false
 		for _, c := range h.calls {
 			if c[1] == "lvcreate" && c[5] == "--type" {
 				i := slices.Index(c, "-l")
@@ -132,12 +164,44 @@ func (h *lvmHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duratio
 				var e uint64
 				fmt.Sscan(n, &e)
 				size = fmt.Sprint(e * LVMExtent)
+				data = c[slices.Index(c, "--")+2:]
 			}
 			if c[1] == "lvconvert" {
-				seg, mode = "cache", c[10]
+				cached, mode = true, c[10]
 			}
 		}
-		return 0, []byte(fmt.Sprintf(`{"report":[{"lv":[{"lv_name":"media","segtype":%q,"lv_size":%q,"lv_uuid":"Abc-123","cache_mode":%q}]}]}`, seg, size, mode)), nil
+		row := func(name, seg, devs, mode string) string {
+			return fmt.Sprintf(`{"lv_name":%q,"segtype":%q,"lv_size":%q,"lv_uuid":"Abc-123","cache_mode":%q,"devices":%q}`, name, seg, size, mode, devs)
+		}
+		raid, rows := "media", []string{}
+		if cached {
+			raid = "media_corig"
+			corig := seg
+			if h.corigSeg != "" {
+				corig = h.corigSeg
+			}
+			cvol := lvmDiskID(len(data) + 1)
+			if h.cvolOn != "" {
+				cvol = h.cvolOn
+			}
+			top := "media_corig(0)"
+			if h.topDevices != "" {
+				top = h.topDevices
+			}
+			rows = append(rows, row("media", "cache", top, mode), row("[media_corig]", corig, "", ""), row("[media_ssd_cvol]", "linear", cvol+"(0)", ""))
+		} else {
+			rows = append(rows, row("media", seg, "", ""))
+		}
+		for i, d := range data {
+			if h.dropImage > 0 && i == h.dropImage {
+				continue
+			}
+			if o, ok := h.imageOn[i]; ok {
+				d = o
+			}
+			rows = append(rows, row(fmt.Sprintf("[%s_rimage_%d]", raid, i), "linear", d+"(1)", ""), row(fmt.Sprintf("[%s_rmeta_%d]", raid, i), "linear", d+"(0)", ""))
+		}
+		return 0, []byte(`{"report":[{"lv":[` + strings.Join(rows, ",") + `]}]}`), nil
 	}
 	return 0, nil, nil
 }
@@ -159,6 +223,9 @@ func withCache(r Request, n int) Request {
 func stubRdevs(t *testing.T, h *lvmHost) {
 	old := rdevOf
 	rdevOf = func(p string) (string, bool, error) {
+		if r, ok := h.relink[p]; ok {
+			return r, true, nil
+		}
 		f, ok := h.facts[p]
 		return f.Rdev, ok, nil
 	}
@@ -354,6 +421,10 @@ func TestLVMStopsAtTheFirstFailure(t *testing.T) {
 	}
 }
 
+// Codex review of #241, finding 4: each disk enters the devices file once,
+// after it reads back as its PV: the data disks after vgcreate, the SSD after
+// its own pvcreate and vgextend. Then the group must be found without
+// --devices, as at boot.
 func TestLVMAddsPVsToADevicesFile(t *testing.T) {
 	h := newLVMHost(5, 2*gib)
 	stubRdevs(t, h)
@@ -361,14 +432,99 @@ func TestLVMAddsPVsToADevicesFile(t *testing.T) {
 	if out := lvmApply(t, h, withCache(lvmReq(5, "raid6"), 5)); out.Outcome != OutcomeSucceeded {
 		t.Fatalf("%+v", out)
 	}
-	n := 0
+	var got []string
 	for _, c := range h.calls {
 		if c[1] == "lvmdevices" {
-			n++
+			got = append(got, "adddev "+c[3])
+		} else {
+			got = append(got, c[1])
 		}
 	}
-	if n != 6 {
-		t.Errorf("%d lvmdevices --adddev calls, want 6", n)
+	want := []string{"pvcreate", "vgcreate"}
+	for i := 1; i <= 5; i++ {
+		want = append(want, "adddev "+lvmDiskID(i))
+	}
+	want = append(want, "lvcreate", "pvcreate", "vgextend", "adddev "+lvmDiskID(6), "lvcreate", "lvconvert")
+	if !slices.Equal(got, want) {
+		t.Fatalf("order\n got %v\nwant %v", got, want)
+	}
+	// pvs: the data disks, the SSD, then discovery without --devices.
+	if len(h.pvReads) != 3 || h.pvReads[0][2] != "--devices" || h.pvReads[1][2] != "--devices" || !slices.Equal(h.pvReads[2], pvsDiscoveryArgv()) {
+		t.Fatalf("pvs reads %v", h.pvReads)
+	}
+
+	// Without a devices file nothing is added and no discovery read runs.
+	h = newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	if out := lvmApply(t, h, withCache(lvmReq(5, "raid6"), 5)); out.Outcome != OutcomeSucceeded || len(h.registered) != 0 || len(h.pvReads) != 2 {
+		t.Fatalf("%+v registered %v reads %d", out, h.registered, len(h.pvReads))
+	}
+}
+
+// The SSD must read back as its PV, in the group with its extents, before it
+// is registered or used for the cache.
+func TestLVMChecksTheCachePV(t *testing.T) {
+	h := newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	h.devicesFile = true
+	h.onRun = func(argv []string) {
+		if argv[1] == "vgextend" {
+			delete(h.pvs, lvmDiskID(6)) // the SSD is not a PV after all
+		}
+	}
+	out := lvmApply(t, h, withCache(lvmReq(5, "raid6"), 5))
+	if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "the SSD does not read back") || h.registered[lvmDiskID(6)] {
+		t.Fatalf("%+v registered %v", out, h.registered)
+	}
+	if last := h.calls[len(h.calls)-1]; last[1] != "vgextend" {
+		t.Fatalf("ran on after the failed check: %v", last)
+	}
+}
+
+// The group must be found as the host finds it at boot.
+func TestLVMChecksDiscoveryThroughTheDevicesFile(t *testing.T) {
+	h := newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	h.devicesFile = true
+	h.onRun = func(argv []string) {
+		if argv[1] == "lvconvert" {
+			delete(h.registered, lvmDiskID(3)) // the entry did not stick
+		}
+	}
+	out := lvmApply(t, h, withCache(lvmReq(5, "raid6"), 5))
+	if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "devices file") {
+		t.Fatalf("%+v", out)
+	}
+}
+
+// Codex review of #241, finding 5: a cached volume whose cache LV reads back
+// right but whose RAID underneath does not is not reported created.
+func TestLVMChecksTheRAIDUnderTheCache(t *testing.T) {
+	for name, c := range map[string]struct {
+		set  func(h *lvmHost)
+		want string
+	}{
+		"origin segtype":         {func(h *lvmHost) { h.corigSeg = "raid5" }, "media_corig is raid5, not raid6"},
+		"image elsewhere":        {func(h *lvmHost) { h.imageOn = map[int]string{2: lvmDiskID(6)} }, "image 2 of media_corig"},
+		"two images on one disk": {func(h *lvmHost) { h.imageOn = map[int]string{4: lvmDiskID(1)} }, "image 4 of media_corig"},
+		"image missing":          {func(h *lvmHost) { h.imageOn = map[int]string{}; h.dropImage = 4 }, "4 images"},
+		"cache elsewhere":        {func(h *lvmHost) { h.cvolOn = lvmDiskID(2) }, "not on the reviewed SSD"},
+		"caches another LV":      {func(h *lvmHost) { h.topDevices = "other_corig(0)" }, "does not cache media_corig"},
+	} {
+		h := newLVMHost(5, 2*gib)
+		stubRdevs(t, h)
+		c.set(h)
+		out := lvmApply(t, h, withCache(lvmReq(5, "raid6"), 5))
+		if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, c.want) {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+	// Uncached: the images are checked the same way.
+	h := newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	h.imageOn = map[int]string{0: lvmDiskID(2)}
+	if out := lvmApply(t, h, lvmReq(5, "raid6")); out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "image") {
+		t.Errorf("uncached: %+v", out)
 	}
 }
 
@@ -402,7 +558,7 @@ func TestLVMGrammar(t *testing.T) {
 		lvcreateRAIDArgv(all, "raid6", 1530, "media", "tank2", all),
 		lvcreateCacheArgv(all, 127, "media", "tank2", all[4]),
 		lvconvertCacheArgv(all, "tank2", "media", "writeback"),
-		pvsArgv(all), vgNamesArgv(), lvsArgv(all, "tank2"), devicesFileArgv(), addDevArgv(all[0]),
+		pvsArgv(all), vgNamesArgv(), lvsArgv(all, "tank2"), devicesFileArgv(), addDevArgv(all[0]), pvsDiscoveryArgv(),
 	} {
 		if !ValidArgv(a) {
 			t.Errorf("refused %v", a)
@@ -427,6 +583,10 @@ func TestLVMGrammar(t *testing.T) {
 		{"lvm", "lvmdevices", "--deldev", all[0]},
 		{"lvm", "pvcreate", "--devices", all[0] + "," + all[0], "--yes", "--", all[0]},
 		{"/usr/sbin/lvm", "pvs"},
+		append(pvsDiscoveryArgv(), "--config", "devices/use_devicesfile=0"),
+		{"lvm", "pvs"},
+		append(slices.Clone(lvsArgv(all, "tank2"))[:13], "tank2", "extra"),
+		slices.Delete(slices.Clone(lvsArgv(all, "tank2")), 4, 5), // without -a
 	}
 	for _, a := range bad {
 		if ValidArgv(a) {
@@ -498,3 +658,122 @@ func TestLVMRefusesADiskReplacedBeforeThePins(t *testing.T) {
 		t.Fatalf("%+v calls %v", out, h.calls)
 	}
 }
+
+// Codex review of #241, finding 2: LVM opens disks by path. A path relinked
+// after the review held under the pins stops the run before the next
+// command: nothing written when it happens before the first one, uncertain
+// with the commands done when later; the relinked disk gets no write.
+func TestLVMStopsWhenAPathIsRelinked(t *testing.T) {
+	h := newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	h.relink = map[string]string{}
+	h.onPin = func(byID string) {
+		if byID == lvmDiskID(5) {
+			h.relink[lvmDiskID(2)] = "8:999"
+		}
+	}
+	out := lvmApply(t, h, lvmReq(5, "raid6"))
+	if out.Outcome != OutcomeFailed || !strings.Contains(out.Message, "nothing was written") || len(h.calls) != 0 {
+		t.Fatalf("before the first command: %+v calls %v", out, h.calls)
+	}
+
+	h = newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	h.relink = map[string]string{}
+	h.onRun = func(argv []string) {
+		if argv[1] == "vgcreate" {
+			h.relink[lvmDiskID(6)] = "8:999" // the cache SSD
+		}
+	}
+	out = lvmApply(t, h, withCache(lvmReq(5, "raid6"), 5))
+	if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, lvmDiskID(6)) || !strings.Contains(out.Message, "pvcreate, vgcreate") {
+		t.Fatalf("after vgcreate: %+v", out)
+	}
+	for _, c := range h.calls[2:] {
+		if slices.Contains(c, lvmDiskID(6)) {
+			t.Fatalf("the relinked SSD was written: %v", c)
+		}
+	}
+}
+
+// Codex review of #241, finding 1: a token reviewed with a disk as a data
+// disk cannot be applied with it as the cache, nor the other way round.
+func TestLVMDigestBindsDiskRoles(t *testing.T) {
+	h := newLVMHost(3, 2*gib)
+	stubRdevs(t, h)
+	three := Review(h, lvmReq(3, "raid1"))
+	twoAndCache := Review(h, withCache(lvmReq(2, "raid1"), 2))
+	// withCache names disk 3 as the cache: the same three disks in the same
+	// order, one moved from data to cache.
+	if three.Refused != "" || twoAndCache.Refused != "" {
+		t.Fatalf("%+v %+v", three, twoAndCache)
+	}
+	if three.Digest == twoAndCache.Digest {
+		t.Fatal("the same digest for three data disks and two data disks plus a cache")
+	}
+	for _, c := range []struct {
+		review Result
+		apply  Request
+	}{{three, withCache(lvmReq(2, "raid1"), 2)}, {twoAndCache, lvmReq(3, "raid1")}} {
+		req := c.apply
+		req.Mode, req.Digest = ModeApply, c.review.Digest
+		if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.calls) != 0 {
+			t.Fatalf("role swap accepted: %+v calls %v", out, h.calls)
+		}
+	}
+}
+
+// Codex review of #241, finding 3: the helper refuses a disk that holds a
+// filesystem or partition table, at review and when one appears before apply.
+func TestLVMRefusesANonBlankDisk(t *testing.T) {
+	h := newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	f := h.facts[lvmDiskID(4)]
+	f.Signature = "an ext2/3/4 filesystem"
+	h.facts[lvmDiskID(4)] = f
+	if r := Review(h, lvmReq(5, "raid6")); r.Code != CodePolicy || !strings.Contains(r.Refused, "ext2/3/4") {
+		t.Fatalf("review: %+v", r)
+	}
+	h = newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	h.onPin = func(byID string) {
+		if byID == lvmDiskID(5) {
+			f := h.facts[lvmDiskID(4)]
+			f.Signature = "an XFS filesystem"
+			h.facts[lvmDiskID(4)] = f
+		}
+	}
+	if out := lvmApply(t, h, lvmReq(5, "raid6")); out.Refused == "" || !strings.Contains(out.Refused, "nothing was written") || len(h.calls) != 0 {
+		t.Fatalf("signature before apply: %+v calls %v", out, h.calls)
+	}
+}
+
+func TestFSSignature(t *testing.T) {
+	disk := func(off int, magic string) []byte {
+		b := make([]byte, 2<<20)
+		copy(b[off:], magic)
+		return b
+	}
+	for want, b := range map[string][]byte{
+		"an ext2/3/4 filesystem": disk(0x438, "\x53\xef"),
+		"an XFS filesystem":      disk(0, "XFSB"),
+		"a Btrfs filesystem":     disk(0x10040, "_BHRfS_M"),
+		"a LUKS header":          disk(0, "LUKS\xba\xbe"),
+		"a swap area":            disk(4086, "SWAPSPACE2"),
+		"an ISO 9660 filesystem": disk(0x8001, "CD001"),
+		"a GPT partition table":  disk(512, "EFI PART"),
+		"an MBR or boot sector":  disk(510, "\x55\xaa"),
+		"":                       make([]byte, 2<<20),
+	} {
+		if got, err := fsSignature(bytes.NewReader(b), int64(len(b))); err != nil || got != want {
+			t.Errorf("%q: got %q %v", want, got, err)
+		}
+	}
+	if _, err := fsSignature(errReader{}, 2<<20); err == nil {
+		t.Error("a read error was taken as blank")
+	}
+}
+
+type errReader struct{}
+
+func (errReader) ReadAt([]byte, int64) (int, error) { return 0, errors.New("EIO") }

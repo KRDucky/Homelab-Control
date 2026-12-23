@@ -100,3 +100,60 @@ func memberLabel(r io.ReaderAt, size int64) (string, error) {
 	}
 	return "", nil
 }
+
+// signature opens one /dev node read-only and names a filesystem, header or
+// partition table on it (fsSignature).
+func (d Disks) signature(node string) (string, error) {
+	f, err := os.OpenFile(d.path(node), os.O_RDONLY, 0)
+	if err != nil {
+		return "", unreadable("signatures")
+	}
+	defer f.Close()
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return "", unreadable("signatures")
+	}
+	sig, err := fsSignature(f, size)
+	if err != nil {
+		return "", unreadable("signatures")
+	}
+	return sig, nil
+}
+
+// fsSignature looks in the first 1 MiB for the magic of the filesystems and
+// headers a disk commonly carries: ext2/3/4, XFS, Btrfs, LUKS, Linux swap,
+// ISO 9660, a GPT, and an MBR or boot sector (also FAT and NTFS). Any read
+// error is returned: an unread disk is not blank. Offsets beyond the device
+// are skipped.
+func fsSignature(r io.ReaderAt, size int64) (string, error) {
+	n := int64(1 << 20)
+	if size < n {
+		n = size
+	}
+	b := make([]byte, n)
+	if _, err := r.ReadAt(b, 0); err != nil && !(errors.Is(err, io.EOF) && n == size) {
+		return "", err
+	}
+	at := func(off int, magic string) bool {
+		return off+len(magic) <= len(b) && string(b[off:off+len(magic)]) == magic
+	}
+	switch {
+	case at(0x438, "\x53\xef"):
+		return "an ext2/3/4 filesystem", nil
+	case at(0, "XFSB"):
+		return "an XFS filesystem", nil
+	case at(0x10040, "_BHRfS_M"):
+		return "a Btrfs filesystem", nil
+	case at(0, "LUKS\xba\xbe"), at(0, "SKUL\xba\xbe"):
+		return "a LUKS header", nil
+	case at(4096-10, "SWAPSPACE2"), at(4096-10, "SWAP-SPACE"):
+		return "a swap area", nil
+	case at(0x8001, "CD001"):
+		return "an ISO 9660 filesystem", nil
+	case at(512, "EFI PART"):
+		return "a GPT partition table", nil
+	case at(510, "\x55\xaa"):
+		return "an MBR or boot sector", nil
+	}
+	return "", nil
+}

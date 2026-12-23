@@ -27,7 +27,11 @@ type DeviceFact struct {
 	// partitions ("ZFS pool", "LVM physical volume", "md array", "Btrfs"),
 	// imported or not. Empty when none was found.
 	Member string
-	Rdev   string
+	// Signature names a filesystem, encryption header, swap area or
+	// partition table on the device itself ("an ext4 filesystem", "a GPT
+	// partition table"...). Empty when the first 1 MiB holds none of them.
+	Signature string
+	Rdev      string
 	// Extent is "start size" in 512-byte sectors for a partition, from sysfs;
 	// empty for a whole disk. It binds a format plan to the partition's place.
 	Extent string
@@ -106,7 +110,11 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 	if err != nil {
 		return DeviceFact{}, err
 	}
-	fact := DeviceFact{BlockDevice: true, Mounted: mounted, HasHolders: holders, Member: member, Rdev: rdev, Related: sortedKeys(parts)}
+	sig, err := d.signature("/dev/" + name)
+	if err != nil {
+		return DeviceFact{}, err
+	}
+	fact := DeviceFact{BlockDevice: true, Mounted: mounted, HasHolders: holders, Member: member, Signature: sig, Rdev: rdev, Related: sortedKeys(parts)}
 	// A partition also inherits its disk's state: a whole-disk md member with
 	// metadata at the end, or a disk held by multipath, still shows its
 	// partitions, which have no holder and no label of their own. Sibling

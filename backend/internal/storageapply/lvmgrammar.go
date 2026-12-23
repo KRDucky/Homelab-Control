@@ -115,8 +115,16 @@ func vgNamesArgv() []string {
 	return []string{"lvm", "vgs", "--reportformat", "json", "-o", "vg_name"}
 }
 
+// pvsDiscoveryArgv lists PVs as LVM finds them by itself (the devices file
+// when the host uses one), not through --devices.
+func pvsDiscoveryArgv() []string {
+	return []string{"lvm", "pvs", "--reportformat", "json", "--units", "b", "--nosuffix", "-o", "pv_name,vg_name,pv_pe_count,pv_uuid"}
+}
+
+// lvsArgv lists every LV of the group, hidden ones too (-a): the RAID images
+// and, for a cached volume, its RAID origin and cache volume.
 func lvsArgv(all []string, vg string) []string {
-	return []string{"lvm", "lvs", "--devices", lvmDevices(all), "--reportformat", "json", "--units", "b", "--nosuffix", "-o", "lv_name,segtype,lv_size,lv_uuid,cache_mode", "--", vg}
+	return []string{"lvm", "lvs", "--devices", lvmDevices(all), "-a", "--reportformat", "json", "--units", "b", "--nosuffix", "-o", "lv_name,segtype,lv_size,lv_uuid,cache_mode,devices", "--", vg}
 }
 
 func devicesFileArgv() []string {
@@ -180,6 +188,10 @@ func validLVMArgv(a []string) bool {
 		return slices.Equal(a, vgNamesArgv())
 	case "lvmconfig":
 		return slices.Equal(a, devicesFileArgv())
+	case "pvs":
+		if slices.Equal(a, pvsDiscoveryArgv()) {
+			return true
+		}
 	case "lvmdevices":
 		return len(a) == 4 && a[2] == "--adddev" && ValidWholeDiskByID(a[3])
 	}
@@ -202,7 +214,7 @@ func validLVMArgv(a []string) bool {
 	case "pvs":
 		return slices.Equal(a, pvsArgv(all))
 	case "lvs":
-		return len(a) == 13 && ValidLVMName(a[12]) && slices.Equal(a, lvsArgv(all, a[12]))
+		return len(a) == 14 && ValidLVMName(a[13]) && slices.Equal(a, lvsArgv(all, a[13]))
 	case "lvconvert":
 		if len(rest) != 9 {
 			return false

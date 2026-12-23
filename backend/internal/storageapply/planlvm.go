@@ -28,9 +28,11 @@ var (
 )
 
 // LVMBudget is the longest apply: seven write commands (two of them
-// lvcreate/lvconvert), three reads, and a devices-file entry per disk.
+// lvcreate/lvconvert), five reads (lvmconfig, pvs for the data disks and
+// for the cache, pvs as the host finds them, lvs), and a devices-file entry
+// per disk.
 func LVMBudget() time.Duration {
-	return 5*LVMStepTimeout + 2*LVMCreateTimeout + (3+MaxLVMDisks+1)*LVMReadTimeout
+	return 5*LVMStepTimeout + 2*LVMCreateTimeout + (5+MaxLVMDisks+1)*LVMReadTimeout
 }
 
 // StepLog records each command before it runs. The helper binary sends it to
@@ -108,6 +110,9 @@ func vetLVMDisk(host Host, kind string, d Device) (lvmDisk, storagecap.DeviceRef
 	if len(fact.Related) != 0 {
 		return lvmDisk{}, ref, refuse(CodePolicy, d.ByID+" has partitions; volume groups are built on whole blank disks")
 	}
+	if fact.Signature != "" {
+		return lvmDisk{}, ref, refuse(CodePolicy, d.ByID+" holds "+fact.Signature+"; volume groups are built on blank disks. Erase it first")
+	}
 	_, size, err := host.Geometry(fact.Rdev)
 	if err != nil {
 		return lvmDisk{}, ref, err
@@ -150,9 +155,13 @@ func reviewLVM(host Host, req Request) (plan, error) {
 	if l.Writeback {
 		p.lvm.mode = "writeback"
 	}
-	fields := []string{req.Kind, l.VG, l.LV, l.Profile, p.lvm.mode}
+	// The digest names how many disks hold data, whether there is a cache,
+	// and each disk's role, so a token cannot move a data disk to the cache
+	// or the other way round.
+	fields := []string{req.Kind, l.VG, l.LV, l.Profile, p.lvm.mode,
+		"data=" + strconv.Itoa(len(l.Disks)), "cache=" + strconv.FormatBool(l.Cache != nil)}
 	keys, rdevs := map[string]bool{}, map[string]bool{}
-	add := func(d Device) (lvmDisk, error) {
+	add := func(d Device, role string) (lvmDisk, error) {
 		disk, ref, err := vetLVMDisk(host, req.Kind, d)
 		if err != nil {
 			return disk, err
@@ -163,12 +172,12 @@ func reviewLVM(host Host, req Request) (plan, error) {
 		}
 		keys[key], rdevs[disk.rdev] = true, true
 		p.lvm.all = append(p.lvm.all, disk.byID)
-		fields = append(fields, string(ref.Kind), ref.Value, disk.byID, disk.rdev, strconv.FormatUint(disk.pe, 10))
+		fields = append(fields, role, string(ref.Kind), ref.Value, disk.byID, disk.rdev, strconv.FormatUint(disk.pe, 10))
 		return disk, nil
 	}
 	pvs := make([]capacity.LVMPV, 0, len(l.Disks))
 	for _, d := range l.Disks {
-		disk, err := add(d)
+		disk, err := add(d, "data")
 		if err != nil {
 			return plan{}, err
 		}
@@ -176,7 +185,7 @@ func reviewLVM(host Host, req Request) (plan, error) {
 		pvs = append(pvs, capacity.LVMPV{ID: strconv.Itoa(len(pvs)), FreeBytes: disk.pe * LVMExtent})
 	}
 	if l.Cache != nil {
-		disk, err := add(*l.Cache)
+		disk, err := add(*l.Cache, "cache")
 		if err != nil {
 			return plan{}, err
 		}
@@ -250,6 +259,7 @@ type lvRow struct {
 	Size      string `json:"lv_size"`
 	UUID      string `json:"lv_uuid"`
 	CacheMode string `json:"cache_mode"`
+	Devices   string `json:"devices"`
 }
 
 func lvmReport[T any](out []byte, key string) ([]T, error) {
@@ -264,8 +274,14 @@ func lvmReport[T any](out []byte, key string) ([]T, error) {
 
 // checkPVs reads the new PVs back: each must be in the group with the
 // extent count the plan was computed from.
-func checkPVs(host Host, l *lvmPlan) error {
-	exit, out, err := lvmRun(host, pvsArgv(l.all), LVMReadTimeout)
+// checkPVs reads the PVs (through --devices, or as LVM finds them by itself
+// with discovery) and requires each disk in the group with its extents.
+func checkPVs(host Host, l *lvmPlan, disks []lvmDisk, discovery bool) error {
+	argv := pvsArgv(l.all)
+	if discovery {
+		argv = pvsDiscoveryArgv()
+	}
+	exit, out, err := lvmRun(host, argv, LVMReadTimeout)
 	if err != nil || exit != 0 {
 		return errors.New("lvm pvs could not read the new physical volumes")
 	}
@@ -273,7 +289,7 @@ func checkPVs(host Host, l *lvmPlan) error {
 	if err != nil {
 		return err
 	}
-	for _, d := range l.disks {
+	for _, d := range disks {
 		ok := false
 		for _, r := range rows {
 			if r.VG == l.vg && r.PE == strconv.FormatUint(d.pe, 10) && samePV(host, r.Name, d.rdev) {
@@ -288,7 +304,9 @@ func checkPVs(host Host, l *lvmPlan) error {
 }
 
 // samePV matches a pvs name (a kernel or by-id path) to a reviewed device number.
-func samePV(host Host, name, rdev string) bool {
+func samePV(_ Host, name, rdev string) bool { return samePVPath(name, rdev) }
+
+func samePVPath(name, rdev string) bool {
 	if !strings.HasPrefix(name, "/dev/") || strings.Contains(name, "..") {
 		return false
 	}
@@ -305,27 +323,83 @@ func checkLV(host Host, l *lvmPlan) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	want := strconv.FormatUint(l.extents*LVMExtent, 10)
+	byName := map[string]lvRow{}
 	for _, r := range rows {
-		if r.Name != l.lv {
-			continue
-		}
-		seg := l.profile
-		if l.cache != nil {
-			seg = "cache"
-		}
-		switch {
-		case r.Segtype != seg:
-			return "", fmt.Errorf("%s is %s, not %s", l.lv, r.Segtype, seg)
-		case r.Size != want:
-			return "", fmt.Errorf("%s is %s bytes, not %s", l.lv, r.Size, want)
-		case l.cache != nil && r.CacheMode != l.mode:
-			return "", fmt.Errorf("%s caches in %s mode, not %s", l.lv, r.CacheMode, l.mode)
-		}
-		return r.UUID, nil
+		byName[strings.Trim(r.Name, "[]")] = r // lvs -a brackets hidden LVs
 	}
-	return "", fmt.Errorf("%s was not found in %s", l.lv, l.vg)
+	want := strconv.FormatUint(l.extents*LVMExtent, 10)
+	top, ok := byName[l.lv]
+	if !ok {
+		return "", fmt.Errorf("%s was not found in %s", l.lv, l.vg)
+	}
+	raid := l.lv
+	if l.cache != nil {
+		// A cached volume is a cache LV over the RAID LV, renamed <lv>_corig,
+		// with the SSD volume renamed <lv>_ssd_cvol.
+		raid = l.lv + "_corig"
+		cvol, ok := byName[l.lv+"_ssd_cvol"]
+		switch {
+		case top.Segtype != "cache":
+			return "", fmt.Errorf("%s is %s, not cache", l.lv, top.Segtype)
+		case top.Size != want:
+			return "", fmt.Errorf("%s is %s bytes, not %s", l.lv, top.Size, want)
+		case top.CacheMode != l.mode:
+			return "", fmt.Errorf("%s caches in %s mode, not %s", l.lv, top.CacheMode, l.mode)
+		case top.Devices != raid+"(0)":
+			return "", fmt.Errorf("%s does not cache %s", l.lv, raid)
+		case !ok || !onDisk(cvol.Devices, l.cache.rdev):
+			return "", fmt.Errorf("the cache of %s is not on the reviewed SSD", l.lv)
+		}
+	}
+	r, ok := byName[raid]
+	switch {
+	case !ok:
+		return "", fmt.Errorf("the RAID volume %s was not found in %s", raid, l.vg)
+	case r.Segtype != l.profile:
+		return "", fmt.Errorf("%s is %s, not %s", raid, r.Segtype, l.profile)
+	case r.Size != want:
+		return "", fmt.Errorf("%s is %s bytes, not %s", raid, r.Size, want)
+	}
+	// One image per reviewed data disk, each on its own disk.
+	used := map[string]bool{}
+	for i := 0; ; i++ {
+		img, ok := byName[raid+"_rimage_"+strconv.Itoa(i)]
+		if !ok {
+			break
+		}
+		found := false
+		for _, d := range l.disks {
+			if !used[d.rdev] && onDisk(img.Devices, d.rdev) {
+				used[d.rdev], found = true, true
+				break
+			}
+		}
+		if !found {
+			return "", fmt.Errorf("image %d of %s is not on a reviewed data disk of its own (%s)", i, raid, img.Devices)
+		}
+	}
+	if len(used) != len(l.disks) {
+		return "", fmt.Errorf("%s has %d images on the reviewed disks, not %d", raid, len(used), len(l.disks))
+	}
+	return top.UUID, nil
 }
+
+// onDisk reports whether every segment of an lvs devices value
+// ("/dev/vdb(1)", comma-separated when split) lies on the device rdev.
+func onDisk(devices, rdev string) bool {
+	if devices == "" {
+		return false
+	}
+	for _, seg := range strings.Split(devices, ",") {
+		name, _, ok := strings.Cut(seg, "(")
+		if !ok || !strings.HasSuffix(seg, ")") || !samePVPath(name, rdev) {
+			return false
+		}
+	}
+	return true
+}
+
+var errRelinked = errors.New("relinked")
 
 func applyLVM(ctx context.Context, host Host, req Request, p plan) Result {
 	l := p.lvm
@@ -362,7 +436,21 @@ func applyLVM(ctx context.Context, host Host, req Request, p plan) Result {
 		return refused(refuse(CodeConflict, "a disk changed while the disks were being pinned; nothing was written"))
 	}
 	done := []string{}
+	// LVM opens each disk by its by-id path, not through the pin. Before
+	// every command each path must still lead to the device held pinned; a
+	// relinked path stops the run before LVM can reach another disk.
+	stillPinned := func() error {
+		for _, d := range disks {
+			if r, ok, err := rdevOf(d.byID); err != nil || !ok || r != d.rdev {
+				return fmt.Errorf("%w: %s", errRelinked, d.byID)
+			}
+		}
+		return nil
+	}
 	run := func(argv []string, timeout time.Duration) error {
+		if err := stillPinned(); err != nil {
+			return err
+		}
 		StepLog(strings.Join(argv, " "))
 		exit, _, err := host.Run(ctx, argv, nil, timeout, nil)
 		switch {
@@ -377,6 +465,13 @@ func applyLVM(ctx context.Context, host Host, req Request, p plan) Result {
 		return nil
 	}
 	stop := func(err error) Result {
+		if errors.Is(err, errRelinked) {
+			msg := strings.TrimPrefix(err.Error(), errRelinked.Error()+": ") + " no longer leads to the pinned disk, so the next LVM command was not run"
+			if len(done) == 0 {
+				return finish(OutcomeFailed, msg+"; nothing was written.")
+			}
+			return finish(OutcomeUncertain, msg+". Commands that exited 0 before it: "+strings.Join(done, ", ")+". The volume group may be incomplete. Nothing further was run.")
+		}
 		if len(done) == 0 {
 			return finish(OutcomeUncertain, err.Error()+". It may have written LVM metadata to some disks. Nothing further was run.")
 		}
@@ -390,15 +485,50 @@ func applyLVM(ctx context.Context, host Host, req Request, p plan) Result {
 			return stop(err)
 		}
 	}
-	if err := checkPVs(host, l); err != nil {
+	if err := checkPVs(host, l, l.disks, false); err != nil {
 		return stop(fmt.Errorf("the new volume group does not read back as reviewed (%v); no logical volume was created", err))
 	}
-	if err := addToDevicesFile(host, run, l); err != nil {
+	devicesFile, err := usesDevicesFile(host)
+	if err != nil {
 		return stop(err)
 	}
-	for i := 2; i < len(steps); i++ {
-		if err := run(steps[i], timeouts[i]); err != nil {
-			return stop(err)
+	// Each disk enters the devices file only once it reads back as the PV
+	// reviewed: the data disks now, the SSD after its own pvcreate/vgextend.
+	if devicesFile {
+		for _, d := range l.disks {
+			if err := run(addDevArgv(d.byID), LVMReadTimeout); err != nil {
+				return stop(err)
+			}
+		}
+	}
+	if err := run(steps[2], timeouts[2]); err != nil {
+		return stop(err)
+	}
+	if l.cache != nil {
+		for i := 3; i < 5; i++ {
+			if err := run(steps[i], timeouts[i]); err != nil {
+				return stop(err)
+			}
+		}
+		if err := checkPVs(host, l, []lvmDisk{*l.cache}, false); err != nil {
+			return stop(fmt.Errorf("the SSD does not read back as reviewed (%v); no cache was created", err))
+		}
+		if devicesFile {
+			if err := run(addDevArgv(l.cache.byID), LVMReadTimeout); err != nil {
+				return stop(err)
+			}
+		}
+		for i := 5; i < len(steps); i++ {
+			if err := run(steps[i], timeouts[i]); err != nil {
+				return stop(err)
+			}
+		}
+	}
+	// The commands ran with --devices. With a devices file the group must
+	// also be found the way the host finds it at boot.
+	if devicesFile {
+		if err := checkPVs(host, l, disks, true); err != nil {
+			return stop(fmt.Errorf("the volume group is not found through the host's devices file (%v), so it may not be activated at boot", err))
 		}
 	}
 	uuid, err := checkLV(host, l)
@@ -419,26 +549,15 @@ func applyLVM(ctx context.Context, host Host, req Request, p plan) Result {
 	return finish(OutcomeSucceeded, msg+" The initial RAID sync runs in the background; redundancy is complete when it finishes.")
 }
 
-// addToDevicesFile adds the new PVs to LVM's devices file when the host uses
-// one, so the group is seen and activated at boot (the commands ran with
-// --devices, which does not update the file).
-func addToDevicesFile(host Host, run func([]string, time.Duration) error, l *lvmPlan) error {
+// usesDevicesFile reports whether the host uses LVM's devices file. The
+// commands run with --devices, which does not update the file, so the new
+// PVs are added to it for the group to be seen and activated at boot.
+func usesDevicesFile(host Host) (bool, error) {
 	exit, out, err := lvmRun(host, devicesFileArgv(), LVMReadTimeout)
 	if err != nil || exit != 0 {
-		return errors.New("lvm lvmconfig could not report whether a devices file is used; no logical volume was created")
+		return false, errors.New("lvm lvmconfig could not report whether a devices file is used; no logical volume was created")
 	}
-	if strings.TrimSpace(string(out)) != "use_devicesfile=1" {
-		return nil
-	}
-	for _, d := range l.disks {
-		if err := run(addDevArgv(d.byID), LVMReadTimeout); err != nil {
-			return err
-		}
-	}
-	if l.cache != nil {
-		return run(addDevArgv(l.cache.byID), LVMReadTimeout)
-	}
-	return nil
+	return strings.TrimSpace(string(out)) == "use_devicesfile=1", nil
 }
 
 // stillOurs checks after the write that the disk is the reviewed one: the
