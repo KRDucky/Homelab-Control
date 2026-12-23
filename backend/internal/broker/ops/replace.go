@@ -226,18 +226,16 @@ func classifyReplace(opID string, res replaceexec.Result, callErr error) Replace
 	case res.Refused != "":
 		out.Outcome = OutcomeUncertain
 		out.Message = fmt.Sprintf("%d command(s) ran, then the helper refused the rest: %s.", ran, res.Refused)
-	case failed && ran == 1 && res.Steps[0].ExitCode < 0:
-		// -1: the command timed out, was killed or could not be started; it
-		// may have changed the pool or array before it stopped.
-		out.Outcome = OutcomeUncertain
-		out.Message = fmt.Sprintf("%s did not finish. It may have changed the pool or array. It was not retried.", strings.Join(res.Steps[0].Argv[:2], " "))
-	case failed && ran == 1:
-		out.Outcome = OutcomeFailed
-		out.Message = fmt.Sprintf("%s exited with status %d; nothing else was run.", strings.Join(res.Steps[0].Argv[:2], " "), res.Steps[0].ExitCode)
 	case failed:
+		// A command that started may have changed the pool or array before
+		// it failed, so no failure after the start is reported as clean.
 		out.Outcome = OutcomeUncertain
 		last := res.Steps[ran-1]
-		out.Message = fmt.Sprintf("%d of the commands ran; %s exited with status %d and the rest were not run.", ran-1, strings.Join(last.Argv[:2], " "), last.ExitCode)
+		how := fmt.Sprintf("exited with status %d", last.ExitCode)
+		if last.ExitCode < 0 {
+			how = "did not finish"
+		}
+		out.Message = fmt.Sprintf("%s %s; it may have changed the pool or array. %d command(s) before it succeeded; the rest were not run, and nothing was retried.", strings.Join(last.Argv[:2], " "), how, ran-1)
 	default:
 		out.Outcome = OutcomeSucceeded
 		out.Message = "The replacement started. The rebuild runs in the background; follow it on the pool or array page."

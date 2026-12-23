@@ -216,6 +216,21 @@ func labelOf(d *Disk) string {
 	return "a disk without a persistent identity"
 }
 
+// explicitWWN returns the canonical designator of a "wwn:naa.X" or
+// "wwn:eui.X" identity, and false for any other identity or a bare-hex WWN,
+// whose designator type the spelling does not say.
+func explicitWWN(id string) (string, bool) {
+	tier, value, ok := strings.Cut(id, ":")
+	if !ok || storagecap.IdentityKind(tier) != storagecap.IdentityWWN {
+		return "", false
+	}
+	v := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(v, "naa.") && !strings.HasPrefix(v, "eui.") {
+		return "", false
+	}
+	return storagecap.CanonicalIdentity(storagecap.IdentityWWN, v, false)
+}
+
 // persistKey parses "tier:value" for an assignable tier (wwn, nvme-uuid,
 // serial) and returns its storagecap comparison key, so every accepted
 // spelling of one disk compares equal. A WWN compares by its digits, so
@@ -340,6 +355,13 @@ func (p *planner) resolveNew(name string) (string, bool) {
 		n := &p.graph.Nodes[i]
 		if k, _ := persistKey(n.PersistentID); k != key || n.Kind != storageinfo.KindBlock {
 			continue
+		}
+		// A name that spells its designator (naa. or eui.) names only a
+		// disk with that designator; the digits alone are not enough.
+		if want, ok := explicitWWN(name); ok {
+			if got, _ := explicitWWN(n.PersistentID); got != want {
+				continue
+			}
 		}
 		// The key compares a WWN by its hex digits, so naa.X and eui.X meet
 		// here. Two disks that match cannot be told apart: refuse.

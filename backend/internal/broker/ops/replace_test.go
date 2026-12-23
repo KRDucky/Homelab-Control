@@ -137,8 +137,8 @@ func TestReplaceOutcomes(t *testing.T) {
 		text string
 	}{
 		"refused":       {fakeReplace{refuse: "the typed serial is not the new disk's label serial"}, OutcomeFailed, "Nothing was run"},
-		"first fails":   {fakeReplace{steps: []replaceexec.StepResult{bad}}, OutcomeFailed, "nothing else was run"},
-		"second fails":  {fakeReplace{steps: []replaceexec.StepResult{ok, bad}}, OutcomeUncertain, "1 of the commands ran"},
+		"first fails":   {fakeReplace{steps: []replaceexec.StepResult{bad}}, OutcomeUncertain, "0 command(s) before it succeeded"},
+		"second fails":  {fakeReplace{steps: []replaceexec.StepResult{ok, bad}}, OutcomeUncertain, "1 command(s) before it succeeded"},
 		"helper silent": {fakeReplace{callErr: errors.New("eof")}, OutcomeUncertain, "may have run"},
 		"all ran":       {fakeReplace{steps: []replaceexec.StepResult{ok}}, OutcomeSucceeded, "rebuild runs in the background"},
 	} {
@@ -168,7 +168,7 @@ func TestReplaceHelperDownIsUnavailable(t *testing.T) {
 
 // Codex review of #232, finding 6: a first command that did not finish
 // (exit -1: timed out, killed, or not started) may have changed the pool, so
-// the outcome is uncertain. A command that exited with a status still fails.
+// the outcome is uncertain, as is one that exited non-zero.
 func TestReplaceFirstCommandThatDidNotFinishIsUncertain(t *testing.T) {
 	step := func(code int) replaceexec.Result {
 		return replaceexec.Result{Steps: []replaceexec.StepResult{{Argv: []string{"zpool", "replace", "tank", "vdb", "/dev/disk/by-id/virtio-NEW"}, ExitCode: code}}}
@@ -176,7 +176,9 @@ func TestReplaceFirstCommandThatDidNotFinishIsUncertain(t *testing.T) {
 	if out := classifyReplace("op", step(-1), nil); out.Outcome != OutcomeUncertain || len(out.Recovery) == 0 || !strings.Contains(out.Message, "did not finish") {
 		t.Fatalf("unfinished: %+v", out)
 	}
-	if out := classifyReplace("op", step(1), nil); out.Outcome != OutcomeFailed {
+	// Codex second pass: a started command that exits non-zero may have
+	// changed metadata first; it is uncertain too.
+	if out := classifyReplace("op", step(1), nil); out.Outcome != OutcomeUncertain || len(out.Recovery) == 0 || !strings.Contains(out.Message, "exited with status 1") {
 		t.Fatalf("exit 1: %+v", out)
 	}
 }

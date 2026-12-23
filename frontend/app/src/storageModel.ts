@@ -291,26 +291,44 @@ export function nvmeName(node: StorageNode, hardware?: StorageHardware): string 
   return parts.length ? parts.join(' · ') : undefined;
 }
 
+/** Whether node is an NVMe namespace: by its kernel name, a controller serial
+ * (ambiguous or not) or a hardware link to an NVMe controller. */
+export function isNVMeNamespace(node: StorageNode, hardware?: StorageHardware): boolean {
+  if (/^nvme\d+n\d+$/.test(node.name)) return true;
+  if ((node.identifiers ?? []).some((i) => i.kind === 'controller-serial')) return true;
+  const link = hardware?.links.find((l) => l.node === node.id);
+  return !!hardware?.controllers.some((c) => c.id === link?.controller_id && c.kind === 'nvme');
+}
+
+export type RemovalCheck =
+  { state: 'clear' } | { state: 'incomplete' } | { state: 'siblings'; siblings: StorageNode[] };
+
 /**
- * The other disks that report the same NVMe controller serial as node, when
- * node is known to a person by that controller serial: namespaces of one
- * physical drive. Pulling the drive disconnects all of them. Undefined when
- * node is not named by a controller serial (its own serial, or none).
+ * Whether pulling node's physical drive takes nothing else with it. Pulling an
+ * NVMe drive disconnects every namespace of its controller, so for an NVMe
+ * namespace the inventory must be complete and show no other namespace that
+ * shares its controller: by kernel controller name, by any controller serial
+ * (ambiguous included) or by hardware link. This does not depend on which
+ * identifier is shown as the label.
  */
-export function controllerSiblings(inv: StorageInventory, node: StorageNode): StorageNode[] | undefined {
-  const id = labelIdentifier(node);
-  if (id?.kind !== 'controller-serial') return undefined;
-  return inv.graph.nodes.filter(
+export function removalCheck(inv: StorageInventory, node: StorageNode): RemovalCheck {
+  const hardware = inv.graph.hardware;
+  if (!isNVMeNamespace(node, hardware)) return { state: 'clear' };
+  if (inv.graph.status !== 'ok') return { state: 'incomplete' };
+  const ctlName = /^(nvme\d+)n\d+$/.exec(node.name)?.[1];
+  const serials = new Set(
+    (node.identifiers ?? []).filter((i) => i.kind === 'controller-serial' && i.value).map((i) => i.value),
+  );
+  const ctlID = hardware?.links.find((l) => l.node === node.id)?.controller_id;
+  const siblings = inv.graph.nodes.filter(
     (n) =>
       n.id !== node.id &&
       n.kind === node.kind &&
-      (n.identifiers ?? []).some((i) => i.kind === 'controller-serial' && i.value === id.value),
+      ((ctlName !== undefined && new RegExp(`^${ctlName}n\\d+$`).test(n.name)) ||
+        (n.identifiers ?? []).some((i) => i.kind === 'controller-serial' && serials.has(i.value)) ||
+        (ctlID !== undefined && hardware?.links.some((l) => l.node === n.id && l.controller_id === ctlID))),
   );
-}
-
-/** Whether a person knows node by a controller serial that namespaces may share. */
-export function labelSerialIsShared(node: StorageNode): boolean {
-  return labelIdentifier(node)?.kind === 'controller-serial';
+  return siblings.length ? { state: 'siblings', siblings } : { state: 'clear' };
 }
 
 /** Display choice only: persistent associations never depend on this label. */
