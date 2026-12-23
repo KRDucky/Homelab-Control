@@ -242,8 +242,8 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 	// The device number alone does not tie the result to the reviewed disk: a
 	// replaced disk can take the same number. The disk must still report the
 	// reviewed identity, and no other disk may report it.
+	reports := slices.Contains(after.Identities, p.key)
 	_, shared := after.Shared[p.key]
-	ours := same && slices.Contains(after.Identities, p.key) && !shared
 	switch {
 	case errors.Is(runErr, ErrTimeout):
 		return OutcomeUncertain, p.tool + " did not finish within " + p.timeout.String() + ". The result is not verified. It was not retried."
@@ -253,10 +253,14 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 		return OutcomeUncertain, p.tool + " exited 0, but the device identity could not be read back, so the result is not verified."
 	case !same:
 		return OutcomeUncertain, p.tool + " failed and the device identity could not be read back, so the result is not verified."
-	case !ours && exit == 0:
+	case !reports && exit == 0:
 		return OutcomeUncertain, p.tool + " exited 0, but the disk no longer reports the reviewed identity as its own, so the result is not verified."
-	case !ours:
+	case !reports:
 		return OutcomeUncertain, p.tool + " failed and the disk no longer reports the reviewed identity as its own, so the result is not verified."
+	case shared && exit == 0:
+		return OutcomeUncertain, p.tool + " exited 0, but another disk also reports the reviewed identity, so the result cannot be tied to one disk and is not verified."
+	case shared:
+		return OutcomeUncertain, p.tool + " failed, and another disk also reports the reviewed identity, so the result cannot be tied to one disk and is not verified."
 	case exit != 0:
 		return OutcomeUncertain, fmt.Sprintf("%s exited with status %d. The disk may already have been written. Nothing further was run.", p.tool, exit)
 	case p.tool == "mkfs.ext4":
