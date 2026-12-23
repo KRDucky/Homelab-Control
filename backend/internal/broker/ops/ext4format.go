@@ -60,7 +60,7 @@ var (
 	ext4WWNValueRE  = regexp.MustCompile(`^(?:naa\.[0-9a-fA-F]{16}|0x[0-9a-fA-F]{16}|0x[0-9a-fA-F]{32}|[0-9a-fA-F]{16}|[0-9a-fA-F]{32})$`)
 	ext4UUIDValueRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	ext4SerialRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$`)
-	ext4PartSuffix  = regexp.MustCompile(`^-part[0-9]{1,3}$`)
+	ext4PartSuffix  = regexp.MustCompile(`^-part[1-9][0-9]{0,2}$`) // storageapply.PartSuffix
 )
 
 func ext4FormatAuditArgs(raw json.RawMessage) string {

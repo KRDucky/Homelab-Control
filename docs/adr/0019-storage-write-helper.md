@@ -215,3 +215,19 @@ the Proposed text. Against the S1 implementation:
 | C-3-5 locks | The host write lock belongs to the helper process and survives a broker restart while a write runs. sfdisk and mkfs finish when they exit; no kernel work continues. Persisted locks across helper exit, and a whole-journal recovery scan, are required for long-running kinds (section 7) and come with them. |
 | C-3-6 partial failure | Each S1 kind is one command plus a read-only read-back. Any failure is `uncertain`, never retried, never undone. Kinds with more than one command journal each command before it runs (S2 requirement). |
 
+
+### Independent review of S2 part 1, round 2 (Codex, 2026-12-23)
+
+- **Exit 0 is tied to the reviewed disk.** After the write the disk must still report the reviewed
+  identity itself, no other disk may report it, and a partition must keep its reviewed start and size.
+  Any difference with the same device number is `uncertain` (the same rule #239 adds to the pin branch).
+- **One partition grammar.** A by-id path ends in `-part` and 1-999 without a leading zero, or in no
+  partition suffix at all. `-part0` and `-part01` are refused by the grammar, by the helper's name check
+  (before a name could be read as a whole disk) and by the frontend, which offers no such name.
+- **A write's result is known or the disk is gated.** The page accepts an apply answer only when it is a
+  complete outcome (`succeeded`, `failed` or `uncertain` with a message). A cut-off, empty or unknown
+  answer, a lost answer, any server error after the request left, and an explicit `uncertain` all set
+  one per-disk gate: no new review of that disk, by either form, until the person says they have
+  checked it. The gate is kept in the tab's session storage (the message only), so editing the
+  proposal, selecting another disk and coming back, or reloading, keeps it. The banner says whether
+  the storage view has been read again, is being read, or failed to be read.

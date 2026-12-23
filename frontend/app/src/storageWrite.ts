@@ -7,12 +7,15 @@
 // the identity (ext4IdentityAgrees). The server checks everything again; this
 // only decides whether the page offers the write and what it sends.
 
-import { ApiError, type StorageWriteTarget } from './api';
+import { ApiError, type StorageWriteOutcome, type StorageWriteTarget } from './api';
 import type { StorageEdge, StorageInventory, StorageNode } from './storageModel';
 
 const BY_ID = '/dev/disk/by-id/';
 const NAME =
-  /^(wwn-0x[0-9a-fA-F]{16}|wwn-0x[0-9a-fA-F]{32}|nvme-eui\.[0-9a-fA-F]{16}|nvme-uuid\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|ata-[A-Za-z0-9._-]+|scsi-[A-Za-z0-9._-]+|virtio-[A-Za-z0-9._-]+)(-part[0-9]{1,3})?$/;
+  /^(wwn-0x[0-9a-fA-F]{16}|wwn-0x[0-9a-fA-F]{32}|nvme-eui\.[0-9a-fA-F]{16}|nvme-uuid\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|ata-[A-Za-z0-9._-]+|scsi-[A-Za-z0-9._-]+|virtio-[A-Za-z0-9._-]+)(-part[1-9][0-9]{0,2})?$/;
+/** Any -part<digits> ending; only the canonical one (1-999, no leading zero) is a partition. */
+const ANY_PART = /-part[0-9]+$/;
+const PART = /-part[1-9][0-9]{0,2}$/;
 const SERIAL = /^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/;
 /** Preferred order when a disk has several usable names. */
 const ORDER = ['wwn-0x', 'nvme-uuid.', 'nvme-eui.', 'ata-', 'scsi-', 'virtio-'];
@@ -29,7 +32,7 @@ function serialOf(disk: StorageNode): string | undefined {
 
 /** The identity a by-id name carries, or null when it names none the server accepts. */
 function identityOf(name: string, serial: string | undefined): Omit<StorageWriteTarget, 'by_id'> | null {
-  const base = name.replace(/-part[0-9]{1,3}$/, '');
+  const base = name.replace(PART, '');
   if (base.startsWith('wwn-0x')) return { identity_kind: 'wwn', identity_value: base.slice(4).toLowerCase() };
   if (base.startsWith('nvme-eui.'))
     return { identity_kind: 'wwn', identity_value: base.slice(9).toLowerCase() };
@@ -62,7 +65,7 @@ export function writeTarget(node: StorageNode, disk: StorageNode | undefined): W
   const names = (node.identifiers ?? [])
     .filter((i) => i.kind === 'by-id' && !i.ambiguous)
     .map((i) => i.value.replace(/^\/dev\/disk\/by-id\//, ''))
-    .filter((name) => NAME.test(name) && (node === disk) === !/-part[0-9]{1,3}$/.test(name));
+    .filter((name) => NAME.test(name) && (node === disk ? !ANY_PART.test(name) : PART.test(name)));
   if (names.length === 0) {
     return {
       refused:
@@ -141,4 +144,52 @@ export function observedSerial(disk: StorageNode): string | undefined {
   const serials = (disk.identifiers ?? []).filter((i) => i.kind === 'serial');
   if (serials.length !== 1 || serials[0]?.ambiguous || !serials[0]?.value) return undefined;
   return serials[0].value;
+}
+
+const OUTCOMES = new Set(['succeeded', 'failed', 'uncertain']);
+
+/**
+ * The apply answer, or null when it is not a complete outcome (a truncated or empty body,
+ * an unknown outcome word). A null answer after the request was sent is uncertain: the
+ * write may have run.
+ */
+export function checkedOutcome(x: unknown): StorageWriteOutcome | null {
+  if (typeof x !== 'object' || x === null) return null;
+  const o = x as Record<string, unknown>;
+  if (typeof o.outcome !== 'string' || !OUTCOMES.has(o.outcome) || typeof o.message !== 'string') return null;
+  if (
+    o.recovery !== undefined &&
+    !(Array.isArray(o.recovery) && o.recovery.every((r) => typeof r === 'string'))
+  )
+    return null;
+  return x as StorageWriteOutcome;
+}
+
+const GATE = 'hc.storage.uncertain.';
+const gateMemory = new Map<string, string>();
+
+/**
+ * A write to this disk whose result is not known (uncertain, or the answer was lost). No
+ * new review of the disk is offered until the person says they have checked it. Kept per
+ * disk in this tab's session storage, so it survives the form being redrawn, another disk
+ * being selected and a reload. It holds the message only, never anything typed.
+ */
+export function uncertainWrite(disk: string): string | null {
+  try {
+    return window.sessionStorage.getItem(GATE + disk);
+  } catch {
+    return gateMemory.get(disk) ?? null;
+  }
+}
+
+export function setUncertainWrite(disk: string, message: string | null): void {
+  try {
+    if (message === null) window.sessionStorage.removeItem(GATE + disk);
+    else window.sessionStorage.setItem(GATE + disk, message);
+    return;
+  } catch {
+    // Session storage unavailable: keep the gate for the life of this page.
+  }
+  if (message === null) gateMemory.delete(disk);
+  else gateMemory.set(disk, message);
 }

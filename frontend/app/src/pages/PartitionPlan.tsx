@@ -45,7 +45,7 @@ type PartitionPlanProps = {
   /** The session has storage.partition: offer to write a layout that passed the dry run. */
   canPartition?: boolean;
   /** Called after a write returned an outcome. */
-  onWritten?: (() => void) | undefined;
+  onWritten?: (() => Promise<boolean> | undefined) | undefined;
 };
 
 export function PartitionPlan(props: PartitionPlanProps) {

@@ -89,7 +89,7 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 }
 
 // partSuffix is the partition number a by-id name ends in ("-part2").
-var partSuffix = regexp.MustCompile(`-part([1-9][0-9]{0,3})$`)
+var partSuffix = PartSuffix
 
 // inspectNode reads the facts of the block device name (device number rdev)
 // that byID resolved to. Split from Inspect so a sysfs fixture can drive it.
@@ -162,6 +162,9 @@ func (d Disks) inspectNode(byID, name, rdev string) (DeviceFact, error) {
 func (d Disks) matchesName(byID, name string, isPart bool) error {
 	m := partSuffix.FindStringSubmatch(byID)
 	switch {
+	case m == nil && anyPartSuffix.MatchString(byID):
+		// -part0 or -part01 is no name udev builds; never read it as a disk.
+		return refuse(CodeConflict, "the by-id path ends in a partition suffix udev does not build; nothing was written")
 	case m == nil && isPart:
 		return refuse(CodeConflict, "the by-id path names a whole disk but resolves to a partition; nothing was written")
 	case m == nil:

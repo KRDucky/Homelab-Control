@@ -64,6 +64,33 @@ describe('writeTarget', () => {
     });
   });
 
+  // Codex review of #243, finding 2: -part0 and -part01 are no names udev builds;
+  // neither a disk nor a partition is offered under one.
+  it('never offers a noncanonical partition suffix', () => {
+    const d = node({ identifiers: [serial('HCTESTA01'), byId('virtio-HCTESTA01-part01')] });
+    expect(writeTarget(d, d)).toHaveProperty('refused');
+    const z = node({ identifiers: [serial('HCTESTA01'), byId('virtio-HCTESTA01-part0')] });
+    expect(writeTarget(z, z)).toHaveProperty('refused');
+    const disk = node({ identifiers: [serial('HCTESTA01'), byId('virtio-HCTESTA01')] });
+    const p = node({
+      id: 'block:252:1',
+      kind: 'partition',
+      name: 'vda1',
+      identifiers: [byId('virtio-HCTESTA01-part01')],
+    });
+    expect(writeTarget(p, disk)).toHaveProperty('refused');
+    // Even when the serial itself ends that way, so the name would otherwise match it.
+    const odd = node({ identifiers: [serial('HCTESTA01-part01'), byId('virtio-HCTESTA01-part01')] });
+    expect(writeTarget(odd, odd)).toHaveProperty('refused');
+    const oddPart = node({
+      id: 'block:252:1',
+      kind: 'partition',
+      name: 'vda1',
+      identifiers: [byId('virtio-HCTESTA01-part01')],
+    });
+    expect(writeTarget(oddPart, odd)).toHaveProperty('refused');
+  });
+
   it('takes the -partN name from a partition and the identity from its disk', () => {
     const d = node({ identifiers: [serial('HCTESTA01'), byId('virtio-HCTESTA01')] });
     const p = node({

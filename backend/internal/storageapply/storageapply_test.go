@@ -147,6 +147,21 @@ func reviewThenApply(t *testing.T, h Host, req Request) Result {
 	return Apply(context.Background(), h, req)
 }
 
+// Codex review of #243, finding 2: only canonical partition suffixes are
+// valid by-id paths.
+func TestValidByIDPartitionSuffix(t *testing.T) {
+	for _, p := range []string{testByID + "-part1", testByID + "-part12", testByID + "-part999", "/dev/disk/by-id/virtio-HCTESTA01-part3"} {
+		if !ValidByID(p) {
+			t.Errorf("refused %s", p)
+		}
+	}
+	for _, p := range []string{testByID + "-part0", testByID + "-part01", testByID + "-part1000", "/dev/disk/by-id/virtio-HCTESTA01-part01", "/dev/disk/by-id/ata-DISK-part007"} {
+		if ValidByID(p) {
+			t.Errorf("accepted %s", p)
+		}
+	}
+}
+
 func TestValidArgv(t *testing.T) {
 	ok := [][]string{
 		{"sfdisk", "--wipe=always", "--wipe-partitions=always", "--", testByID},
@@ -706,6 +721,10 @@ func TestInspectRefusesAPartitionNameThatResolvesElsewhere(t *testing.T) {
 		{base + "-part1", "vda2", "8:2"}, // stale -part1 link to partition 2
 		{base + "-part1", "vda", "8:0"},  // partition name, whole disk
 		{base, "vda1", "8:1"},            // whole-disk name, partition
+		// Codex review of #243, finding 2: suffixes udev never builds.
+		{base + "-part01", "vda", "8:0"},
+		{base + "-part0", "vda", "8:0"},
+		{base + "-part01", "vda1", "8:1"},
 	} {
 		if _, err := d.inspectNode(c.byID, c.name, c.rdev); RefusalCode(err) != CodeConflict || !strings.Contains(err.Error(), "nothing was written") {
 			t.Errorf("%s -> %s: %v", c.byID, c.name, err)
@@ -733,5 +752,60 @@ func TestInspectReadsTheParentIdentityOfAPartition(t *testing.T) {
 	fact, err = Disks{Root: partitionTree(t, true)}.inspectNode(byID, "vda1", "8:1")
 	if err != nil || fact.Shared["serial:HCTESTA01"] != "vdb" {
 		t.Fatalf("clone not seen: %+v %v", fact, err)
+	}
+}
+
+// Codex review of #243 round 1, finding 1 (ported from #239): an exit 0
+// with the same device number is a success only while the disk reports the
+// reviewed identity itself, no other disk reports it, and a partition keeps
+// its reviewed start and size. Each discrepancy is uncertain.
+func TestExitZeroNeedsTheReviewedIdentity(t *testing.T) {
+	key := identityKey("wwn", testWWN)
+	for name, c := range map[string]struct {
+		req    Request
+		before DeviceFact
+		after  func(DeviceFact) DeviceFact
+	}{
+		"ext4, identity gone": {mkfsReq(), ready(), func(f DeviceFact) DeviceFact {
+			f.Identities = []string{identityKey("wwn", "naa.5000cca252c8d2ff")}
+			return f
+		}},
+		"ext4, identity none": {mkfsReq(), ready(), func(f DeviceFact) DeviceFact { f.Identities = nil; return f }},
+		"ext4, identity shared": {mkfsReq(), ready(), func(f DeviceFact) DeviceFact {
+			f.Shared = map[string]string{key: "/dev/sdz"}
+			return f
+		}},
+		"GPT, identity gone": {gptReq(), ready(), func(f DeviceFact) DeviceFact { f.Identities = nil; return f }},
+	} {
+		h := &FakeHost{}
+		h.Facts = func(n int) DeviceFact {
+			if n >= 3 { // review, the review under apply, then the read back
+				return c.after(c.before)
+			}
+			return c.before
+		}
+		if c.req.Kind == KindPartitionGPT {
+			h.ReadBack = func() (int, []byte, error) { return 0, nil, errors.New("not reached") }
+		}
+		out := reviewThenApply(t, h, c.req)
+		if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "reviewed identity") {
+			t.Errorf("%s: %+v", name, out)
+		}
+	}
+	// A partition that moved after the write, same number and identity.
+	part := ready()
+	part.Rdev, part.Extent = "254:1", "2048 4096"
+	h := &FakeHost{Facts: func(n int) DeviceFact {
+		if n >= 3 {
+			moved := part
+			moved.Extent = "4096 4096"
+			return moved
+		}
+		return part
+	}}
+	req := mkfsReq()
+	req.Device.ByID += "-part1"
+	if out := reviewThenApply(t, h, req); out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "partition moved") {
+		t.Errorf("partition moved: %+v", out)
 	}
 }

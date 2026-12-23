@@ -13,15 +13,28 @@ import {
   type StorageWritePlan,
 } from '../api';
 import type { StorageEdge, StorageNode } from '../storageModel';
-import { containingDisk, looksFormattable, observedSerial, writeTarget } from '../storageWrite';
+import {
+  checkedOutcome,
+  containingDisk,
+  looksFormattable,
+  observedSerial,
+  setUncertainWrite,
+  uncertainWrite,
+  writeTarget,
+} from '../storageWrite';
 import { explain } from '../useData';
 
 type Common = {
   csrf: string;
   onUnauthorized: () => void;
-  /** Called after the helper answered with an outcome; the page probes again. */
-  onWritten?: (() => void) | undefined;
+  /**
+   * Called after a write that may have changed the disk; the page probes again. A promise
+   * says whether the new probe arrived (true) or failed (false).
+   */
+  onWritten?: (() => Promise<boolean> | undefined) | undefined;
 };
+
+type Refresh = 'pending' | 'done' | 'failed' | 'unknown';
 
 /**
  * S2: review a storage write with the helper, then run it after the disk's label serial
@@ -29,6 +42,7 @@ type Common = {
  * before it writes anything.
  */
 function WriteReview({
+  gate,
   reviewLabel,
   runLabel,
   serial,
@@ -38,6 +52,8 @@ function WriteReview({
   onUnauthorized,
   onWritten,
 }: Common & {
+  /** The disk the write goes to: an uncertain result blocks new reviews of it. */
+  gate: string;
   reviewLabel: string;
   runLabel: string;
   /** What the person types to confirm: the serial on the disk label. */
@@ -50,10 +66,29 @@ function WriteReview({
   const [password, setPassword] = useState('');
   const [outcome, setOutcome] = useState<StorageWriteOutcome | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // The apply request was sent but no outcome came back: the write may have
-  // run. No new review until the person has checked the disk.
-  const [unknown, setUnknown] = useState<string | null>(null);
+  // The write may have run but its result is not known (an uncertain outcome, or
+  // no usable answer). No new review of this disk until the person has checked it.
+  // Both write forms are keyed by their target, so another disk mounts a new form
+  // that reads its own gate.
+  const [unknown, setUnknownState] = useState<string | null>(() => uncertainWrite(gate));
+  const [refresh, setRefresh] = useState<Refresh>('unknown');
   const [busy, setBusy] = useState(false);
+  const setUnknown = (m: string | null) => {
+    setUncertainWrite(gate, m);
+    setUnknownState(m);
+  };
+  const written = () => {
+    const p = onWritten?.();
+    if (!p) {
+      setRefresh('unknown');
+      return;
+    }
+    setRefresh('pending');
+    p.then(
+      (ok) => setRefresh(ok ? 'done' : 'failed'),
+      () => setRefresh('failed'),
+    );
+  };
 
   const fail = (e: unknown) => {
     if (e instanceof ApiError && e.status === 401) onUnauthorized();
@@ -87,8 +122,16 @@ function WriteReview({
     try {
       if (plan.step_up_required) await stepUp(password, csrf);
       sent = true;
-      setOutcome(await apply(plan.token));
-      onWritten?.();
+      const got = checkedOutcome(await apply(plan.token));
+      if (!got) {
+        setUnknown(
+          'The write was sent, but its answer was empty or incomplete, so the write may or may not have run.',
+        );
+      } else if (got.outcome === 'uncertain') {
+        setUnknown(got.message);
+        setOutcome(got);
+      } else setOutcome(got);
+      written();
     } catch (e) {
       // A refusal the server answered (4xx other than a lost outcome) means
       // nothing ran. Anything else after the apply request left may have run.
@@ -99,7 +142,7 @@ function WriteReview({
             ? e.message
             : 'The request to write was sent, but no answer came back, so the write may or may not have run.',
         );
-        onWritten?.();
+        written();
       } else fail(e);
     } finally {
       // The token is single-use: any attempt needs a fresh review.
@@ -114,10 +157,23 @@ function WriteReview({
       {unknown && (
         <div role="alert" className="banner">
           <p>
-            <strong>Uncertain.</strong> {unknown} The storage view has been refreshed: check the disk there
-            before you review anything again.
+            <strong>Uncertain.</strong> {unknown}{' '}
+            {refresh === 'pending'
+              ? 'The storage view is being read again.'
+              : refresh === 'done'
+                ? 'The storage view has been read again.'
+                : refresh === 'failed'
+                  ? 'Reading the storage view again failed; probe it again.'
+                  : 'Read the storage view again.'}{' '}
+            Check the disk there before you review anything on it again.
           </p>
-          <button type="button" onClick={() => setUnknown(null)}>
+          <button
+            type="button"
+            onClick={() => {
+              setUnknown(null);
+              setOutcome(null);
+            }}
+          >
             I have checked the disk
           </button>
         </div>
@@ -182,14 +238,11 @@ function WriteReview({
       )}
       {outcome && (
         <div role="status">
-          <p>
-            {outcome.outcome === 'succeeded'
-              ? 'Done.'
-              : outcome.outcome === 'failed'
-                ? 'Not done.'
-                : 'Uncertain.'}{' '}
-            {outcome.message}
-          </p>
+          {outcome.outcome !== 'uncertain' && (
+            <p>
+              {outcome.outcome === 'succeeded' ? 'Done.' : 'Not done.'} {outcome.message}
+            </p>
+          )}
           {(outcome.recovery ?? []).map((r) => (
             <p key={r} className="banner" role="alert">
               {r}
@@ -230,6 +283,7 @@ export function PartitionWrite({
   const body = { ...target, disk_bytes: disk.size_bytes ?? 0, parts };
   return (
     <WriteReview
+      gate={disk.id}
       key={JSON.stringify(body)}
       reviewLabel="Review writing this partition table"
       runLabel="Write partition table"
@@ -277,6 +331,7 @@ export function Ext4Format({
             </p>
           )}
           <WriteReview
+            gate={disk?.id ?? node.id}
             key={JSON.stringify(target)}
             reviewLabel="Review formatting as ext4"
             runLabel="Format as ext4"
