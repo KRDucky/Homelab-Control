@@ -225,6 +225,7 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 	// change that never started one.
 	undo := func(why string) Result {
 		StepLog("restore /etc/fstab")
+		var left []string
 		switch err := host.RestoreFstab(m.after, m.before); {
 		case errors.Is(err, errFstabChanged):
 			left = append(left, "/etc/fstab had been changed by someone else, so its new line was left in place")
@@ -235,7 +236,6 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		case err != nil:
 			return finish(OutcomeUncertain, why+"; then /etc/fstab could not be restored (copy in "+FstabBackup+")")
 		}
-		var left []string
 		if r := systemctl(ctx, host, "daemon-reload"); !r.ok {
 			left = append(left, "systemctl daemon-reload "+r.why)
 		}

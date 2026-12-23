@@ -515,7 +515,7 @@ func TestMountPreStartRefusalNeverStops(t *testing.T) {
 			h.holders = []string{"8:99"}
 			h.onScan = func(h *mountHost) { h.mounted["/mnt/data"] = foreign }
 		}, "same filesystem UUID"},
-		"mounted over by hand": {func(h *mountHost) { h.mounted["/mnt/data"] = foreign }, "changed before the mount"},
+		"mounted over by hand": {func(h *mountHost) { h.mounted["/mnt/data"] = foreign }, "is already a mount point"},
 		"directory removed":    {func(h *mountHost) { delete(h.dirs, "/mnt/data") }, "changed before the mount"},
 	} {
 		h := newMountHost()
