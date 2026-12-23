@@ -428,16 +428,25 @@ func persist(root string, spec mergerfsapply.Spec) error {
 		}
 		return err
 	}
-	if err := backupAndWrite(snap, under(root, mergerfsapply.SnapraidBak), []byte(conf)); err != nil {
+	if err := writeSnapraid(snap, under(root, mergerfsapply.SnapraidBak), []byte(conf)); err != nil {
+		// Undo the fstab change only while the table still holds it, under
+		// the shared lock: a line another helper added since stays.
+		var rerr error
 		if old == nil {
-			_ = os.Remove(fstab)
+			rerr = safefile.Remove(fstab, []byte(merged), maxFileBytes)
 		} else {
-			_ = safefile.Replace(fstab, "", []byte(merged), old, maxFileBytes)
+			rerr = safefile.Replace(fstab, "", []byte(merged), old, maxFileBytes)
+		}
+		if rerr != nil {
+			return fmt.Errorf("%w; then /etc/fstab could not be restored (%v), so its new line may remain", err, rerr)
 		}
 		return err
 	}
 	return nil
 }
+
+// writeSnapraid writes snapraid.conf. A test seam.
+var writeSnapraid = backupAndWrite
 
 // errUnmanagedSnapraid: an existing snapraid.conf was not written by this
 // helper, so the array definition is not saved over it.

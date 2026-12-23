@@ -31,6 +31,9 @@ const maxRequestBytes = 64 << 10
 var lockPath = "/run/homelab-control-storage-apply/write.lock"
 
 func main() {
+	// ADR 0019 C-3-6: each step of a multi-step kind is in the journal
+	// before it runs (stderr is the journal).
+	storageapply.StepLog = func(s string) { fmt.Fprintln(os.Stderr, "hc-storage-apply: running:", s) }
 	if err := serve(context.Background(), os.Stdin, os.Stdout, newHost()); err != nil {
 		fmt.Fprintln(os.Stderr, "hc-storage-apply:", err)
 		os.Exit(1)

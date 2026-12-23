@@ -305,3 +305,32 @@ is erased, but apply needs the sudo step-up (ADR 0018).
   journal, even read-only); the plan says so. Between the last UUID check and systemd's mount another
   device could take the UUID link; the read back then reports `uncertain`. ext4 only; other filesystems
   and network mounts are separate amendments.
+
+### Independent review of the mount kinds, round 2 (Codex, 2026-12-23)
+
+- **A refusal before the start never stops a mount.** A failed `daemon-reload`, a changed mount point,
+  a moved UUID link or a duplicate UUID found before `systemctl start` only restores the table, reloads
+  and removes the directory the helper made; `systemctl stop` runs only after a start was attempted, so a
+  filesystem someone mounted at the path meanwhile stays mounted. The final mount point check also
+  requires the directory to exist.
+- **A timed-out systemctl is `uncertain`.** A `start` or `stop` that ran past its 30 s budget may still
+  complete in systemd, so it is never reported as `failed`, even when the mount state looks unchanged or
+  the rollback succeeded.
+- **Every other device is checked for the UUID** at review and again just before the start
+  (`UUIDHolders`): each non-empty block device's superblock, or, for a device the sandbox cannot open,
+  udev's probe record. The scan fails closed: a device whose size cannot be read, or that has neither a
+  readable superblock nor a udev record, refuses (`unavailable`).
+- **The unmount digest binds the very mount reviewed**: its mount ID, device, root, type and read-only
+  flag. A remount between review and apply is a conflict, and a bind mount of part of the filesystem
+  (root not `/`) is refused as not the line's mount.
+- **fstab writes.** `safefile.Replace` waits at most 10 s for the directory lock (`unavailable`
+  otherwise), and compares the table once more just before the rename. A program that edits fstab
+  without the lock can still change it between that compare and the rename (one system call); that is
+  the residual. A rollback restores the table without overwriting the backup the forward change wrote.
+  hc-mergerfs-apply's rollback removes or restores fstab only while it still holds its own change, under
+  the same lock, and reports when it could not.
+- **Mount point.** The helper records the identity (device and inode) of a directory it creates and
+  removes it only while the path is still that directory. A directory created and then not set up is
+  removed again at once; if that fails the result is `uncertain`, never "nothing was changed".
+- **Journal (C-3-6).** Each step of a mount or unmount (mkdir, the fstab change, each systemctl call,
+  rmdir) is written to the helper's journal before it runs.
