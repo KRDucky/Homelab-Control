@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: 2026 The Homelab Control Authors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { StorageNode } from '../storageModel';
+import { Ext4Format, PartitionWrite } from './StorageWrite';
+
+const disk: StorageNode = {
+  id: 'block:252:0',
+  kind: 'block',
+  name: 'vda',
+  identity_status: 'observed',
+  size_bytes: 2147483648,
+  identifiers: [
+    { kind: 'serial', value: 'HCTESTA01', source: 'sysfs', scope: 'device', ambiguous: false },
+    { kind: 'by-id', value: 'virtio-HCTESTA01', source: 'probe', scope: 'device', ambiguous: false },
+  ],
+  evidence: [{ source: 'test', confidence: 'observed' }],
+};
+const parts = [{ start_bytes: 1048576, size_bytes: 268435456, filesystem: 'ext4' }];
+
+const plan = {
+  action: 'storage.partition.apply',
+  risk: 'destructive',
+  step_up_required: true,
+  confirmation_required: true,
+  token: 'v1.token',
+  expires_at: '2026-12-22T00:00:00Z',
+  identity_kind: 'serial',
+  effect: 'Writes a new GPT to the disk.',
+  consequences: ['Every partition on the disk is removed.'],
+  warnings: null,
+};
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('reviews, takes the typed serial and the sudo password, then writes', async () => {
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+      if (url.endsWith('/partition/plan')) return json(plan);
+      if (url.endsWith('/auth/step-up')) return json({ step_up_until: '2026-12-22T00:05:00Z' });
+      return json({
+        operation_id: 'op-1',
+        action: plan.action,
+        outcome: 'succeeded',
+        message: 'The GPT was written.',
+      });
+    }),
+  );
+  const onWritten = vi.fn();
+  render(
+    <PartitionWrite
+      disk={disk}
+      parts={parts}
+      csrf="c"
+      onUnauthorized={() => undefined}
+      onWritten={onWritten}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  expect(await screen.findByText('Preview · nothing has been changed yet')).toBeTruthy();
+  const write = screen.getByRole('button', { name: 'Write partition table' });
+  expect((write as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA0' } });
+  expect((write as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'pw' } });
+  fireEvent.click(write);
+  expect(await screen.findByText(/The GPT was written/)).toBeTruthy();
+  expect(onWritten).toHaveBeenCalledOnce();
+  expect(calls.map((c) => c.url.replace(/^.*\/api\/v1/, ''))).toEqual([
+    '/storage/partition/plan',
+    '/auth/step-up',
+    '/storage/partition/apply',
+  ]);
+  expect(calls[0]?.body).toEqual({
+    by_id: '/dev/disk/by-id/virtio-HCTESTA01',
+    identity_kind: 'serial',
+    identity_value: 'HCTESTA01',
+    disk_bytes: 2147483648,
+    parts,
+    confirm: ['partition'],
+  });
+  expect(calls[2]?.body).toMatchObject({ token: 'v1.token', confirm: ['partition'] });
+  expect(screen.queryByLabelText('Your sudo password')).toBeNull();
+  // A finished write is not offered again: a new layout must be checked first.
+  expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
+});
+
+it('drops the reviewed plan when the write is refused, so the next try reviews again', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/partition/plan')) return json({ ...plan, step_up_required: false });
+      return json({ error: 'conflict', message: 'The disk changed since the review.' }, 409);
+    }),
+  );
+  render(<PartitionWrite disk={disk} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  fireEvent.change(await screen.findByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('The disk changed since the review.');
+  expect(screen.getByRole('button', { name: 'Review writing this partition table' })).toBeTruthy();
+});
+
+it('does not offer a write for a disk whose identity is shared', () => {
+  render(
+    <PartitionWrite
+      disk={{ ...disk, identity_status: 'ambiguous' }}
+      parts={parts}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByRole('status').textContent).toMatch('same identity');
+});
+
+it('formats a partition with the -partN name and the disk identity', async () => {
+  const calls: Record<string, unknown>[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init: RequestInit) => {
+      calls.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return json({ ...plan, action: 'ext4.format.apply' });
+    }),
+  );
+  const part: StorageNode = {
+    id: 'block:252:1',
+    kind: 'partition',
+    name: 'vda1',
+    identity_status: 'observed',
+    identifiers: [
+      { kind: 'by-id', value: 'virtio-HCTESTA01-part1', source: 'probe', scope: 'device', ambiguous: false },
+    ],
+    evidence: [{ source: 'test', confidence: 'observed' }],
+  };
+  const edges = [
+    { from: disk.id, to: part.id, kind: 'contains', evidence: { source: 'sysfs', confidence: 'observed' } },
+  ];
+  render(
+    <Ext4Format
+      node={part}
+      nodes={new Map([[disk.id, disk]])}
+      edges={edges}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Review formatting as ext4' }));
+  expect(await screen.findByRole('button', { name: 'Format as ext4' })).toBeTruthy();
+  expect(calls[0]).toEqual({
+    by_id: '/dev/disk/by-id/virtio-HCTESTA01-part1',
+    identity_kind: 'serial',
+    identity_value: 'HCTESTA01',
+    confirm: ['format'],
+  });
+});
+
+it('does not offer to format a mounted partition', () => {
+  render(
+    <Ext4Format
+      node={{ ...disk, mountpoint: '/srv/data' }}
+      nodes={new Map()}
+      edges={[]}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByText(/mounted at \/srv\/data/)).toBeTruthy();
+});

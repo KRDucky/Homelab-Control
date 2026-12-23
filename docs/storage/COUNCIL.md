@@ -47,8 +47,8 @@ just record stuff in a file they can read on the repo". Foreman watches this fil
 | Batch | State | Notes |
 |---|---|---|
 | Reconciliation and matrix | done | `COMPLETION-MATRIX.md` baseline |
-| S1 write foundation | implemented on `feat/storage-s1-write-helper`, tests and `make check` pass; Graphify and disposable-VM runs next, then the PR | C-3 answered in ADR 0019 "C-3 review response"; C-4 plan read |
-| S2 wire existing | queued | |
+| S1 write foundation | merged (#236) | Inspector 88/100 at 79aca170 recorded; owner merged |
+| S2 wire existing | in progress on `feat/storage-s2-wire` | part 1: partition and ext4 format UI with the sudo prompt; helper identity read-back and shared-identity refusal (C-3-1) |
 | S3–S10 | queued | see matrix "Critical path and batches" |
 
 Other open work: auth PR #233 (sudo password step-up, needed for production gating; storage builds on the
@@ -80,6 +80,14 @@ current step-up and picks up the sudo prompt when #233 merges), HC-016 PR #232 (
   Graphify on the merged result; no action needed now.
 
 ## Log
+
+- 2026-12-22: S2 part 1 on `feat/storage-s2-wire` (head in the PR). The Storage page writes a reviewed GPT
+  and formats ext4 (label serial typed, sudo password). The helper reads the disk's own identity back from
+  sysfs and refuses an identity the disk does not report or another disk reports; this answers the open
+  C-3-1 items "serial not read back" and duplicate identity. Still open from C-3-1: no file handle held
+  across the exec, and a process holding the disk open without mount or holder. VM findings fixed on the
+  branch: EINVAL from `device/wwid` on a SCSI disk without WWN, a rate-limited probe after a write, the
+  selection lost after that probe, and the 403 refusal text hidden by the generic page message.
 
 - 2026-12-21: reconciliation done; matrix and this file created; owner authorization recorded.
 - 2026-12-21: ADR 0019 (storage write helper) posted for review; C-3 and C-4 can start.

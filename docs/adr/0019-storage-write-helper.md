@@ -114,15 +114,23 @@ A partition target also inherits its disk's state: the disk's own mounts, holder
 partition (a whole-disk md member with metadata at the end, or a disk held by multipath, still shows
 partitions that have none of their own). Its sibling partitions do not.
 
+The disk must also report the reviewed identity itself, read from sysfs by the helper: its `wwid`
+(`naa.`, `eui.` or `uuid.`, at `/sys/block/<disk>/wwid` or `device/wwid`), the virtio-blk `serial`, or
+the SCSI unit serial in VPD page 0x80 (`device/vpd_pg80`, also present for ATA disks behind libata). A
+disk that does not report it refuses. So does an identity that another whole disk also reports (two
+multipath paths to one disk, or a cloned serial); loop, RAM, device-mapper, md, optical and network
+block devices are not counted. An NVMe controller serial is shared by its namespaces and is not used.
+A missing attribute is no identity; any other read failure refuses.
+
 Accepted residuals, stated so a later kind does not assume otherwise:
 
 - A device that a process holds open without a mount or holder (a disk passed raw to a running VM, or a
   mount in another mount namespace) is not seen. Reading `/proc/*/fd` of other users' processes needs
   `CAP_SYS_PTRACE`, which the helper does not get.
-- sfdisk and mkfs open the by-id path themselves, so a udev relink between the check and the exec (for
-  example two disks reporting the same serial) could send the write elsewhere. The rdev is checked again
-  after the command and a change is reported as `uncertain`. The helper does not yet refuse a disk whose
-  serial or WWN another disk also reports; that check is an S2 item.
+- sfdisk and mkfs open the by-id path themselves, so a udev relink in the short window between the
+  fresh review and the exec could send the write elsewhere. Disks that share an identity, the usual
+  cause of such a relink, are refused (above). The rdev is checked again after the command and a change
+  is reported as `uncertain`.
 
 Kinds that act on a stack (S2 and later) need a narrower rule: they may touch the stack they target, and
 nothing else. Their amendment adds a protected list (`/etc/homelab-control/storage-protected`, readable by
@@ -200,7 +208,7 @@ the Proposed text. Against the S1 implementation:
 
 | Finding | Response |
 |---|---|
-| C-3-1 identity, TOCTOU | The digest is SHA-256 over kind, identity kind and value, by-id path, rdev and, for a partition, its start and size, plus sector size, disk size and the exact sfdisk script for `partition.gpt`; argv is fixed by kind and by-id path. Apply reviews again inside the host write lock immediately before the command, and inspects again after it. Residual: no file descriptor is held across the exec, because sfdisk and mkfs open the device exclusively themselves. Multi-disk kinds (S2) confirm each disk's label serial. |
+| C-3-1 identity, TOCTOU | The digest is SHA-256 over kind, identity kind and value, by-id path, rdev and, for a partition, its start and size, plus sector size, disk size and the exact sfdisk script for `partition.gpt`; argv is fixed by kind and by-id path. Apply reviews again inside the host write lock immediately before the command, and inspects again after it. Residual: no file descriptor is held across the exec, because sfdisk and mkfs open the device exclusively themselves. S2: the helper reads the disk's own identity back from sysfs and refuses one the disk does not report or another disk also reports (section 4). The UI asks for the serial on the disk label before a write. Multi-disk kinds confirm each disk's label serial. |
 | C-3-2 protected devices | Section 4: stack labels are read from the device, so `tank`-style pool members refuse without a list; partitions are walked for mounts, swap, holders and labels. The protected list is required for stack kinds and comes with them. |
 | C-3-3 argv grammar | Exactly three argv forms; the only operand is a by-id path under `/dev/disk/by-id/` (so never a leading dash), after `--`. Stdin exists only for the GPT write and is the planner's script, which is in the digest. No caller path or option. |
 | C-3-4 sandbox | The unit is narrower than `hc-storage-replace` (section 1). `TestStorageApplyHelperConfined` pins it. |

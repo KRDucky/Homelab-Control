@@ -5,6 +5,7 @@ import { useRef, useState } from 'react';
 import { ApiError, dryRunPartitionPlan, type PartitionPlanReport } from '../api';
 import { formatBytes } from '../format';
 import type { StorageEdge, StorageNode } from '../storageModel';
+import { PartitionWrite } from './StorageWrite';
 
 const FILESYSTEMS = ['none', 'ext4', 'xfs', 'f2fs', 'btrfs', 'exfat', 'swap'] as const;
 
@@ -33,21 +34,36 @@ function wholeBytes(value: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+type Slice = { start_bytes: number; size_bytes: number; filesystem: string };
+
 type PartitionPlanProps = {
   disk: StorageNode;
   nodes: Map<string, StorageNode>;
   edges: StorageEdge[];
   csrf: string;
   onUnauthorized: () => void;
+  /** The session has storage.partition: offer to write a layout that passed the dry run. */
+  canPartition?: boolean;
+  /** Called after a write returned an outcome. */
+  onWritten?: (() => void) | undefined;
 };
 
 export function PartitionPlan(props: PartitionPlanProps) {
   return <PartitionPlanForDisk key={`${props.disk.id}:${props.disk.size_bytes}`} {...props} />;
 }
 
-function PartitionPlanForDisk({ disk, nodes, edges, csrf, onUnauthorized }: PartitionPlanProps) {
+function PartitionPlanForDisk({
+  disk,
+  nodes,
+  edges,
+  csrf,
+  onUnauthorized,
+  canPartition = false,
+  onWritten,
+}: PartitionPlanProps) {
   const [rows, setRows] = useState<Row[]>([emptyRow(), emptyRow(), emptyRow(), emptyRow()]);
   const [report, setReport] = useState<PartitionPlanReport | null>(null);
+  const [checked, setChecked] = useState<Slice[] | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const requestVersion = useRef(0);
@@ -59,6 +75,7 @@ function PartitionPlanForDisk({ disk, nodes, edges, csrf, onUnauthorized }: Part
     requestVersion.current += 1;
     setBusy(false);
     setReport(null);
+    setChecked(null);
     setMessage('');
   }
 
@@ -82,10 +99,7 @@ function PartitionPlanForDisk({ disk, nodes, edges, csrf, onUnauthorized }: Part
         node.size_bytes > 0,
     );
 
-  async function run(
-    parts: { start_bytes: number; size_bytes: number; filesystem: string }[],
-    kind: 'observed' | 'proposal',
-  ) {
+  async function run(parts: Slice[], kind: 'observed' | 'proposal') {
     if (typeof diskBytes !== 'number' || diskBytes <= 0) {
       setMessage('This disk has no observed size, so the layout cannot be checked.');
       return;
@@ -97,7 +111,10 @@ function PartitionPlanForDisk({ disk, nodes, edges, csrf, onUnauthorized }: Part
     setReport(null);
     try {
       const next = await dryRunPartitionPlan(csrf, { disk_bytes: diskBytes, parts });
-      if (version === requestVersion.current) setReport(next);
+      if (version === requestVersion.current) {
+        setReport(next);
+        setChecked(kind === 'proposal' ? parts : null);
+      }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onUnauthorized();
       if (version === requestVersion.current) {
@@ -112,7 +129,7 @@ function PartitionPlanForDisk({ disk, nodes, edges, csrf, onUnauthorized }: Part
     requestVersion.current += 1;
     resultKind.current = 'proposal';
     setBusy(false);
-    const parts: { start_bytes: number; size_bytes: number; filesystem: string }[] = [];
+    const parts: Slice[] = [];
     for (const row of rows) {
       if (row.start.trim() === '' && row.size.trim() === '') continue;
       const start = wholeBytes(row.start);
@@ -141,7 +158,11 @@ function PartitionPlanForDisk({ disk, nodes, edges, csrf, onUnauthorized }: Part
   return (
     <div className="partition-plan">
       <h3 className="subhead">Partition layout</h3>
-      <p className="banner">Dry run only. Nothing is partitioned or formatted.</p>
+      <p className="banner">
+        {canPartition
+          ? 'The dry run changes nothing. Writing a layout that passed it is a separate, reviewed step.'
+          : 'Dry run only. Nothing is partitioned or formatted.'}
+      </p>
       {observed.length === 0 && <p>No partitions observed on this disk.</p>}
       {observed.length > 0 && (
         <ul aria-label="Observed partitions">
@@ -293,6 +314,15 @@ function PartitionPlanForDisk({ disk, nodes, edges, csrf, onUnauthorized }: Part
               <li key={`${step.action}:${step.detail}`}>{step.detail}</li>
             ))}
           </ul>
+          {report.ok && canPartition && checked && (
+            <PartitionWrite
+              disk={disk}
+              parts={checked}
+              csrf={csrf}
+              onUnauthorized={onUnauthorized}
+              onWritten={onWritten}
+            />
+          )}
         </div>
       )}
     </div>

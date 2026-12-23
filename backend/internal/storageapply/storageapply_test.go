@@ -45,7 +45,9 @@ type FakeHost struct {
 	Entered, Release chan struct{}
 }
 
-func ready() DeviceFact { return DeviceFact{BlockDevice: true, Rdev: "254:0"} }
+func ready() DeviceFact {
+	return DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", testWWN)}}
+}
 
 func (h *FakeHost) Inspect(string) (DeviceFact, error) {
 	h.mu.Lock()
@@ -295,7 +297,9 @@ func TestApplyRunsNothingWhenTheDiskChanged(t *testing.T) {
 		if n == 1 {
 			return ready()
 		}
-		return DeviceFact{BlockDevice: true, Rdev: "254:16"}
+		f := ready()
+		f.Rdev = "254:16"
+		return f
 	}}
 	if out := reviewThenApply(t, h, mkfsReq()); out.Code != CodeConflict || len(h.Runs) != 0 {
 		t.Fatalf("%+v", out)
@@ -617,7 +621,9 @@ func TestPartitionParentDisk(t *testing.T) {
 func TestMkfsDigestBindsPartitionExtent(t *testing.T) {
 	extent := "2048 1048576"
 	h := &FakeHost{Facts: func(int) DeviceFact {
-		return DeviceFact{BlockDevice: true, Rdev: "254:1", Extent: extent}
+		f := ready()
+		f.Rdev, f.Extent = "254:1", extent
+		return f
 	}}
 	req := mkfsReq()
 	r := Review(h, req)

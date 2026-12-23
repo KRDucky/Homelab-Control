@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -98,6 +99,15 @@ func review(host Host, req Request) (plan, error) {
 	}
 	if fact.Member != "" {
 		return plan{}, refuse(CodePolicy, "the disk carries a storage label ("+fact.Member+"). Remove it from its pool, volume group or array and clear the label first")
+	}
+	// C-3-1: the disk must report the reviewed identity itself, and no other
+	// disk may report it (multipath, a cloned serial).
+	key := identityKey(string(dev.Kind), dev.Value)
+	if !slices.Contains(fact.Identities, key) {
+		return plan{}, refuse(CodePolicy, "the disk does not report the reviewed "+string(dev.Kind)+" identity; it may have been replaced or relinked")
+	}
+	if other, shared := fact.Shared[key]; shared {
+		return plan{}, refuse(CodePolicy, "another disk ("+other+") reports the same "+string(dev.Kind)+" identity, so the write cannot be tied to one disk")
 	}
 	p.facts.Rdev = fact.Rdev
 	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent}

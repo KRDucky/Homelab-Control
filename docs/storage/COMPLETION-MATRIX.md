@@ -100,7 +100,7 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 |---|---|---|---|---|---|
 | GPT inspection | partplan readback (sfdisk --json) | R | unit | — | Partial (dry-run static only) |
 | MBR inspection | refused | R | — | — | Missing |
-| Create/delete/resize/align/label/type | partplan dry run; `storage.partition.apply` (whole-disk GPT write) | W | unit | — | Partial; not integrated (no UI); blocked by finding 1 |
+| Create/delete/resize/align/label/type | partplan dry run; `storage.partition.*` through hc-storage-apply (whole-disk GPT write); Storage page review → label serial → sudo password → write (S2) | W | unit, Vitest, VM API + browser | — | Partial: whole-disk GPT create only; delete/resize/label/type editing missing |
 | Free-space visualization | PartitionPlan.tsx SVG bar | R | unit | — | Partial |
 | Protection: mounted, members, system devices, overlap | partplan, storagecap | W | unit | — | Partial |
 | Table initialization (never automatic) | apply op | W | unit | — | Partial |
@@ -111,7 +111,7 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 |---|---|---|---|---|---|
 | Discovery ext4/XFS/Btrfs/ZFS/F2FS | *info packages | R | unit / M7 | — | Validated |
 | Discovery NTFS/exFAT/FAT/ISO9660/UDF | mountinfo only | R | — | — | Partial |
-| mkfs ext4 | `ext4.format.*` | W | unit | — | Not integrated; blocked by finding 1 |
+| mkfs ext4 | `ext4.format.*` through hc-storage-apply; Storage page format of a probed disk or partition (S2) | W | unit, Vitest, VM API + browser | — | Implemented (S2); VM evidence in PR |
 | mkfs other types | — | W | — | — | Missing |
 | Mount/unmount, temporary/persistent, read-only, options, fstab | — (mergerfs only) | W | — | — | Missing |
 | Label, UUID | read | R | unit | — | Partial |
@@ -286,6 +286,9 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
    (ADR 0019). Persisted locks are deferred to the long-running stack kinds (ADR 0019 section 7, C-3-5).
    The UI step-up and the partition and format UI move to S2. New S2 item: refuse a disk whose serial or
    WWN another disk also reports.
+   *S2 status:* partition and format UI with the sudo prompt, and the helper's identity read-back and
+   shared-identity refusal, are on `feat/storage-s2-wire`. Capacity designer, overview, file permissions
+   UI and the label fixes are next.
 2. **S2 – Wire what exists.** Capacity engine → API → designer and comparison UI (plus LVM RAID profiles);
    partition and format UI; file permissions UI; unified overview with honest labels; fix stale labels and
    add the chassis-delete confirmation.
