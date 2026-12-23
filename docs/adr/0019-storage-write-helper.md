@@ -133,7 +133,9 @@ by-id path once and keeps that file open through the command and the GPT read-ba
 - the helper reopens it with `O_EXCL` and closes it again: the kernel refuses that while the device is
   mounted (in any mount namespace), swap, an md or device-mapper member, or held by another `O_EXCL`
   opener;
-- it scans `/proc/<pid>/fd` of every other process (at most 65,536 processes and 1,048,576 files) and
+- it scans the descriptor table of every thread of every other process, `/proc/<pid>/task/<tid>/fd`
+  (a thread may have its own table after `unshare(CLONE_FILES)`, which `/proc/<pid>/fd` does not show;
+  independent review, #239 round 3), at most 65,536 processes and 4,194,304 files in all, and
   refuses when one has the device or a related device open (a whole disk's partitions, or a partition's
   disk), naming the process. A process whose open files cannot be read, or an open file whose device
   cannot be checked for any reason other than having just closed (EACCES, EIO, ENOMEM), refuses the
@@ -146,7 +148,9 @@ by-id path once and keeps that file open through the command and the GPT read-ba
   held open, so this ties the pinned file to the reviewed identity, its uniqueness, the partition extent
   and the geometry; the pin's own check covers only the device number (independent review, #239).
 - the directories the scan reads are walked 256 entries at a time, holding only the current batch, and
-  refused as soon as a limit is passed; one pass of the scan stops after 20 s.
+  refused as soon as a limit is passed. All passes and the waits between them share one 30 s deadline
+  (`PinBudget`), and the broker's wait for an apply is the tool's own timeout plus `PinBudget` plus a
+  margin, so a slow check cannot turn a finished write into a lost answer (#239 round 3).
 - the digest includes the related devices (sorted), so a partition that appears before the review under
   the pin refuses the write instead of escaping the opener scan.
 - after the command, the partition must still have the reviewed start and size (the extent); otherwise
@@ -302,6 +306,35 @@ is erased, but apply needs the sudo step-up (ADR 0018).
   journal, even read-only); the plan says so. Between the last UUID check and systemd's mount another
   device could take the UUID link; the read back then reports `uncertain`. ext4 only; other filesystems
   and network mounts are separate amendments.
+
+### Independent review of the mount kinds, round 2 (Codex, 2026-12-23)
+
+- **A refusal before the start never stops a mount.** A failed `daemon-reload`, a changed mount point,
+  a moved UUID link or a duplicate UUID found before `systemctl start` only restores the table, reloads
+  and removes the directory the helper made; `systemctl stop` runs only after a start was attempted, so a
+  filesystem someone mounted at the path meanwhile stays mounted. The final mount point check also
+  requires the directory to exist.
+- **A timed-out systemctl is `uncertain`.** A `start` or `stop` that ran past its 30 s budget may still
+  complete in systemd, so it is never reported as `failed`, even when the mount state looks unchanged or
+  the rollback succeeded.
+- **Every other device is checked for the UUID** at review and again just before the start
+  (`UUIDHolders`): each non-empty block device's superblock, or, for a device the sandbox cannot open,
+  udev's probe record. The scan fails closed: a device whose size cannot be read, or that has neither a
+  readable superblock nor a udev record, refuses (`unavailable`).
+- **The unmount digest binds the very mount reviewed**: its mount ID, device, root, type and read-only
+  flag. A remount between review and apply is a conflict, and a bind mount of part of the filesystem
+  (root not `/`) is refused as not the line's mount.
+- **fstab writes.** `safefile.Replace` waits at most 10 s for the directory lock (`unavailable`
+  otherwise), and compares the table once more just before the rename. A program that edits fstab
+  without the lock can still change it between that compare and the rename (one system call); that is
+  the residual. A rollback restores the table without overwriting the backup the forward change wrote.
+  hc-mergerfs-apply's rollback removes or restores fstab only while it still holds its own change, under
+  the same lock, and reports when it could not.
+- **Mount point.** The helper records the identity (device and inode) of a directory it creates and
+  removes it only while the path is still that directory. A directory created and then not set up is
+  removed again at once; if that fails the result is `uncertain`, never "nothing was changed".
+- **Journal (C-3-6).** Each step of a mount or unmount (mkdir, the fstab change, each systemctl call,
+  rmdir) is written to the helper's journal before it runs.
 
 ## LVM RAID volume groups (S3, 2026-12-22)
 

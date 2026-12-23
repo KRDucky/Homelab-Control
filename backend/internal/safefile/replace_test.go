@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // Codex review of #240, findings 3 and 5: a replacement is refused when the
@@ -95,5 +97,77 @@ func TestReplaceSerializesWriters(t *testing.T) {
 	}
 	if won != 1 {
 		t.Fatalf("%d writers won", won)
+	}
+}
+
+// Codex review of #240 round 2: a writer holding the directory lock past
+// LockTimeout makes Replace give up with ErrBusy, not wait without bound.
+func TestReplaceGivesUpOnAHeldLock(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fstab")
+	if err := os.WriteFile(path, []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	old := LockTimeout
+	LockTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { LockTimeout = old })
+	start := time.Now()
+	if err := Replace(path, "", []byte("a\n"), []byte("b\n"), 1<<10); !errors.Is(err, ErrBusy) {
+		t.Fatalf("got %v", err)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("waited %v", took)
+	}
+	if err := Remove(path, []byte("a\n"), 1<<10); !errors.Is(err, ErrBusy) {
+		t.Fatalf("remove: %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "a\n" {
+		t.Fatalf("written: %q", b)
+	}
+}
+
+// A change by a program that skips the lock, made after the first compare
+// and the backup, is caught by the compare right before the rename.
+func TestReplaceComparesAgainBeforeTheRename(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fstab")
+	os.WriteFile(path, []byte("a\n"), 0o644)
+	beforeCheck = func() { os.WriteFile(path, []byte("edited\n"), 0o644) }
+	t.Cleanup(func() { beforeCheck = func() {} })
+	if err := Replace(path, filepath.Join(dir, "fstab.bak"), []byte("a\n"), []byte("b\n"), 1<<10); !errors.Is(err, ErrChanged) {
+		t.Fatalf("got %v", err)
+	}
+	if b, _ := os.ReadFile(path); string(b) != "edited\n" {
+		t.Fatalf("the edit was overwritten: %q", b)
+	}
+	if m, _ := filepath.Glob(filepath.Join(dir, ".fstab.hc-*")); len(m) != 0 {
+		t.Fatalf("temporary files left: %v", m)
+	}
+}
+
+// Remove deletes the file only while it holds what the caller wrote.
+func TestRemoveIsConditional(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fstab")
+	os.WriteFile(path, []byte("mine\n"), 0o644)
+	if err := Remove(path, []byte("other\n"), 1<<10); !errors.Is(err, ErrChanged) {
+		t.Fatalf("changed: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal("removed a changed file")
+	}
+	if err := Remove(path, []byte("mine\n"), 1<<10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("not removed")
 	}
 }

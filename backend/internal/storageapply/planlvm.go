@@ -35,11 +35,6 @@ func LVMBudget() time.Duration {
 	return 5*LVMStepTimeout + 2*LVMCreateTimeout + (5+MaxLVMDisks+1)*LVMReadTimeout
 }
 
-// StepLog records each command before it runs. The helper binary sends it to
-// the journal (ADR 0019 C-3-6: a kind with more than one command journals each
-// command before it runs).
-var StepLog = func(string) {}
-
 type lvmDisk struct {
 	byID, rdev string
 	related    []string

@@ -5,6 +5,8 @@
 package main
 
 import (
+	"errors"
+	"homelab-control/backend/internal/safefile"
 	"os"
 	"strings"
 	"testing"
@@ -150,6 +152,49 @@ func TestPersistKeepsARestrictiveFstab(t *testing.T) {
 	for _, p := range []string{root + "/etc/fstab", root + mergerfsapply.FstabBackup} {
 		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v %v", p, err, fi)
+		}
+	}
+}
+
+// Codex review of #240 round 2, finding 4: when snapraid.conf cannot be
+// written, the fstab change is undone only while the table still holds it.
+// A table the helper created is removed; one another writer has changed
+// since (here the storage helper adding its line) is kept, and the error
+// says the line may remain.
+func TestPersistRollbackKeepsAnotherWritersLine(t *testing.T) {
+	spec, err := mergerfsapply.Validate(mergerfsapply.Request{
+		Action: mergerfsapply.ActionPersist, Mountpoint: "/mnt/pool",
+		Branches: []string{"/mnt/disk1", "/mnt/disk2"}, Policy: "mfs",
+		Parity:  []string{"/mnt/parity1/snapraid.parity"},
+		Content: []string{"/var/snapraid/content", "/mnt/disk1/snapraid.content"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { writeSnapraid = backupAndWrite })
+	for _, interleave := range []bool{false, true} {
+		root := t.TempDir()
+		if err := os.MkdirAll(root+"/etc", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fstab := root + "/etc/fstab"
+		other := "UUID=3f1c2a9e-4401-4b7a-8c3d-001122334455 /mnt/data ext4 defaults,nofail,x-homelab-control 0 2\n"
+		writeSnapraid = func(string, string, []byte) error {
+			if interleave {
+				b, _ := os.ReadFile(fstab)
+				if err := safefile.Replace(fstab, "", b, append(b, other...), 1<<20); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return errors.New("disk full")
+		}
+		err := persist(root, spec)
+		b, rerr := os.ReadFile(fstab)
+		switch {
+		case !interleave && (err == nil || !os.IsNotExist(rerr)):
+			t.Errorf("created table not removed: %v %v %q", err, rerr, b)
+		case interleave && (err == nil || !strings.Contains(err.Error(), "could not be restored") || !strings.Contains(string(b), other)):
+			t.Errorf("another writer's line lost: %v %q", err, b)
 		}
 	}
 }
