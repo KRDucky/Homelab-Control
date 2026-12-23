@@ -557,3 +557,18 @@ func TestApplyRefusalSaysNothingRan(t *testing.T) {
 		t.Error("the format ran")
 	}
 }
+
+// Codex review of #239 round 3, finding 5: the broker waits for the tool's
+// own timeout, the whole open-file check and a minute for reviews, read-back
+// and the answer, so a slow check never turns a finished write into a lost
+// answer.
+func TestStorageWriteBudgetsCoverThePin(t *testing.T) {
+	for _, c := range []struct {
+		w    storageWrite
+		tool time.Duration
+	}{{ext4Write, storageapply.MkfsTimeout}, {partWrite, storageapply.PartitionTimeout + storageapply.ReadBackTimeout}} {
+		if c.w.budget < c.tool+storageapply.PinBudget()+time.Minute {
+			t.Errorf("%s: budget %v < tool %v + pin %v + 1m", c.w.op, c.w.budget, c.tool, storageapply.PinBudget())
+		}
+	}
+}

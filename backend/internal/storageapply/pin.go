@@ -25,10 +25,15 @@ import (
 // cannot make the helper run unbounded. Variables only so tests can lower them.
 var (
 	maxScanProcs = 1 << 16
-	maxScanFDs   = 1 << 20
-	// scanTimeout bounds one pass of the open-file scan.
-	scanTimeout = 20 * time.Second
+	maxScanFDs   = 1 << 22
+	// pinTimeout bounds the whole open-file check: every scan pass and the
+	// waits between them share one deadline.
+	pinTimeout = 30 * time.Second
 )
+
+// PinBudget is the longest the open-file check can take. A caller's budget
+// for an apply adds it to the tool's own timeout.
+func PinBudget() time.Duration { return pinTimeout }
 
 // openerRetries and openerWait ride over a short open by udev, which probes a
 // disk right after its partition table changes.
@@ -98,15 +103,16 @@ func (d Disks) Pin(byID, rdev string, related []string) (*os.File, error) {
 	for _, r := range related {
 		want[r] = true
 	}
+	deadline := time.Now().Add(pinTimeout)
 	for try := 0; ; try++ {
-		who, err := d.openers(os.Getpid(), want)
+		who, err := d.openers(os.Getpid(), want, deadline)
 		if err != nil {
 			return fail(err)
 		}
 		if who == "" {
 			return f, nil
 		}
-		if try >= openerRetries {
+		if try >= openerRetries || time.Now().Add(openerWait).After(deadline) {
 			return fail(refuse(CodePolicy, "another program ("+who+") has the disk open; close it and review again. Nothing was written"))
 		}
 		time.Sleep(openerWait)
@@ -116,12 +122,14 @@ func (d Disks) Pin(byID, rdev string, related []string) (*os.File, error) {
 // openers names the first process other than self with one of want open
 // ("pid 123 (dd)"), or "" when none has. A process whose open files cannot
 // be read makes the check fail: an unchecked holder is not a free disk.
-func (d Disks) openers(self int, want map[string]bool) (string, error) {
+// Every thread's descriptor table is read (/proc/<pid>/task/<tid>/fd): a
+// thread may have its own table (unshare(CLONE_FILES)), which /proc/<pid>/fd
+// does not show.
+func (d Disks) openers(self int, want map[string]bool, deadline time.Time) (string, error) {
 	proc := d.path("/proc")
 	tooManyProcs := refuse(CodeUnavailable, "too many processes to check which one has the disk open; nothing was written")
 	tooManyFDs := refuse(CodeUnavailable, "too many open files to check which program has the disk open; nothing was written")
 	tooSlow := refuse(CodeUnavailable, "checking which program has the disk open took too long; nothing was written")
-	deadline := time.Now().Add(scanTimeout)
 	procs, fds := 0, 0
 	who := ""
 	// /proc itself lists pids and some 70 fixed entries.
@@ -133,27 +141,45 @@ func (d Disks) openers(self int, want map[string]bool) (string, error) {
 		if procs++; procs > maxScanProcs {
 			return true, tooManyProcs
 		}
-		dir := proc + "/" + name + "/fd"
 		cantCheck := refuse(CodeUnavailable, "could not check the open files of process "+name+"; nothing was written")
-		err = eachEntry(dir, maxScanFDs-fds, deadline, func(fd string) (bool, error) {
-			if fds++; fds > maxScanFDs {
-				return true, tooManyFDs
-			}
-			rdev, ok, err := rdevOf(dir + "/" + fd)
-			switch {
-			case errors.Is(err, fs.ErrNotExist):
-				return false, nil // closed, or the process exited
-			case err != nil:
-				// EACCES, EIO, ENOMEM...: an open file that could not be
-				// checked is not a free disk.
-				return true, cantCheck
-			}
-			if ok && want[rdev] {
-				who = "pid " + name + " (" + d.comm(name) + ")"
-				return true, nil
-			}
-			return false, nil
-		})
+		scanFDs := func(dir string) error {
+			return eachEntry(dir, maxScanFDs-fds, deadline, func(fd string) (bool, error) {
+				if fds++; fds > maxScanFDs {
+					return true, tooManyFDs
+				}
+				rdev, ok, err := rdevOf(dir + "/" + fd)
+				switch {
+				case errors.Is(err, fs.ErrNotExist):
+					return false, nil // closed, or the thread exited
+				case err != nil:
+					// EACCES, EIO, ENOMEM...: an open file that could not
+					// be checked is not a free disk.
+					return true, cantCheck
+				}
+				if ok && want[rdev] {
+					who = "pid " + name + " (" + d.comm(name) + ")"
+					return true, nil
+				}
+				return false, nil
+			})
+		}
+		tasks := proc + "/" + name + "/task"
+		if _, serr := os.Stat(tasks); errors.Is(serr, fs.ErrNotExist) {
+			// The process exited (every live process has task/), or a
+			// fixture without threads.
+			err = scanFDs(proc + "/" + name + "/fd")
+		} else {
+			err = eachEntry(tasks, maxScanProcs, deadline, func(tid string) (bool, error) {
+				if _, cerr := strconv.Atoi(tid); cerr != nil {
+					return false, nil
+				}
+				ferr := scanFDs(tasks + "/" + tid + "/fd")
+				if errors.Is(ferr, fs.ErrNotExist) {
+					return false, nil // the thread exited
+				}
+				return who != "", ferr
+			})
+		}
 		switch {
 		case errors.Is(err, errTooMany):
 			return true, tooManyFDs
