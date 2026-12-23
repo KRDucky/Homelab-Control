@@ -132,7 +132,9 @@ by-id path once and keeps that file open through the command and the GPT read-ba
 - the helper reopens it with `O_EXCL` and closes it again: the kernel refuses that while the device is
   mounted (in any mount namespace), swap, an md or device-mapper member, or held by another `O_EXCL`
   opener;
-- it scans `/proc/<pid>/fd` of every other process (at most 65,536 processes and 1,048,576 files) and
+- it scans the descriptor table of every thread of every other process, `/proc/<pid>/task/<tid>/fd`
+  (a thread may have its own table after `unshare(CLONE_FILES)`, which `/proc/<pid>/fd` does not show;
+  independent review, #239 round 3), at most 65,536 processes and 4,194,304 files in all, and
   refuses when one has the device or a related device open (a whole disk's partitions, or a partition's
   disk), naming the process. A process whose open files cannot be read, or an open file whose device
   cannot be checked for any reason other than having just closed (EACCES, EIO, ENOMEM), refuses the
@@ -145,7 +147,9 @@ by-id path once and keeps that file open through the command and the GPT read-ba
   held open, so this ties the pinned file to the reviewed identity, its uniqueness, the partition extent
   and the geometry; the pin's own check covers only the device number (independent review, #239).
 - the directories the scan reads are walked 256 entries at a time, holding only the current batch, and
-  refused as soon as a limit is passed; one pass of the scan stops after 20 s.
+  refused as soon as a limit is passed. All passes and the waits between them share one 30 s deadline
+  (`PinBudget`), and the broker's wait for an apply is the tool's own timeout plus `PinBudget` plus a
+  margin, so a slow check cannot turn a finished write into a lost answer (#239 round 3).
 - the digest includes the related devices (sorted), so a partition that appears before the review under
   the pin refuses the write instead of escaping the opener scan.
 - after the command, the partition must still have the reviewed start and size (the extent); otherwise
