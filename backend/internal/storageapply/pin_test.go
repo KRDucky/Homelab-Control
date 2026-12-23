@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -239,5 +240,37 @@ func TestApplyRunsNothingWhenAnOpenFileCannotBeChecked(t *testing.T) {
 		if res.Code != CodeUnavailable || len(h.Runs) != 0 {
 			t.Fatalf("%s: %+v runs=%d", req.Kind, res, len(h.Runs))
 		}
+	}
+}
+
+// Codex review of #239, finding 4: a directory larger than the limit is
+// refused while it is read, not after it is held in memory and sorted.
+func TestReadDirBoundedRefusesPastTheLimit(t *testing.T) {
+	dir := t.TempDir()
+	for i := range 600 {
+		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := readDirBounded(dir, 600); err != nil || len(got) != 600 {
+		t.Fatalf("at the limit: %d %v", len(got), err)
+	}
+	if _, err := readDirBounded(dir, 599); !errors.Is(err, errTooMany) {
+		t.Fatalf("past the limit: %v", err)
+	}
+	f := newPinFixture(t)
+	fdDir := filepath.Join(f.root, "proc/4700/fd")
+	f.process(t, "4700", "many", "8:32")
+	for i := range maxScanFDs {
+		if i > 300 {
+			break
+		}
+		_ = os.WriteFile(filepath.Join(fdDir, strconv.Itoa(10+i)), nil, 0o600)
+	}
+	old := maxScanFDs
+	maxScanFDs = 100
+	t.Cleanup(func() { maxScanFDs = old })
+	if _, err := f.pin(); RefusalCode(err) != CodeUnavailable || !strings.Contains(err.Error(), "too many open files") {
+		t.Fatalf("over the fd limit: %v", err)
 	}
 }
