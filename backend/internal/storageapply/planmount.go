@@ -227,7 +227,11 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		StepLog("restore /etc/fstab")
 		switch err := host.RestoreFstab(m.after, m.before); {
 		case errors.Is(err, errFstabChanged):
-			return finish(OutcomeUncertain, why+"; then /etc/fstab had been changed by someone else, so its new line was left in place")
+			left = append(left, "/etc/fstab had been changed by someone else, so its new line was left in place")
+			if d := removeDir(); d != "" {
+				left = append(left, strings.TrimPrefix(d, "; "))
+			}
+			return finish(OutcomeUncertain, why+"; "+strings.Join(left, ", and "))
 		case err != nil:
 			return finish(OutcomeUncertain, why+"; then /etc/fstab could not be restored (copy in "+FstabBackup+")")
 		}
