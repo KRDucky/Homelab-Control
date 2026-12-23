@@ -66,3 +66,57 @@ func TestASharedControllerSerialDoesNotConfirm(t *testing.T) {
 		t.Fatalf("%+v %+v", r.New, r.Checks)
 	}
 }
+
+// Codex review of #232, finding 1: naa.X and eui.X share hex digits, so the
+// identity key cannot tell the two disks apart. Resolution refuses instead of
+// taking whichever disk is listed first, in either order.
+func TestAnIdentityMatchingTwoDisksIsRefused(t *testing.T) {
+	naa := disk("sdq", "wwn-0x5000cca252c8d2a1", "ZLNAA001", 20*gib)
+	naa.PersistentID = "wwn:naa.5000cca252c8d2a1"
+	eui := disk("sdr", "scsi-SEUI5000cca252c8d2a1", "ZLEUI001", 20*gib)
+	eui.PersistentID = "wwn:eui.5000cca252c8d2a1"
+	for _, order := range [][]storageinfo.Node{{naa, eui}, {eui, naa}} {
+		for _, name := range []string{"wwn:eui.5000cca252c8d2a1", "wwn:naa.5000cca252c8d2a1"} {
+			g := graph()
+			g.Nodes = append(g.Nodes, order...)
+			r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: name}, Facts{ZFS: zfsReport(t), Graph: g})
+			if r.OK || status(r, "new-identity") != "fail" || len(commands(r)) != 0 {
+				t.Fatalf("%s (%s first): %+v", name, order[0].Name, r.Checks)
+			}
+		}
+	}
+}
+
+// Codex review of #232, finding 2: a device serial confirms only when no
+// other whole disk reports the same value as a serial or controller serial,
+// in both directions and when the value is marked ambiguous.
+func TestASerialSharedAcrossKindsDoesNotConfirm(t *testing.T) {
+	sata := disk("sdq", "ata-DISK_CTRL1", "CTRL1", 20*gib)
+	nvme := disk("nvme1n1", "nvme-uuid.12345678-1234-1234-1234-123456789001", "", 20*gib)
+	nvme.PersistentID = "nvme-uuid:uuid.12345678-1234-1234-1234-123456789001"
+	nvme.Identifiers = append(nvme.Identifiers, storageinfo.Identifier{Kind: storageinfo.KindControllerSerial, Value: "CTRL1"})
+	ambiguous := disk("sds", "ata-OTHER", "", 20*gib)
+	ambiguous.PersistentID = "wwn:naa.5000cca252c8d2b2"
+	ambiguous.Identifiers = append(ambiguous.Identifiers, storageinfo.Identifier{Kind: storageinfo.KindSerial, Value: "SOLO1", Ambiguous: true})
+	solo := disk("sdt", "ata-DISK_SOLO1", "SOLO1", 20*gib)
+	for _, c := range []struct {
+		nodes []storageinfo.Node
+		new   string
+	}{
+		{[]storageinfo.Node{sata, nvme}, "serial:CTRL1"},
+		{[]storageinfo.Node{sata, nvme}, "nvme-uuid:uuid.12345678-1234-1234-1234-123456789001"},
+		{[]storageinfo.Node{solo, ambiguous}, "serial:SOLO1"},
+	} {
+		g := graph()
+		g.Nodes = append(g.Nodes, c.nodes...)
+		r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: c.new}, Facts{ZFS: zfsReport(t), Graph: g})
+		if r.New == nil || r.New.ConfirmWith != "" {
+			t.Fatalf("%s: %+v", c.new, r.New)
+		}
+	}
+	g := graph()
+	g.Nodes = append(g.Nodes, sata)
+	if r := Plan(Request{Technology: TechZFS, Target: "tank", Member: "vdb", New: "serial:CTRL1"}, Facts{ZFS: zfsReport(t), Graph: g}); r.New == nil || r.New.ConfirmWith != "CTRL1" {
+		t.Fatalf("unique serial: %+v", r.New)
+	}
+}

@@ -126,8 +126,8 @@ func validUUID(u string) bool {
 	if len(u) != 36 || u[8] != '-' || u[13] != '-' || u[18] != '-' || u[23] != '-' {
 		return false
 	}
-	h := strings.ReplaceAll(u, "-", "")
-	return lowerHex(h) && !allZero(h)
+	h := u[:8] + u[9:13] + u[14:18] + u[19:23] + u[24:]
+	return len(h) == 32 && lowerHex(h) && !allZero(h)
 }
 
 func lowerHex(s string) bool {

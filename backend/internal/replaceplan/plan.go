@@ -169,26 +169,33 @@ func (p *planner) disk(n *storageinfo.Node) *Disk {
 	// Serial is the device's own. An NVMe controller serial is shared by
 	// every namespace of the controller, so it confirms a replacement only
 	// when this observation shows one disk with it.
-	if serial, controller := storageinfo.LabelSerial(*n); controller {
+	// Either kind confirms only when no other whole disk reports the same
+	// value as a serial or a controller serial, ambiguous or not.
+	serial, controller := storageinfo.LabelSerial(*n)
+	if controller {
 		d.ControllerSerial = serial
-		if p.labelSerialCount(serial) == 1 {
-			d.ConfirmWith = serial
-		}
 	} else {
-		d.Serial, d.ConfirmWith = serial, serial
+		d.Serial = serial
+	}
+	if serial != "" && p.serialCount(serial) == 1 {
+		d.ConfirmWith = serial
 	}
 	return d
 }
 
-// labelSerialCount counts the whole disks whose label serial is s.
-func (p *planner) labelSerialCount(s string) int {
+// serialCount counts the whole disks that report s as a serial or a
+// controller serial, including values the inventory marked ambiguous.
+func (p *planner) serialCount(s string) int {
 	count := 0
 	for _, n := range p.graph.Nodes {
 		if n.Kind != storageinfo.KindBlock {
 			continue
 		}
-		if serial, _ := storageinfo.LabelSerial(n); serial == s {
-			count++
+		for _, id := range n.Identifiers {
+			if (id.Kind == storageinfo.KindSerial || id.Kind == storageinfo.KindControllerSerial) && id.Value == s {
+				count++
+				break
+			}
 		}
 	}
 	return count
@@ -328,10 +335,22 @@ func (p *planner) resolveNew(name string) (string, bool) {
 	if !ok {
 		return name, true
 	}
-	for _, n := range p.graph.Nodes {
+	var match *storageinfo.Node
+	for i := range p.graph.Nodes {
+		n := &p.graph.Nodes[i]
 		if k, _ := persistKey(n.PersistentID); k != key || n.Kind != storageinfo.KindBlock {
 			continue
 		}
+		// The key compares a WWN by its hex digits, so naa.X and eui.X meet
+		// here. Two disks that match cannot be told apart: refuse.
+		if match != nil {
+			p.check("new-identity", "fail", "%s matches more than one disk (%s and %s); name the new disk by its /dev/disk/by-id name", name, match.Name, n.Name)
+			return "", false
+		}
+		match = n
+	}
+	if match != nil {
+		n := match
 		var ids []string
 		for _, id := range n.Identifiers {
 			if id.Kind == "by-id" && !id.Ambiguous {

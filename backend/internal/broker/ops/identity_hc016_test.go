@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"homelab-control/backend/internal/broker/proto"
+	"homelab-control/backend/internal/broker/runner"
 	. "homelab-control/backend/internal/broker/types"
 )
 
@@ -97,5 +98,23 @@ func TestPartitionIdentitySpellings(t *testing.T) {
 	}
 	if plan.(PartitionWritePlan).IdentityKind != "wwn" {
 		t.Fatalf("%+v", plan)
+	}
+	// Codex review of #232, finding 5: apply the plan with another spelling
+	// of the same identity; sfdisk runs once on the planned disk.
+	runs := 0
+	env.PartSfdisk = func(_ context.Context, argv []string, _ []byte) (runner.Result, error) {
+		runs++
+		if argv[len(argv)-1] != ext4TestByID {
+			t.Errorf("argv %v", argv)
+		}
+		return runner.Result{ExitCode: 0}, nil
+	}
+	applyRaw, _ := json.Marshal(partApplyApplyArgs{
+		ByID: ext4TestByID, IdentityKind: "wwn", IdentityValue: "naa.5000cca252c8d2a1",
+		Confirm: []string{"partition"}, DiskBytes: 8 << 20, Parts: partSlice(), Token: plan.(PartitionWritePlan).Token,
+	})
+	got, err := partApplyApply(context.Background(), env, applyRaw)
+	if err != nil || got.(PartitionWriteOutcome).Outcome != OutcomeSucceeded || runs != 1 {
+		t.Fatalf("cross-spelling apply: %+v %v runs=%d", got, err, runs)
 	}
 }

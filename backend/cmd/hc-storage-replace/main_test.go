@@ -305,3 +305,36 @@ func TestAControllerSerialEqualToAnotherDisksSerialDoesNotConfirm(t *testing.T) 
 		t.Fatalf("%+v", res)
 	}
 }
+
+// Codex review of #232, finding 5: the digest binds the confirming serial.
+// Only the controller serial changes between review and apply (unique both
+// times); the stale digest is refused and nothing runs.
+func TestTheDigestBindsTheControllerSerial(t *testing.T) {
+	w := newWorld()
+	serial := "CTRL1"
+	d := w.deps(t)
+	graph := d.graph
+	d.graph = func(ctx context.Context) (storageinfo.Graph, error) {
+		g, err := graph(ctx)
+		for i := range g.Nodes {
+			if g.Nodes[i].Name == "vdx" {
+				g.Nodes[i].PersistentID = "nvme-uuid:uuid.12345678-1234-1234-1234-123456789abc"
+				g.Nodes[i].Identifiers = []storageinfo.Identifier{{Kind: storageinfo.KindControllerSerial, Value: serial}, {Kind: "by-id", Value: "virtio-NEW1"}}
+			}
+		}
+		return g, err
+	}
+	rev := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, d)
+	if rev.Refused != "" || rev.Digest == "" {
+		t.Fatalf("%+v", rev)
+	}
+	serial = "CTRL2"
+	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeApply, Plan: plan, Digest: rev.Digest, ConfirmSerial: "CTRL2"}, d)
+	if res.Refused == "" || len(w.ran) != 0 {
+		t.Fatalf("stale digest accepted: %+v ran=%q", res, w.ran)
+	}
+	again := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, d)
+	if again.Digest == rev.Digest {
+		t.Fatal("the digest does not change with the controller serial")
+	}
+}

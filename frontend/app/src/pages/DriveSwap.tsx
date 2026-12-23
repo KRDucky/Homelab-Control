@@ -25,6 +25,7 @@ import {
   type RebuildState,
 } from '../driveSwap';
 import { formatBytes } from '../format';
+import { controllerSiblings, labelSerialIsShared } from '../storageModel';
 import type { StorageInventory, StorageNode } from '../storageModel';
 import { ReplaceReport, RunReplacement } from './ReplacePlan';
 
@@ -577,6 +578,29 @@ function RemoveStep({
     true,
   );
   const baseline = [...state.baseline, ...(state.newId ? [state.newId] : [])];
+  // A drive named by its NVMe controller serial may hold other namespaces.
+  // Pulling it disconnects them, so no removal instruction until the
+  // inventory shows it holds none.
+  const siblings = inv ? controllerSiblings(inv, old) : labelSerialIsShared(old) ? null : undefined;
+  if (siblings === null || (siblings && siblings.length > 0)) {
+    return (
+      <div>
+        {siblings === null ? (
+          <p role="status">Checking whether the drive holds other namespaces before you remove it…</p>
+        ) : (
+          <p role="alert">
+            <strong>Do not remove the drive yet.</strong> Its controller serial{' '}
+            <code>{labelSerial(old)}</code> is also reported by {siblings.map((n) => n.name).join(', ')},
+            other namespaces on the same physical drive. Removing it disconnects them too. Move their data off
+            and stop using them first, then check again.
+          </p>
+        )}
+        <button type="button" onClick={check}>
+          Check now
+        </button>
+      </div>
+    );
+  }
   return (
     <div>
       <p>

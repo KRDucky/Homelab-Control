@@ -165,3 +165,18 @@ func TestReplaceHelperDownIsUnavailable(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// Codex review of #232, finding 6: a first command that did not finish
+// (exit -1: timed out, killed, or not started) may have changed the pool, so
+// the outcome is uncertain. A command that exited with a status still fails.
+func TestReplaceFirstCommandThatDidNotFinishIsUncertain(t *testing.T) {
+	step := func(code int) replaceexec.Result {
+		return replaceexec.Result{Steps: []replaceexec.StepResult{{Argv: []string{"zpool", "replace", "tank", "vdb", "/dev/disk/by-id/virtio-NEW"}, ExitCode: code}}}
+	}
+	if out := classifyReplace("op", step(-1), nil); out.Outcome != OutcomeUncertain || len(out.Recovery) == 0 || !strings.Contains(out.Message, "did not finish") {
+		t.Fatalf("unfinished: %+v", out)
+	}
+	if out := classifyReplace("op", step(1), nil); out.Outcome != OutcomeFailed {
+		t.Fatalf("exit 1: %+v", out)
+	}
+}

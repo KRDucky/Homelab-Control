@@ -291,6 +291,28 @@ export function nvmeName(node: StorageNode, hardware?: StorageHardware): string 
   return parts.length ? parts.join(' · ') : undefined;
 }
 
+/**
+ * The other disks that report the same NVMe controller serial as node, when
+ * node is known to a person by that controller serial: namespaces of one
+ * physical drive. Pulling the drive disconnects all of them. Undefined when
+ * node is not named by a controller serial (its own serial, or none).
+ */
+export function controllerSiblings(inv: StorageInventory, node: StorageNode): StorageNode[] | undefined {
+  const id = labelIdentifier(node);
+  if (id?.kind !== 'controller-serial') return undefined;
+  return inv.graph.nodes.filter(
+    (n) =>
+      n.id !== node.id &&
+      n.kind === node.kind &&
+      (n.identifiers ?? []).some((i) => i.kind === 'controller-serial' && i.value === id.value),
+  );
+}
+
+/** Whether a person knows node by a controller serial that namespaces may share. */
+export function labelSerialIsShared(node: StorageNode): boolean {
+  return labelIdentifier(node)?.kind === 'controller-serial';
+}
+
 /** Display choice only: persistent associations never depend on this label. */
 export function driveLabel(node: StorageNode, hardware?: StorageHardware) {
   if (!node.device_number) return { value: node.name, kind: node.kind, warning: '' };

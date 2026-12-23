@@ -212,4 +212,51 @@ describe('guided drive swap', () => {
     render(swap());
     expect(await screen.findByText(/40.5% done/)).toBeTruthy();
   });
+
+  // Codex review of #232, finding 3: a drive known by its NVMe controller
+  // serial may hold other namespaces. No removal instruction while one is
+  // present; the instruction appears once it is gone.
+  it('does not say to remove a drive whose controller still has other namespaces', async () => {
+    const ns = (name: string, uuid: string): StorageNode => ({
+      id: `block:${name}`,
+      kind: 'block',
+      name,
+      persistent_id: `nvme-uuid:uuid.${uuid}`,
+      identifiers: [{ kind: 'controller-serial', value: 'S6CTRL01', source: 'sysfs', ambiguous: false }],
+      identity_status: 'observed',
+      size_bytes: 2 * GiB,
+      evidence: [],
+    });
+    const nvmeOld = ns('nvme1n1', '12345678-1234-1234-1234-123456789001');
+    const sibling = ns('nvme1n2', '12345678-1234-1234-1234-123456789002');
+    const world = host();
+    world.disks = [nvmeOld, sibling, mate, fresh];
+    localStorage.setItem(
+      `hc.driveSwap.${nvmeOld.persistent_id}`,
+      JSON.stringify({
+        phase: 'remove',
+        membership: { technology: 'zfs', target: 'tank', member: 'vdb' },
+        baseline: [nvmeOld.persistent_id, sibling.persistent_id, 'serial:MATE'],
+        newId: 'serial:NEW',
+        newSerial: 'NEW',
+      }),
+    );
+    render(
+      <DriveSwap
+        old={nvmeOld}
+        csrf="c"
+        canRun
+        onUnauthorized={() => {}}
+        pollMs={60000}
+        rebuildPollMs={60000}
+      />,
+    );
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/Do not remove the drive yet/);
+    expect(alert.textContent).toMatch(/nvme1n2/);
+    expect(screen.queryByText(/Remove the old drive now/)).toBeNull();
+    world.disks = [nvmeOld, mate, fresh];
+    fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+    expect(await screen.findByText(/Remove the old drive now/)).toBeTruthy();
+  });
 });

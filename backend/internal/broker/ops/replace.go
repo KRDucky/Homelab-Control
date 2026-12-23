@@ -226,6 +226,11 @@ func classifyReplace(opID string, res replaceexec.Result, callErr error) Replace
 	case res.Refused != "":
 		out.Outcome = OutcomeUncertain
 		out.Message = fmt.Sprintf("%d command(s) ran, then the helper refused the rest: %s.", ran, res.Refused)
+	case failed && ran == 1 && res.Steps[0].ExitCode < 0:
+		// -1: the command timed out, was killed or could not be started; it
+		// may have changed the pool or array before it stopped.
+		out.Outcome = OutcomeUncertain
+		out.Message = fmt.Sprintf("%s did not finish. It may have changed the pool or array. It was not retried.", strings.Join(res.Steps[0].Argv[:2], " "))
 	case failed && ran == 1:
 		out.Outcome = OutcomeFailed
 		out.Message = fmt.Sprintf("%s exited with status %d; nothing else was run.", strings.Join(res.Steps[0].Argv[:2], " "), res.Steps[0].ExitCode)

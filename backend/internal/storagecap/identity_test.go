@@ -59,6 +59,10 @@ func TestCanonicalIdentity(t *testing.T) {
 		{IdentityWWN, "5000cca252c8d2zz"},
 		{IdentityNVMeUUID, "00000000-0000-0000-0000-000000000000"},
 		{IdentityNVMeUUID, "naa.5000cca252c8d2a1"},
+		// Codex review of #232, finding 4: a hyphen in a hex group.
+		{IdentityNVMeUUID, "12345678-1234-1234-1234-123456789ab-"},
+		{IdentityNVMeUUID, "12345678-1234-1234-1234-1234567-9abc"},
+		{IdentityNVMeUUID, "uuid.12345678-1234-1234-1234-12345678-abc"},
 		{IdentitySerial, ""},
 		{IdentitySerial, " PADDED "},
 		{IdentityByID, "wwn-0x5000cca252c8d2a1"},
