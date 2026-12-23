@@ -63,6 +63,7 @@ type plan struct {
 	mount   *mountPlan
 	lvm     *lvmPlan
 	key     string // identityKey of the reviewed identity, checked again after the write
+	extent  string // the reviewed partition start and size ("" for a whole disk), checked again after the write
 }
 
 // Review re-reads the disk and returns the facts and digest of the action,
@@ -116,7 +117,7 @@ func review(host Host, req Request) (plan, error) {
 	if err != nil {
 		return plan{}, err
 	}
-	p.facts.Rdev, p.related, p.key = fact.Rdev, fact.Related, identityKey(string(dev.Kind), dev.Value)
+	p.facts.Rdev, p.extent, p.related, p.key = fact.Rdev, fact.Extent, fact.Related, identityKey(string(dev.Kind), dev.Value)
 	if req.Kind == KindMkfsXFS || req.Kind == KindMkfsBtrfs {
 		found, err := Signatures(func(off int64) ([]byte, error) { return host.Superblock(req.Device.ByID, off) })
 		if err != nil {
@@ -311,6 +312,10 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 		return OutcomeUncertain, p.tool + " exited 0, but the disk no longer reports the reviewed identity as its own, so the result is not verified."
 	case !reports:
 		return OutcomeUncertain, p.tool + " failed and the disk no longer reports the reviewed identity as its own, so the result is not verified."
+	case after.Extent != p.extent && exit == 0:
+		return OutcomeUncertain, p.tool + " exited 0, but the partition no longer has the reviewed start and size, so the result is not verified."
+	case after.Extent != p.extent:
+		return OutcomeUncertain, p.tool + " failed and the partition no longer has the reviewed start and size, so the result is not verified."
 	case shared && exit == 0:
 		return OutcomeUncertain, p.tool + " exited 0, but another disk also reports the reviewed identity, so the result cannot be tied to one disk and is not verified."
 	case shared:
