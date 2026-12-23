@@ -838,6 +838,10 @@ export interface ReplaceDisk {
   node: string;
   by_id?: string;
   serial?: string;
+  /** NVMe controller serial printed on the label, when the disk reports no serial of its own. */
+  controller_serial?: string;
+  /** The label serial a replacement is confirmed with: the disk's own, else a controller serial no other disk shares. */
+  confirm_with?: string;
   persistent_id?: string;
   size_bytes?: number;
 }
@@ -857,7 +861,7 @@ export interface ReplacePlanRequest {
   technology: 'zfs' | 'md' | 'btrfs';
   target: string;
   member: string;
-  /** The replacement disk's /dev/disk/by-id name, or its persistent identity (serial:... or wwn:...). */
+  /** The replacement disk's /dev/disk/by-id name, or its persistent identity (wwn:..., nvme-uuid:... or serial:...). */
   new: string;
 }
 
@@ -1220,6 +1224,8 @@ export interface LayoutAssignment {
   confidence: 'unverified';
   assigned_by: string;
   assigned_at: string;
+  /** Label serial recorded at assignment (HC-016); display only, absent for older rows. */
+  serial?: string;
 }
 export interface LayoutCell {
   row: number;

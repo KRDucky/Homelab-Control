@@ -52,6 +52,9 @@ type LayoutAssignment struct {
 	Confidence string    `json:"confidence"`
 	AssignedBy string    `json:"assigned_by"`
 	AssignedAt time.Time `json:"assigned_at"`
+	// Serial is the label serial recorded at assignment (display only;
+	// empty for assignments made before HC-016 or for a drive without one).
+	Serial string `json:"serial,omitempty"`
 }
 
 type LayoutCell struct {
@@ -184,7 +187,7 @@ func (l *LayoutStore) List(ctx context.Context) ([]Chassis, error) {
 		return nil, err
 	}
 	cells, err := l.db.sql.QueryContext(ctx, `SELECT c.chassis_id,c.row_index,c.col_index,c.kind,c.label,
-		a.identity,a.provenance,a.confidence,a.assigned_by,a.assigned_at
+		a.identity,a.provenance,a.confidence,a.assigned_by,a.assigned_at,a.serial
 		FROM layout_cells c LEFT JOIN layout_assignments a
 		ON a.chassis_id=c.chassis_id AND a.row_index=c.row_index AND a.col_index=c.col_index
 		ORDER BY c.chassis_id,c.row_index,c.col_index`)
@@ -195,13 +198,13 @@ func (l *LayoutStore) List(ctx context.Context) ([]Chassis, error) {
 	for cells.Next() {
 		var id int64
 		var cell LayoutCell
-		var identity, provenance, confidence, by, at sql.NullString
-		if err := cells.Scan(&id, &cell.Row, &cell.Col, &cell.Kind, &cell.Label, &identity, &provenance, &confidence, &by, &at); err != nil {
+		var identity, provenance, confidence, by, at, serial sql.NullString
+		if err := cells.Scan(&id, &cell.Row, &cell.Col, &cell.Kind, &cell.Label, &identity, &provenance, &confidence, &by, &at, &serial); err != nil {
 			return nil, err
 		}
 		if identity.Valid {
 			when, _ := time.Parse(time.RFC3339Nano, at.String)
-			cell.Assignment = &LayoutAssignment{Identity: identity.String, Provenance: provenance.String, Confidence: confidence.String, AssignedBy: by.String, AssignedAt: when}
+			cell.Assignment = &LayoutAssignment{Identity: identity.String, Provenance: provenance.String, Confidence: confidence.String, AssignedBy: by.String, AssignedAt: when, Serial: serial.String}
 		}
 		if i, ok := index[id]; ok {
 			out[i].Cells = append(out[i].Cells, cell)
@@ -417,9 +420,9 @@ func (l *LayoutStore) Delete(ctx context.Context, id int64, expectedVersion int6
 
 // Assign records a manual, unverified assignment. An occupied bay, a non-bay
 // cell or an identity already assigned elsewhere is a conflict: nothing is
-// overwritten or moved.
-func (l *LayoutStore) Assign(ctx context.Context, id int64, row, col int, identity, by string, expectedVersion int64, at time.Time) error {
-	if !ValidAssignableIdentity(identity) || by == "" {
+// overwritten or moved. serial is the drive's label serial, display only.
+func (l *LayoutStore) Assign(ctx context.Context, id int64, row, col int, identity, serial, by string, expectedVersion int64, at time.Time) error {
+	if !ValidAssignableIdentity(identity) || by == "" || !printable(serial, 256) {
 		return ErrLayoutInvalid
 	}
 	tx, err := l.db.sql.BeginTx(ctx, nil)
@@ -445,8 +448,8 @@ func (l *LayoutStore) Assign(ctx context.Context, id int64, row, col int, identi
 	if n > 0 {
 		return ErrLayoutConflict
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO layout_assignments(chassis_id,row_index,col_index,identity,provenance,confidence,assigned_by,assigned_at) VALUES (?,?,?,?,'manual','unverified',?,?)`,
-		id, row, col, identity, by, stamp(at)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO layout_assignments(chassis_id,row_index,col_index,identity,provenance,confidence,assigned_by,assigned_at,serial) VALUES (?,?,?,?,'manual','unverified',?,?,?)`,
+		id, row, col, identity, by, stamp(at), serial); err != nil {
 		return fmt.Errorf("record assignment: %w", err)
 	}
 	if err := casBump(ctx, tx, id, expectedVersion, at); err != nil {

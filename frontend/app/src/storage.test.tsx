@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Storage } from './pages/Storage';
-import { DRIVE_LABEL_KEY, driveLabel, type StorageInventory, type StorageNode } from './storageModel';
+import { driveLabel, labelSerial, type StorageInventory, type StorageNode } from './storageModel';
 
 // Synthetic fixture only. Production Storage never supplies placeholder data.
 const observation: StorageInventory = {
@@ -71,16 +71,17 @@ afterEach(() => {
 });
 
 describe('Storage read-only interface', () => {
-  it('defaults to serial, switches to WWN and preserves corroborating details', async () => {
+  // HC-016 (owner 2026-12-21): drives are always named by their label serial;
+  // there is no WWN display option.
+  it('names drives by serial, offers no WWN option and preserves corroborating details', async () => {
     render(<Storage csrf="example-csrf" onUnauthorized={() => undefined} />);
     const inspect = await screen.findByRole('button', { name: 'Inspect SERIAL-A' });
     expect(screen.getAllByText('Not established').length).toBeGreaterThan(0);
     fireEvent.click(inspect);
     expect(screen.getByRole('heading', { name: 'Selected resource' })).toBeTruthy();
     expect(screen.getByText('None — no manual bay assignment is present for this drive')).toBeTruthy();
-    fireEvent.change(screen.getByLabelText('Identify drives by'), { target: { value: 'wwn' } });
-    expect(screen.getByRole('button', { name: 'Inspect WWN-A' })).toBeTruthy();
-    expect(localStorage.getItem(DRIVE_LABEL_KEY)).toBe('wwn');
+    expect(screen.queryByLabelText('Identify drives by')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Inspect WWN-A' })).toBeNull();
     const table = screen.getByRole('table', { name: 'Relationships of selected resource' });
     expect(within(table).getByText('mounted-as')).toBeTruthy();
     expect(within(table).getByText('/fixture-data')).toBeTruthy();
@@ -134,7 +135,7 @@ describe('Storage read-only interface', () => {
         ambiguous: id.kind === 'serial',
       })),
     };
-    const label = driveLabel(node, 'serial-id');
+    const label = driveLabel(node);
     expect(label.value).toBe('WWN-A');
     expect(label.warning).toContain('duplicated');
   });
@@ -396,19 +397,82 @@ describe('drive label policy', () => {
     source: 'example',
     ambiguous,
   });
-  it('keeps the persistent identity independent of the display preference', () => {
+  // Owner 2026-12-21: an NVMe drive is found by make/model and slot, plus the
+  // controller serial U.2/U.3 drives carry; a disk with its own serial keeps it.
+  it('names an NVMe drive by model, slot and controller serial', () => {
+    const nvme = {
+      ...base,
+      id: 'block:nvme',
+      name: 'nvme0n1',
+      persistent_id: 'nvme-uuid:uuid.12345678-1234-1234-1234-123456789abc',
+      identifiers: [
+        id('controller-serial', 'S6NVME0001'),
+        id('nvme-uuid', 'uuid.12345678-1234-1234-1234-123456789abc'),
+      ],
+    };
+    const hardware = (slot?: string) => ({
+      status: 'observed' as const,
+      source: 'example',
+      enclosures: [],
+      notes: [],
+      controllers: [
+        {
+          id: 'pci:0000:3d:00.0',
+          kind: 'nvme' as const,
+          model: 'Example NVMe 1TB',
+          pci_address: '0000:3d:00.0',
+          ...(slot ? { slot } : {}),
+        },
+      ],
+      links: [{ node: 'block:nvme', controller_id: 'pci:0000:3d:00.0', port: 'nvme0' }],
+    });
+    expect(driveLabel(nvme, hardware('U2-Bay3')).value).toBe(
+      'Example NVMe 1TB · firmware slot U2-Bay3 · S/N S6NVME0001',
+    );
+    expect(driveLabel(nvme, hardware()).value).toBe('Example NVMe 1TB · PCI 0000:3d:00.0 · S/N S6NVME0001');
+    expect(driveLabel(nvme).value).toBe('S6NVME0001');
+    const own = { ...nvme, identifiers: [id('serial', 'OWN1'), ...nvme.identifiers] };
+    expect(driveLabel(own, hardware('U2-Bay3')).value).toBe('OWN1');
+    // Two namespaces of one controller: each is named, and an ambiguous
+    // controller serial keeps the duplicate warning.
+    const two = hardware('U2-Bay3');
+    two.links.push({ node: 'block:nvme2', controller_id: 'pci:0000:3d:00.0', port: 'nvme0' });
+    expect(driveLabel(nvme, two).value).toBe(
+      'Example NVMe 1TB · firmware slot U2-Bay3 · S/N S6NVME0001 · namespace nvme0n1',
+    );
+    const dup = { ...nvme, identifiers: [id('controller-serial', 'S6NVME0001', true)] };
+    expect(driveLabel(dup, hardware('U2-Bay3')).warning).toMatch(/duplicated/);
+  });
+
+  // HC-016 review: with no unambiguous serial, the by-id name that carries the
+  // serial is shown before a designator-only wwn- name, and the drive-swap
+  // label agrees with the Storage label.
+  it('prefers a by-id name carrying the serial and agrees with labelSerial', () => {
+    const node = {
+      ...base,
+      persistent_id: 'wwn:naa.5000000000000001',
+      identifiers: [
+        id('serial', 'CLONE', true),
+        id('by-id', 'wwn-0x5000000000000001'),
+        id('by-id', 'ata-EXAMPLE_DISK_CLONE'),
+        id('wwn', 'naa.5000000000000001'),
+      ],
+    };
+    expect(driveLabel(node).value).toBe('ata-EXAMPLE_DISK_CLONE');
+    expect(labelSerial(node)).toBe('ata-EXAMPLE_DISK_CLONE');
+  });
+  it('shows the serial while the persistent identity stays the WWN', () => {
     const node = {
       ...base,
       persistent_id: 'wwn:naa.5000000000000001',
       identifiers: [id('wwn', 'naa.5000000000000001'), id('serial', 'SER-1')],
     };
-    expect(driveLabel(node, 'serial-id')).toMatchObject({ value: 'SER-1', warning: '' });
-    expect(driveLabel(node, 'wwn')).toMatchObject({ value: 'naa.5000000000000001', warning: '' });
+    expect(driveLabel(node)).toMatchObject({ value: 'SER-1', warning: '' });
     expect(node.persistent_id).toBe('wwn:naa.5000000000000001');
   });
   it('never presents a vendor-derived wwid as a WWN', () => {
     const node = { ...base, identifiers: [id('t10-vendor-id', 't10.ATA EXAMPLE')] };
-    const label = driveLabel(node, 'wwn');
+    const label = driveLabel(node);
     expect(label.kind).toBe('t10-vendor-id');
     expect(label.warning).toContain('unavailable');
   });
@@ -420,14 +484,14 @@ describe('drive label policy', () => {
         { ...id('controller-serial', 'CTRL-1'), scope: 'controller' as const },
       ],
     };
-    expect(driveLabel(node, 'serial-id')).toMatchObject({
+    expect(driveLabel(node)).toMatchObject({
       value: 'CTRL-1',
       kind: 'controller-serial',
       warning: '',
     });
   });
   it('falls back to the volatile name with a warning when nothing unique exists', () => {
-    const label = driveLabel({ ...base, identifiers: [id('serial', 'CLONE', true)] }, 'serial-id');
+    const label = driveLabel({ ...base, identifiers: [id('serial', 'CLONE', true)] });
     expect(label.kind).toBe('volatile name');
     expect(label.warning).toContain('Do not use');
   });

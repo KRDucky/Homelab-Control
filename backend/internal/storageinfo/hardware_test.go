@@ -100,6 +100,8 @@ func (s *sysfsTree) hba() {
 	s.put("sys/class/nvme/nvme0/transport", "pcie")
 	s.put("sys/class/nvme/nvme0/address", "0000:3d:00.0")
 	s.put("sys/class/nvme/nvme0/model", "Example NVMe")
+	s.put("sys/bus/pci/slots/U2-Bay3/address", "0000:3d:00")
+	s.put("sys/bus/pci/slots/7/address", "0000:5e:00")
 }
 
 // enclosure adds an SES enclosure at end_device-0:0:<n> with the given
@@ -211,6 +213,16 @@ func TestHardwareControllersEnclosureAndLinks(t *testing.T) {
 	}
 	if l := linkOf(h, nodeByName(t, g, "nvme0n1").ID); l == nil || l.ControllerID != "pci:0000:3d:00.0" || l.Port != "nvme0" {
 		t.Fatalf("nvme link %+v", l)
+	}
+	// The PCI slot name follows the controller's device (U2-Bay3); a slot
+	// holding another device (7) names nothing here.
+	for _, c := range h.Controllers {
+		if c.ID == "pci:0000:3d:00.0" && (c.Slot != "U2-Bay3" || c.Model != "Example NVMe") {
+			t.Fatalf("nvme controller %+v", c)
+		}
+		if c.Kind != "nvme" && c.Slot != "" {
+			t.Fatalf("slot on a non-NVMe controller %+v", c)
+		}
 	}
 }
 

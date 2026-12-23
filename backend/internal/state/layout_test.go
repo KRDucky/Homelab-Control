@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -32,7 +33,7 @@ func TestLayoutMigrationFromVersionTwoKeepsBackupAndSnapshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if v, _ := db.Version(context.Background()); v != 4 || db.Backup == "" {
+	if v, _ := db.Version(context.Background()); v != SchemaVersion() || db.Backup == "" {
 		t.Fatalf("version %d backup %q", v, db.Backup)
 	}
 	if _, ok, err := db.StorageSnapshots().Latest(context.Background()); !ok || err != nil {
@@ -53,7 +54,7 @@ func TestLayoutPersistsAcrossReopenAndNeverOverwritesAssignments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Layouts().Assign(ctx, id, 0, 0, "wwn:naa.5000000000000f01", "admin", 1, now); err != nil {
+	if err := db.Layouts().Assign(ctx, id, 0, 0, "wwn:naa.5000000000000f01", "", "admin", 1, now); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
@@ -74,9 +75,9 @@ func TestLayoutPersistsAcrossReopenAndNeverOverwritesAssignments(t *testing.T) {
 	}
 
 	conflicts := map[string]error{
-		"occupied bay":           l.Assign(ctx, id, 0, 0, "serial:OTHER", "admin", 2, now),
-		"identity elsewhere":     l.Assign(ctx, id, 0, 1, "wwn:naa.5000000000000f01", "admin", 2, now),
-		"non-bay cell":           l.Assign(ctx, id, 1, 2, "serial:OTHER", "admin", 2, now),
+		"occupied bay":           l.Assign(ctx, id, 0, 0, "serial:OTHER", "", "admin", 2, now),
+		"identity elsewhere":     l.Assign(ctx, id, 0, 1, "wwn:naa.5000000000000f01", "", "admin", 2, now),
+		"non-bay cell":           l.Assign(ctx, id, 1, 2, "serial:OTHER", "", "admin", 2, now),
 		"shrink drops assigned":  l.Update(ctx, id, ChassisSpec{Name: "Main NAS", Kind: "server", Rows: 1, Cols: 1, Cells: []CellSpec{{Row: 0, Col: 0, Kind: "empty"}}}, 2, now),
 		"delete with assignment": l.Delete(ctx, id, 2),
 	}
@@ -86,7 +87,7 @@ func TestLayoutPersistsAcrossReopenAndNeverOverwritesAssignments(t *testing.T) {
 		}
 	}
 	for _, weak := range []string{"by-id:ata-X", "t10-vendor-id:ATA X", "sda", "8:0", "block:abc", "serial:"} {
-		if err := l.Assign(ctx, id, 0, 1, weak, "admin", 2, now); !errors.Is(err, ErrLayoutInvalid) {
+		if err := l.Assign(ctx, id, 0, 1, weak, "", "admin", 2, now); !errors.Is(err, ErrLayoutInvalid) {
 			t.Errorf("%q accepted: %v", weak, err)
 		}
 	}
@@ -199,7 +200,7 @@ func TestLayoutOptimisticConcurrency(t *testing.T) {
 		t.Fatalf("stale update accepted: %v", err)
 	}
 	// Assign with the current version (2) succeeds and bumps to 3.
-	if err := l.Assign(ctx, id, 0, 0, "serial:X", "admin", 2, now); err != nil {
+	if err := l.Assign(ctx, id, 0, 0, "serial:X", "", "admin", 2, now); err != nil {
 		t.Fatal(err)
 	}
 	// Stale unassign (version 2, now at 3) is refused.
@@ -220,5 +221,45 @@ func TestLayoutOptimisticConcurrency(t *testing.T) {
 	// The current version still deletes an unassigned chassis.
 	if err := l.Delete(ctx, id2, 1); err != nil {
 		t.Fatalf("current-version delete failed: %v", err)
+	}
+}
+
+// HC-016: the label serial is stored with the assignment, bounded and
+// printable; an existing row (empty serial) still reads back.
+func TestAssignRecordsLabelSerial(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(filepath.Join(dir(t), "state.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	l := db.Layouts()
+	now := time.Now()
+	id, err := l.Create(ctx, ChassisSpec{Name: "NAS", Kind: "server", Rows: 1, Cols: 2, Cells: []CellSpec{{Row: 0, Col: 0, Kind: "hdd-3.5"}, {Row: 0, Col: 1, Kind: "hdd-3.5"}}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The inventory accepts serials up to 256 characters; so does the bay.
+	if err := l.Assign(ctx, id, 0, 0, "wwn:naa.5000000000000f01", strings.Repeat("S", 256), "admin", 1, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Unassign(ctx, id, 0, 0, 2, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Assign(ctx, id, 0, 0, "wwn:naa.5000000000000f01", "ZL0ABC12", "admin", 3, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Assign(ctx, id, 0, 1, "serial:OTHER", strings.Repeat("x", 257), "admin", 4, now); !errors.Is(err, ErrLayoutInvalid) {
+		t.Fatal("an unbounded serial was stored:", err)
+	}
+	if err := l.Assign(ctx, id, 0, 1, "serial:OTHER", "bad\x00serial", "admin", 4, now); !errors.Is(err, ErrLayoutInvalid) {
+		t.Fatal("a non-printable serial was stored:", err)
+	}
+	list, err := l.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := list[0].Cells[0].Assignment; a == nil || a.Serial != "ZL0ABC12" || a.Identity != "wwn:naa.5000000000000f01" {
+		t.Fatalf("%+v", list[0].Cells[0])
 	}
 }

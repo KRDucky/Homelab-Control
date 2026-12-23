@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"homelab-control/backend/internal/storagecap"
 	"homelab-control/backend/internal/storageinfo"
 	"homelab-control/backend/internal/storagetools"
 )
@@ -70,11 +71,19 @@ type Step struct {
 // Disk is the identity shown to a person, so the label on the drive can be
 // checked before anything is pulled or written.
 type Disk struct {
-	Node       string `json:"node"`
-	ByID       string `json:"by_id,omitempty"`
-	Serial     string `json:"serial,omitempty"`
-	Persistent string `json:"persistent_id,omitempty"`
-	SizeBytes  uint64 `json:"size_bytes,omitempty"`
+	Node   string `json:"node"`
+	ByID   string `json:"by_id,omitempty"`
+	Serial string `json:"serial,omitempty"`
+	// ControllerSerial is the NVMe controller serial printed on the label,
+	// set only when the disk reports no serial of its own.
+	ControllerSerial string `json:"controller_serial,omitempty"`
+	// ConfirmWith is the label serial a replacement is confirmed with: the
+	// disk's own serial, else its NVMe controller serial when no other disk
+	// in the observation shares that controller (U.2/U.3 and single-namespace
+	// M.2 drives). Empty when the label cannot tell the disk apart.
+	ConfirmWith string `json:"confirm_with,omitempty"`
+	Persistent  string `json:"persistent_id,omitempty"`
+	SizeBytes   uint64 `json:"size_bytes,omitempty"`
 }
 
 // Report is the plan.
@@ -153,14 +162,86 @@ func (p *planner) node(name string) *storageinfo.Node {
 func (p *planner) disk(n *storageinfo.Node) *Disk {
 	d := &Disk{Node: n.Name, Persistent: n.PersistentID, SizeBytes: n.SizeBytes}
 	for _, id := range n.Identifiers {
-		switch {
-		case id.Kind == storageinfo.KindSerial && d.Serial == "" && !id.Ambiguous:
-			d.Serial = id.Value
-		case id.Kind == "by-id" && d.ByID == "":
+		if id.Kind == "by-id" && d.ByID == "" {
 			d.ByID = id.Value
 		}
 	}
+	// Serial is the device's own. An NVMe controller serial is shared by
+	// every namespace of the controller, so it confirms a replacement only
+	// when this observation shows one disk with it.
+	// Either kind confirms only when no other whole disk reports the same
+	// value as a serial or a controller serial, ambiguous or not.
+	serial, controller := storageinfo.LabelSerial(*n)
+	if controller {
+		d.ControllerSerial = serial
+	} else {
+		d.Serial = serial
+	}
+	if serial != "" && p.serialCount(serial) == 1 {
+		d.ConfirmWith = serial
+	}
 	return d
+}
+
+// serialCount counts the whole disks that report s as a serial or a
+// controller serial, including values the inventory marked ambiguous.
+func (p *planner) serialCount(s string) int {
+	count := 0
+	for _, n := range p.graph.Nodes {
+		if n.Kind != storageinfo.KindBlock {
+			continue
+		}
+		for _, id := range n.Identifiers {
+			if (id.Kind == storageinfo.KindSerial || id.Kind == storageinfo.KindControllerSerial) && id.Value == s {
+				count++
+				break
+			}
+		}
+	}
+	return count
+}
+
+// labelOf names a disk for a person: by the serial printed on its label
+// (owner decision 2026-12-21), else by its persistent identity.
+func labelOf(d *Disk) string {
+	if d.Serial != "" {
+		return "the disk with serial " + d.Serial
+	}
+	if d.ControllerSerial != "" {
+		return "the disk with controller serial " + d.ControllerSerial
+	}
+	if d.Persistent != "" {
+		return "the disk " + d.Persistent + " (no serial reported)"
+	}
+	return "a disk without a persistent identity"
+}
+
+// explicitWWN returns the canonical designator of a "wwn:naa.X" or
+// "wwn:eui.X" identity, and false for any other identity or a bare-hex WWN,
+// whose designator type the spelling does not say.
+func explicitWWN(id string) (string, bool) {
+	tier, value, ok := strings.Cut(id, ":")
+	if !ok || storagecap.IdentityKind(tier) != storagecap.IdentityWWN {
+		return "", false
+	}
+	v := strings.ToLower(strings.TrimSpace(value))
+	if !strings.HasPrefix(v, "naa.") && !strings.HasPrefix(v, "eui.") {
+		return "", false
+	}
+	return storagecap.CanonicalIdentity(storagecap.IdentityWWN, v, false)
+}
+
+// persistKey parses "tier:value" for an assignable tier (wwn, nvme-uuid,
+// serial) and returns its storagecap comparison key, so every accepted
+// spelling of one disk compares equal. A WWN compares by its digits, so
+// "wwn:eui.X" and "wwn:naa.X" name the same disk; no disk reports both.
+func persistKey(id string) (string, bool) {
+	tier, value, ok := strings.Cut(id, ":")
+	k := storagecap.IdentityKind(tier)
+	if !ok || value == "" || !k.Strongest() {
+		return "", false
+	}
+	return storagecap.IdentityKey(k, value), true
 }
 
 // candidate checks the replacement disk: a whole disk with a persistent
@@ -184,7 +265,10 @@ func (p *planner) candidate(byID string) *storageinfo.Node {
 	if n.PersistentID == "" {
 		p.check("new-identity", "fail", "%s has no persistent identity (WWN or serial); it cannot be confirmed by its label", byID)
 	} else {
-		p.check("new-identity", "pass", "%s is %s", byID, n.PersistentID)
+		p.check("new-identity", "pass", "%s is %s", byID, labelOf(p.rep.New))
+		if p.rep.New.ConfirmWith == "" {
+			p.check("new-serial", "warn", "%s has no label serial that tells it apart from other disks (an NVMe controller serial shared by several namespaces, or none), so Homelab Control cannot run this replacement (it needs the label serial typed in); run the steps by hand after checking the label", byID)
+		}
 	}
 	var used []string
 	for _, e := range p.graph.Edges {
@@ -246,28 +330,49 @@ func (p *planner) oldDisk(member string) (*storageinfo.Node, *storageinfo.Node) 
 
 func (p *planner) physical(old, nw *Disk) {
 	oldText := "the failing disk"
-	if old != nil && old.Serial != "" {
-		oldText = fmt.Sprintf("the disk with serial %s", old.Serial)
+	if old != nil && (old.Serial != "" || old.ControllerSerial != "") {
+		oldText = labelOf(old)
 	}
 	newText := "the new disk"
-	if nw != nil && nw.Serial != "" {
-		newText = fmt.Sprintf("the new disk with serial %s", nw.Serial)
+	if nw != nil && (nw.Serial != "" || nw.ControllerSerial != "") {
+		newText = "the new " + strings.TrimPrefix(labelOf(nw), "the ")
 	}
 	p.step("physical", "Find "+oldText+" by its label (and its bay in Drive layout, if mapped). Check "+newText+" by its label. Do not go by /dev names.", false)
 }
 
-// resolveNew turns a persistent identity ("serial:..." or "wwn:...") into the
+// resolveNew turns a persistent identity ("wwn:...", "nvme-uuid:..." or
+// "serial:...", in any spelling the storage write operations accept) into the
 // disk's /dev/disk/by-id name, the only form a command uses. A by-id name is
 // returned unchanged. It fails the plan when the disk is absent or has no
 // by-id name (hc-api learns those names from the storage probe).
 func (p *planner) resolveNew(name string) (string, bool) {
-	if !strings.HasPrefix(name, "serial:") && !strings.HasPrefix(name, "wwn:") {
+	key, ok := persistKey(name)
+	if !ok {
 		return name, true
 	}
-	for _, n := range p.graph.Nodes {
-		if n.PersistentID != name || n.Kind != storageinfo.KindBlock {
+	var match *storageinfo.Node
+	for i := range p.graph.Nodes {
+		n := &p.graph.Nodes[i]
+		if k, _ := persistKey(n.PersistentID); k != key || n.Kind != storageinfo.KindBlock {
 			continue
 		}
+		// A name that spells its designator (naa. or eui.) names only a
+		// disk with that designator; the digits alone are not enough.
+		if want, ok := explicitWWN(name); ok {
+			if got, _ := explicitWWN(n.PersistentID); got != want {
+				continue
+			}
+		}
+		// The key compares a WWN by its hex digits, so naa.X and eui.X meet
+		// here. Two disks that match cannot be told apart: refuse.
+		if match != nil {
+			p.check("new-identity", "fail", "%s matches more than one disk (%s and %s); name the new disk by its /dev/disk/by-id name", name, match.Name, n.Name)
+			return "", false
+		}
+		match = n
+	}
+	if match != nil {
+		n := match
 		var ids []string
 		for _, id := range n.Identifiers {
 			if id.Kind == "by-id" && !id.Ambiguous {
