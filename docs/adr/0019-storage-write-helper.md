@@ -396,3 +396,29 @@ data disks with one SSD as a cache.
   devices, so a same-named group on an unlisted disk is not seen at review (LVM then holds two groups of
   one name and refuses to activate either by name); the VM evidence records each distribution's
   `use_devicesfile` default.
+
+### Independent review of the LVM kind (Codex, 2026-12-23)
+
+- **Roles in the token.** The review digest names the number of data disks, whether there is a cache and
+  each disk's role (`data` or `cache`). A token reviewed for three RAID1 data disks cannot be applied as
+  two data disks plus a cache, nor the other way round (tested both ways).
+- **Paths between commands.** LVM opens each disk by its by-id path, not through the pin. Before every
+  LVM command the helper checks that each path still leads to the device held pinned. A relinked path
+  stops the run before that command: `failed` with nothing written when it is the first command,
+  otherwise `uncertain` with the commands already done. The pins keep the reviewed devices' numbers from
+  passing to other disks, so this check rules out relinking at each command boundary. The gap between
+  the check and LVM's own open stays, like the gap between the opener scan and the command (accepted
+  residual).
+- **Blank disks.** The helper itself refuses a disk with a filesystem or header in its first 1 MiB: ext2/3/4,
+  XFS, Btrfs, LUKS, swap, ISO 9660, a GPT, or an MBR/boot sector (FAT and NTFS have one). A read error
+  counts as not blank. The check runs at review and again under the pins, so a signature written in
+  between refuses the apply with nothing written.
+- **Cache PV and devices file.** The data disks are added to the devices file once they read back as PVs
+  in the group; the SSD only after its own pvcreate and vgextend and once it reads back with its device
+  number, group and extents. With a devices file, the helper finally lists PVs without `--devices`, as
+  LVM finds them at boot, and every reviewed disk must be there; otherwise the outcome is `uncertain`.
+- **RAID under the cache.** The read-back uses `lvs -a`. For a cached volume the cache LV must sit on
+  `<lv>_corig`, the cache volume `<lv>_ssd_cvol` must lie on the reviewed SSD, and `<lv>_corig` must have
+  the reviewed RAID type and size. For every volume each RAID image must lie on a reviewed data disk of
+  its own, with one image per data disk. The names and the `devices` format were taken from the Debian
+  and Ubuntu VM evidence of the S3 runs.
