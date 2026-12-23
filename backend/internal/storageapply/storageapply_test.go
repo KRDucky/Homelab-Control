@@ -778,13 +778,16 @@ func TestMountBusyFindsBtrfsBySource(t *testing.T) {
 // reports it. Otherwise the result is uncertain, for GPT and ext4 alike.
 func TestApplyIsUncertainWhenTheIdentityChanged(t *testing.T) {
 	key := identityKey("wwn", testWWN)
-	for name, after := range map[string]DeviceFact{
-		"identity gone": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", "0x5000c500deadbe99")}},
-		"no identities": {BlockDevice: true, Rdev: "254:0"},
-		"now shared":    {BlockDevice: true, Rdev: "254:0", Identities: []string{key}, Shared: map[string]string{key: "sdz"}},
+	for name, c := range map[string]struct {
+		after DeviceFact
+		words string
+	}{
+		"identity gone": {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", "0x5000c500deadbe99")}}, "no longer reports the reviewed identity"},
+		"no identities": {DeviceFact{BlockDevice: true, Rdev: "254:0"}, "no longer reports the reviewed identity"},
+		"now shared":    {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{key}, Shared: map[string]string{key: "sdz"}}, "another disk also reports the reviewed identity"},
 	} {
+		after := c.after
 		for _, req := range []Request{gptReq(), mkfsReq()} {
-			after := after
 			h := &FakeHost{Facts: func(n int) DeviceFact {
 				if n >= 3 {
 					return after
@@ -793,7 +796,8 @@ func TestApplyIsUncertainWhenTheIdentityChanged(t *testing.T) {
 			}}
 			res := reviewThenApply(t, h, req)
 			if res.Outcome != OutcomeUncertain || len(h.Runs) != 1 || strings.Contains(res.Message, "still matches") ||
-				!strings.Contains(res.Message, "no longer reports the reviewed identity") {
+				!strings.Contains(res.Message, c.words) ||
+				(name == "now shared") == strings.Contains(res.Message, "no longer reports") {
 				t.Fatalf("%s %s: %+v runs=%d", name, req.Kind, res, len(h.Runs))
 			}
 			if res.ExitCode == nil || *res.ExitCode != 0 {

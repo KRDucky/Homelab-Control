@@ -443,8 +443,11 @@ func stillOurs(host Host, d lvmDisk) error {
 	if err != nil || !after.BlockDevice || after.Rdev != d.rdev {
 		return fmt.Errorf("%s could not be read back as the same device", d.byID)
 	}
-	if _, shared := after.Shared[d.key]; shared || !slices.Contains(after.Identities, d.key) {
+	if !slices.Contains(after.Identities, d.key) {
 		return fmt.Errorf("%s no longer reports the reviewed identity as its own", d.byID)
+	}
+	if _, shared := after.Shared[d.key]; shared {
+		return fmt.Errorf("another disk also reports the reviewed identity of %s, so the result cannot be tied to one disk", d.byID)
 	}
 	return nil
 }
