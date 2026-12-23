@@ -145,8 +145,10 @@ by-id path once and keeps that file open through the command and the GPT read-ba
   or the write is refused (`conflict`). A device number cannot pass to another disk while the device is
   held open, so this ties the pinned file to the reviewed identity, its uniqueness, the partition extent
   and the geometry; the pin's own check covers only the device number (independent review, #239).
-- the directories the scan reads are listed in batches of 256 and refused as soon as a limit is passed,
-  so a very large fd table is not held in memory first.
+- the directories the scan reads are walked 256 entries at a time, holding only the current batch, and
+  refused as soon as a limit is passed; one pass of the scan stops after 20 s.
+- the digest includes the related devices (sorted), so a partition that appears before the review under
+  the pin refuses the write instead of escaping the opener scan.
 
 This needs `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` in the unit, which the first version of this ADR
 withheld. `/proc/<pid>/fd` is mode 0500 and owned by the process's user, so listing it needs

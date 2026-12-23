@@ -127,7 +127,11 @@ func review(host Host, req Request) (plan, error) {
 				" does not overwrite one. Format it as ext4, or erase the filesystem first")
 		}
 	}
-	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent}
+	// The related devices (partitions, or the parent disk) are what the
+	// opener scan checks, so a change to them must change the digest.
+	related := slices.Clone(fact.Related)
+	slices.Sort(related)
+	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent, strings.Join(related, ",")}
 	if req.Kind == KindPartitionGPT {
 		sector, size, err := host.Geometry(fact.Rdev)
 		if err != nil {

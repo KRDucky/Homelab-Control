@@ -26,6 +26,8 @@ import (
 var (
 	maxScanProcs = 1 << 16
 	maxScanFDs   = 1 << 20
+	// scanTimeout bounds one pass of the open-file scan.
+	scanTimeout = 20 * time.Second
 )
 
 // openerRetries and openerWait ride over a short open by udev, which probes a
@@ -118,52 +120,65 @@ func (d Disks) openers(self int, want map[string]bool) (string, error) {
 	proc := d.path("/proc")
 	tooManyProcs := refuse(CodeUnavailable, "too many processes to check which one has the disk open; nothing was written")
 	tooManyFDs := refuse(CodeUnavailable, "too many open files to check which program has the disk open; nothing was written")
-	// /proc itself lists pids and some 70 fixed entries.
-	entries, err := readDirBounded(proc, maxScanProcs+256)
-	switch {
-	case errors.Is(err, errTooMany):
-		return "", tooManyProcs
-	case err != nil:
-		return "", unreadable("process list")
-	}
+	tooSlow := refuse(CodeUnavailable, "checking which program has the disk open took too long; nothing was written")
+	deadline := time.Now().Add(scanTimeout)
 	procs, fds := 0, 0
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
+	who := ""
+	// /proc itself lists pids and some 70 fixed entries.
+	err := eachEntry(proc, maxScanProcs+256, deadline, func(name string) (bool, error) {
+		pid, err := strconv.Atoi(name)
 		if err != nil || pid <= 0 || pid == self {
-			continue
+			return false, nil
 		}
 		if procs++; procs > maxScanProcs {
-			return "", tooManyProcs
+			return true, tooManyProcs
 		}
-		dir := proc + "/" + e.Name() + "/fd"
-		links, err := readDirBounded(dir, maxScanFDs-fds)
-		switch {
-		case errors.Is(err, errTooMany):
-			return "", tooManyFDs
-		case errors.Is(err, fs.ErrNotExist):
-			continue // exited
-		case err != nil:
-			return "", refuse(CodeUnavailable, "could not check the open files of process "+e.Name()+"; nothing was written")
-		}
-		for _, l := range links {
+		dir := proc + "/" + name + "/fd"
+		cantCheck := refuse(CodeUnavailable, "could not check the open files of process "+name+"; nothing was written")
+		err = eachEntry(dir, maxScanFDs-fds, deadline, func(fd string) (bool, error) {
 			if fds++; fds > maxScanFDs {
-				return "", tooManyFDs
+				return true, tooManyFDs
 			}
-			rdev, ok, err := rdevOf(dir + "/" + l.Name())
+			rdev, ok, err := rdevOf(dir + "/" + fd)
 			switch {
 			case errors.Is(err, fs.ErrNotExist):
-				continue // closed, or the process exited
+				return false, nil // closed, or the process exited
 			case err != nil:
 				// EACCES, EIO, ENOMEM...: an open file that could not be
 				// checked is not a free disk.
-				return "", refuse(CodeUnavailable, "could not check the open files of process "+e.Name()+"; nothing was written")
+				return true, cantCheck
 			}
 			if ok && want[rdev] {
-				return "pid " + e.Name() + " (" + d.comm(e.Name()) + ")", nil
+				who = "pid " + name + " (" + d.comm(name) + ")"
+				return true, nil
 			}
+			return false, nil
+		})
+		switch {
+		case errors.Is(err, errTooMany):
+			return true, tooManyFDs
+		case errors.Is(err, errTooSlow):
+			return true, tooSlow
+		case errors.Is(err, fs.ErrNotExist):
+			return false, nil // exited
+		case isRefusal(err):
+			return true, err
+		case err != nil:
+			return true, cantCheck
 		}
+		return who != "", nil
+	})
+	switch {
+	case errors.Is(err, errTooMany):
+		return "", tooManyProcs
+	case errors.Is(err, errTooSlow):
+		return "", tooSlow
+	case isRefusal(err):
+		return "", err
+	case err != nil:
+		return "", unreadable("process list")
 	}
-	return "", nil
+	return who, nil
 }
 
 // comm is a process's short name, reduced to safe characters for a message.
@@ -184,28 +199,48 @@ func (d Disks) comm(pid string) string {
 	return out
 }
 
-var errTooMany = errors.New("too many entries")
+var (
+	errTooMany = errors.New("too many entries")
+	errTooSlow = errors.New("scan deadline passed")
+)
 
-// readDirBounded lists at most limit entries of dir, unsorted, reading in
-// batches so a huge directory is refused before it is held in memory.
-func readDirBounded(dir string, limit int) ([]fs.DirEntry, error) {
+// readDirBatch reads the next entries of an open directory. A test seam.
+var readDirBatch = func(f *os.File, n int) ([]fs.DirEntry, error) { return f.ReadDir(n) }
+
+// eachEntry calls fn for the entries of dir, unsorted, reading 256 at a time
+// and holding only the current batch. It stops when fn says so or returns an
+// error, after limit entries (errTooMany), or once the deadline has passed
+// (errTooSlow), checked between batches.
+func eachEntry(dir string, limit int, deadline time.Time, fn func(name string) (bool, error)) error {
 	f, err := os.Open(dir)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
-	var out []fs.DirEntry
+	seen := 0
 	for {
-		batch, err := f.ReadDir(256)
-		out = append(out, batch...)
-		if len(out) > limit {
-			return nil, errTooMany
+		if time.Now().After(deadline) {
+			return errTooSlow
+		}
+		batch, err := readDirBatch(f, 256)
+		for _, e := range batch {
+			if seen++; seen > limit {
+				return errTooMany
+			}
+			if stop, ferr := fn(e.Name()); ferr != nil || stop {
+				return ferr
+			}
 		}
 		if errors.Is(err, io.EOF) || (err == nil && len(batch) == 0) {
-			return out, nil
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
+}
+
+func isRefusal(err error) bool {
+	var r *refusal
+	return errors.As(err, &r)
 }
