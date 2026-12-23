@@ -766,3 +766,34 @@ func TestApplyRunsOnThePinnedDevice(t *testing.T) {
 		}
 	}
 }
+
+// Codex second pass on #239, finding 2: the opener scan checks the related
+// devices of the review before the pin. A partition that appears by the
+// review under the pin changes the digest, so nothing runs.
+func TestApplyRefusesWhenOnlyTheRelatedDevicesChange(t *testing.T) {
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{Facts: func(n int) DeviceFact {
+			f := ready()
+			if n == 3 {
+				f.Related = []string{"254:1"}
+			}
+			return f
+		}}
+		res := reviewThenApply(t, h, req)
+		if res.Code != CodeConflict || len(h.Runs) != 0 {
+			t.Fatalf("%s: %+v runs=%d", req.Kind, res, len(h.Runs))
+		}
+	}
+	// The order the kernel lists them in does not matter.
+	h := &FakeHost{Facts: func(n int) DeviceFact {
+		f := ready()
+		f.Related = []string{"254:1", "254:2"}
+		if n >= 3 {
+			f.Related = []string{"254:2", "254:1"}
+		}
+		return f
+	}}
+	if res := reviewThenApply(t, h, gptReq()); res.Outcome != OutcomeSucceeded {
+		t.Fatalf("reordered: %+v", res)
+	}
+}
