@@ -8,68 +8,136 @@
 # JSON object per line on stdout.
 #
 # It removes only what this run created and checked: a uniquely named volume
-# group whose physical volumes are exactly this run's loop devices, the loop
-# devices it attached and the images in its own private directory. Any setup,
-# measurement or cleanup failure stops the run with a non-zero exit; whatever
-# could not be removed is left in place and named on stderr.
+# group whose physical volumes are exactly this run's loop devices, loop
+# devices still attached to the images it attached them to (inode and path,
+# checked right before each step that writes), and the images in its own
+# private directory once their loop devices are confirmed gone. Each cleanup
+# step runs once. Any setup, measurement or cleanup failure stops the run with
+# a non-zero exit; whatever was not removed is left in place and named.
 # tests/vm-fixtures/lvm-vectors-test.sh runs it against stub commands.
 set -euo pipefail
 umask 077
 PE=4
+PE_BYTES=$((PE * 1048576))
 W=$(mktemp -d "${LVMVEC_TMPDIR:-/var/tmp}/hc-lvmvec.XXXXXXXX")
 VG=hcvec_$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
-LOOPS=() IMAGES=() VG_MADE=0 PVS_MADE=0
+# LOOPS and IMAGES are this case's; BACK[loop] is the "inode path" of the image
+# it was attached to. KEPT names what a failed step left behind: it is never
+# touched again, by this run or its exit trap.
+LOOPS=() IMAGES=() KEPT=() VG_MADE=0 PVS_MADE=0 CLEANED=1
+declare -A BACK=()
 
 die() {
   echo "lvm-vectors: $*" >&2
   exit 1
 }
 
-# cleanup undoes this run's own work, newest first. It never touches a volume
-# group it did not create, or one whose PVs are not exactly its loop devices.
+# backing prints "inode path" of the file loop device $1 is attached to, or
+# nothing when it is not attached.
+backing() {
+  losetup -n --raw -O BACK-INO,BACK-FILE -l "$1" 2>/dev/null | head -1 || true
+}
+
+# owned checks that each named loop device is still attached to the image
+# this run attached it to (same inode and path), right before a step that
+# writes to it. Another process may have detached and reused the name.
+owned() {
+  local d
+  for d in "$@"; do
+    [ "$(backing "$d")" = "${BACK[$d]:-}" ] || {
+      echo "lvm-vectors: $d is no longer attached to ${BACK[$d]#* } (now: $(backing "$d")); not touching it" >&2
+      return 1
+    }
+  done
+}
+
+# gone waits up to 5 s for loop device $1 to drop this run's image. A detach
+# can be deferred while the device is open, so a zero exit proves nothing.
+gone() {
+  local i
+  for i in $(seq 50); do
+    [ "$(backing "$1")" = "${BACK[$1]}" ] || return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+# cleanup undoes this case's own work, newest first, once: a step that fails
+# leaves its resource and everything under it in place, named on stderr, and
+# nothing is retried. It never touches a volume group it did not create, one
+# whose PVs are not exactly this case's loop devices, or a loop device that is
+# no longer attached to this case's image.
 cleanup() {
-  local ok=1 d
+  CLEANED=1
+  local ok=1 d have want
   if [ "$VG_MADE" = 1 ]; then
-    local have want
     have=$(vgs --noheadings -o pv_name "$VG" 2>/dev/null | tr -d ' ' | sort) || have=
     want=$(printf '%s\n' "${LOOPS[@]}" | sort)
-    if [ "$have" = "$want" ] && vgremove -q -y -f "$VG" >/dev/null; then
+    if [ "$have" = "$want" ] && owned "${LOOPS[@]}" && vgremove -q -y -f "$VG" >/dev/null; then
       VG_MADE=0
     else
       echo "lvm-vectors: left volume group $VG in place (its PVs are not this run's, or vgremove failed)" >&2
       ok=0
     fi
   fi
-  if [ "$PVS_MADE" = 1 ] && [ "$VG_MADE" = 0 ]; then
-    if pvremove -q -y "${LOOPS[@]}" >/dev/null; then
+  if [ "$VG_MADE" = 0 ] && [ "$PVS_MADE" = 1 ]; then
+    if owned "${LOOPS[@]}" && pvremove -q -y "${LOOPS[@]}" >/dev/null; then
       PVS_MADE=0
     else
-      echo "lvm-vectors: pvremove failed on ${LOOPS[*]}" >&2
+      echo "lvm-vectors: pvremove failed or was refused on ${LOOPS[*]}" >&2
       ok=0
     fi
   fi
-  local left=()
+  local left=() keep=()
   if [ "$VG_MADE" = 0 ] && [ "$PVS_MADE" = 0 ]; then
     for d in "${LOOPS[@]}"; do
-      if ! losetup -d "$d"; then
-        echo "lvm-vectors: could not detach $d" >&2
-        left+=("$d")
-        ok=0
+      if owned "$d" && losetup -d "$d" && gone "$d"; then
+        continue
       fi
+      echo "lvm-vectors: could not confirm $d detached from ${BACK[$d]#* }" >&2
+      left+=("$d")
+      keep+=("${BACK[$d]#* }")
+      ok=0
     done
   else
     left=("${LOOPS[@]}")
+    keep=("${IMAGES[@]}")
   fi
-  LOOPS=("${left[@]}")
-  if [ ${#LOOPS[@]} -eq 0 ]; then
-    rm -f -- "${IMAGES[@]}"
-    IMAGES=()
-  else
-    echo "lvm-vectors: kept ${IMAGES[*]} (loop devices still attached)" >&2
-  fi
+  local img
+  for img in "${IMAGES[@]}"; do
+    if printf '%s\n' "${keep[@]}" | grep -qxF -- "$img"; then
+      continue
+    fi
+    if ! rm -f -- "$img"; then
+      echo "lvm-vectors: could not remove $img" >&2
+      keep+=("$img")
+      ok=0
+    fi
+  done
+  [ ${#left[@]} -eq 0 ] || KEPT+=("loop devices: ${left[*]}")
+  [ ${#keep[@]} -eq 0 ] || KEPT+=("images: ${keep[*]}")
+  [ "$VG_MADE" = 0 ] || KEPT+=("volume group: $VG")
+  [ "$PVS_MADE" = 0 ] || [ "$VG_MADE" = 1 ] || KEPT+=("physical volumes: ${LOOPS[*]}")
+  LOOPS=() IMAGES=() VG_MADE=0 PVS_MADE=0 BACK=()
   [ $ok = 1 ]
 }
-trap 'cleanup || true; [ ${#IMAGES[@]} -gt 0 ] || rmdir -- "$W" 2>/dev/null || true' EXIT
+
+on_exit() {
+  local rc=$?
+  # Only a case stopped before its own cleanup is cleaned up here; a cleanup
+  # that already ran, and failed, is not repeated.
+  [ "$CLEANED" = 1 ] || cleanup || rc=1
+  if [ ${#KEPT[@]} -gt 0 ]; then
+    echo "lvm-vectors: left in place in $W, remove by hand after checking:" >&2
+    printf '  %s\n' "${KEPT[@]}" >&2
+    rc=1
+  elif ! rmdir -- "$W"; then
+    echo "lvm-vectors: could not remove $W" >&2
+    rc=1
+  fi
+  exit $rc
+}
+trap on_exit EXIT
 
 # fits reports whether lvcreate --test accepts an LV of $1 extents. Any answer
 # other than success or "not enough extents" stops the run, so an operational
@@ -85,8 +153,19 @@ fits() {
   die "lvcreate --test -l $1 failed for another reason: $out"
 }
 
+# stripes is the number of data stripes of the case's arguments (-i), 1 if none.
+stripes() {
+  local prev= a n=1
+  for a in "${ARGS[@]}"; do
+    [ "$prev" != -i ] || n=$a
+    prev=$a
+  done
+  echo "$n"
+}
+
 run_case() { # name type "lvcreate args" sizes-in-MiB...
   local name=$1 argstr=$3 i=0 s img d
+  CLEANED=0
   TYPE=$2
   read -r -a ARGS <<<"$argstr"
   shift 3
@@ -97,17 +176,23 @@ run_case() { # name type "lvcreate args" sizes-in-MiB...
     IMAGES+=("$img")
     d=$(losetup --find --show "$img")
     LOOPS+=("$d")
+    BACK[$d]="$(stat -c %i -- "$img") $img"
     i=$((i + 1))
   done
   ! vgs "$VG" >/dev/null 2>&1 || die "volume group $VG already exists"
+  owned "${LOOPS[@]}" || die "$name: a loop device changed hands before pvcreate"
+  PVS_MADE=1 # set before the command: a pvcreate that fails half-way may have written some
   pvcreate -q -y "${LOOPS[@]}" >/dev/null
-  PVS_MADE=1
-  vgcreate -q -s "${PE}M" "$VG" "${LOOPS[@]}" >/dev/null
+  owned "${LOOPS[@]}" || die "$name: a loop device changed hands before vgcreate"
+  vgcreate -q -s "${PE}M" "$VG" "${LOOPS[@]}" >/dev/null || {
+    # A failed vgcreate made no group; the PVs are this case's to remove.
+    die "$name: vgcreate failed"
+  }
   VG_MADE=1
   local free=() total=0 f
   for d in "${LOOPS[@]}"; do
     f=$(pvs --noheadings -o pv_pe_count "$d" | tr -d ' ')
-    [[ $f =~ ^[0-9]+$ ]] || die "pvs gave no extent count for $d: $f"
+    [[ $f =~ ^[1-9][0-9]*$ ]] || die "pvs gave no extent count for $d: $f"
     free+=("$f")
     total=$((total + f))
   done
@@ -118,19 +203,30 @@ run_case() { # name type "lvcreate args" sizes-in-MiB...
   done
   [ $lo -gt 0 ] || die "$name: no LV size fits"
   lvcreate -q -y -an -Zn --alloc normal --type "$TYPE" "${ARGS[@]}" -l $lo -n t "$VG" >/dev/null
-  local real alloc
-  real=$(lvs --noheadings -o lv_size --units b --nosuffix "$VG/t" | tr -d ' ')
-  [[ $real =~ ^[0-9]+$ ]] || die "$name: lvs gave no size: $real"
-  real=$((real / (PE * 1048576)))
-  alloc=$(vgs --noheadings -o vg_extent_count,vg_free_count "$VG" |
-    awk 'NF == 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {print $1 - $2}')
-  [[ $alloc =~ ^[0-9]+$ ]] || die "$name: vgs gave no extent counts"
+  # The measurement must be possible before it is written down: a positive,
+  # extent-aligned size of at least the requested extents (lvcreate rounds up
+  # to a whole stripe, never by a stripe or more), inside the group's extents.
+  local bytes real counts vg_pe vg_free alloc st
+  bytes=$(lvs --noheadings -o lv_size --units b --nosuffix "$VG/t" | tr -d ' ')
+  [[ $bytes =~ ^[1-9][0-9]*$ ]] || die "$name: lvs gave no positive size: $bytes"
+  [ $((bytes % PE_BYTES)) -eq 0 ] || die "$name: LV size $bytes is not a whole number of extents"
+  real=$((bytes / PE_BYTES))
+  st=$(stripes)
+  [ "$real" -ge "$lo" ] && [ "$real" -lt $((lo + st)) ] ||
+    die "$name: LV has $real extents for the $lo requested (data stripes $st)"
+  counts=$(vgs --noheadings -o vg_extent_count,vg_free_count "$VG")
+  read -r vg_pe vg_free <<<"$counts"
+  [[ $vg_pe =~ ^[0-9]+$ && $vg_free =~ ^[0-9]+$ ]] || die "$name: vgs gave no extent counts: $counts"
+  [ "$vg_pe" -eq "$total" ] || die "$name: the group has $vg_pe extents, its PVs $total"
+  alloc=$((vg_pe - vg_free))
+  [ "$vg_free" -le "$vg_pe" ] && [ "$alloc" -ge "$real" ] ||
+    die "$name: $alloc extents allocated for an LV of $real (group $vg_pe, free $vg_free)"
   printf '{"case":"%s","type":"%s","args":"%s","pe_mib":%d,"pv_pe":[%s],"max_le":%d,"real_le":%d,"allocated_pe":%d}\n' \
     "$name" "$TYPE" "$argstr" $PE "$(
       IFS=,
       echo "${free[*]}"
     )" $lo "$real" "$alloc"
-  cleanup || die "cleanup after $name failed"
+  cleanup || die "cleanup after $name failed; nothing was retried"
 }
 
 lvm version | head -1 >&2
