@@ -41,6 +41,11 @@ type mountHost struct {
 	holders        []string           // devices holding the filesystem UUID (nil: the test disk only)
 	holdersErr     error
 	reloadHook     func() // runs on each daemon-reload
+	startTimeout   bool   // systemctl start runs past its time (after mounting)
+	makeDirErr     error
+	stopFail       bool               // systemctl stop exits 1
+	restores       int                // RestoreFstab calls (they keep the backup)
+	onScan         func(h *mountHost) // runs during UUIDHolders
 }
 
 func newMountHost() *mountHost {
@@ -75,15 +80,29 @@ func (h *mountHost) WriteFstab(expected, t string) error {
 	h.writes++
 	return nil
 }
+func (h *mountHost) RestoreFstab(expected, t string) error {
+	if h.fstab != expected {
+		return errFstabChanged
+	}
+	h.fstab = t
+	h.restores++
+	return nil
+}
 func (h *mountHost) MountPoint(p string) (bool, error) {
 	if _, ok := h.mounted[p]; ok {
 		return false, refuse(CodePolicy, p+" is already a mount point")
 	}
 	return !h.dirs[p], nil
 }
-func (h *mountHost) MakeDir(p string) error { h.dirs[p] = true; return nil }
-func (h *mountHost) RemoveDir(p string) error {
-	if h.removeDirFails {
+func (h *mountHost) MakeDir(p string) (string, error) {
+	if h.makeDirErr != nil {
+		return "", h.makeDirErr
+	}
+	h.dirs[p] = true
+	return "9:" + p, nil
+}
+func (h *mountHost) RemoveDir(p, id string) error {
+	if h.removeDirFails || id != "9:"+p {
 		return os.ErrPermission
 	}
 	delete(h.dirs, p)
@@ -99,6 +118,9 @@ func (h *mountHost) MountedAt(p string) (MountState, bool, error) {
 func (h *mountHost) SpecRdev(s string) (string, bool) { r, ok := h.specs[s]; return r, ok }
 
 func (h *mountHost) UUIDHolders(string) ([]string, error) {
+	if h.onScan != nil {
+		h.onScan(h)
+	}
 	if h.holders == nil {
 		return []string{"254:0"}, h.holdersErr
 	}
@@ -142,17 +164,23 @@ func (h *mountHost) Run(ctx context.Context, argv []string, stdin []byte, t time
 			return 1, nil, nil
 		}
 		fstype, ro := h.lineMount(path)
-		st := MountState{Rdev: "254:0", FSType: fstype, ReadOnly: ro && !h.wrongRW}
+		st := MountState{ID: "301", Rdev: "254:0", Root: "/", FSType: fstype, ReadOnly: ro && !h.wrongRW}
 		if h.wrongDev {
 			st.Rdev = "8:99"
 		}
 		h.mounted[path] = st
+		if h.startTimeout {
+			return -1, nil, ErrTimeout
+		}
 	case "stop":
 		if !h.busy {
 			delete(h.mounted, path)
 		}
 		if h.stopErr {
 			return -1, nil, ErrTimeout
+		}
+		if h.stopFail {
+			return 1, nil, nil
 		}
 	}
 	return 0, nil, nil
@@ -267,8 +295,11 @@ func TestMountRollsBack(t *testing.T) {
 		set     func(*mountHost, *Request)
 		outcome string
 	}{
-		"start fails":  {func(h *mountHost, _ *Request) { h.startFail = true }, OutcomeFailed},
-		"wrong device": {func(h *mountHost, _ *Request) { h.wrongDev = true }, OutcomeUncertain},
+		"start fails": {func(h *mountHost, _ *Request) { h.startFail = true }, OutcomeFailed},
+		// Codex review of #240 round 2: a start that ran past its time is
+		// uncertain even when it is undone.
+		"start times out": {func(h *mountHost, _ *Request) { h.startTimeout = true }, OutcomeUncertain},
+		"wrong device":    {func(h *mountHost, _ *Request) { h.wrongDev = true }, OutcomeUncertain},
 		"read-write despite ro": {func(h *mountHost, r *Request) {
 			h.wrongRW = true
 			r.Mount.ReadOnly = true
@@ -302,6 +333,11 @@ func TestMountRollsBack(t *testing.T) {
 		}
 		if _, ok := h.mounted["/mnt/data"]; ok {
 			t.Errorf("%s: left mounted", name)
+		}
+		// Codex review of #240 round 2: the rollback keeps the backup of
+		// the table the forward change wrote.
+		if h.writes != 1 || h.restores != 1 {
+			t.Errorf("%s: %d writes with backup, %d restores", name, h.writes, h.restores)
 		}
 	}
 }
@@ -420,8 +456,14 @@ func TestUnmountReconcilesSystemctlErrors(t *testing.T) {
 		words   string
 	}{
 		"stop times out but unmounts": {func(h *mountHost) { h.stopErr = true }, OutcomeUncertain, "is no longer mounted"},
+		// Codex review of #240 round 2: a stop that ran past its time may
+		// still unmount, so it is not a failure.
 		"stop times out, still mounted": {func(h *mountHost) {
 			h.stopErr = true
+			h.busy = true
+		}, OutcomeUncertain, "may yet be unmounted"},
+		"stop fails, still mounted": {func(h *mountHost) {
+			h.stopFail = true
 			h.busy = true
 		}, OutcomeFailed, "is still mounted"},
 		"mounts unreadable after stop": {func(h *mountHost) { h.mountsErr = true }, OutcomeUncertain, "could not be read"},
@@ -495,5 +537,125 @@ func TestMountRefusesADuplicateUUID(t *testing.T) {
 		if r := Review(h, mountReq()); r.Code != c.code || h.writes != 0 {
 			t.Errorf("%s: %+v writes %d", name, r, h.writes)
 		}
+	}
+}
+
+// Codex review of #240 round 2 (and #242 round 2, finding 2): a refusal
+// before systemctl start never stops a mount. A filesystem someone mounts
+// at the path meanwhile stays mounted; the commands run are exactly the
+// two reloads.
+func TestMountPreStartRefusalNeverStops(t *testing.T) {
+	foreign := MountState{ID: "77", Rdev: "8:50", Root: "/", FSType: "xfs"}
+	for name, c := range map[string]struct {
+		hook  func(h *mountHost)
+		words string
+	}{
+		"UUID moves": {func(h *mountHost) { h.specs["UUID="+testFSUUID] = "8:99" }, "no longer leads"},
+		// An administrator mounts at the path while the helper scans the
+		// devices, and the scan finds a clone.
+		"clone appears": {func(h *mountHost) {
+			h.holders = []string{"254:0", "8:99"}
+			h.onScan = func(h *mountHost) { h.mounted["/mnt/data"] = foreign }
+		}, "same filesystem UUID"},
+		"mounted over by hand": {func(h *mountHost) { h.mounted["/mnt/data"] = foreign }, "changed before the mount"},
+		"directory removed":    {func(h *mountHost) { delete(h.dirs, "/mnt/data") }, "changed before the mount"},
+	} {
+		h := newMountHost()
+		h.dirs["/mnt/data"] = true
+		before := h.fstab
+		h.reloadHook = func() {
+			if h.reloads == 1 {
+				c.hook(h)
+			}
+		}
+		out := mountThenApply(t, h, mountReq())
+		if out.Outcome != OutcomeFailed || !strings.Contains(out.Message, c.words) || !strings.Contains(out.Message, "nothing was mounted") {
+			t.Errorf("%s: %+v", name, out)
+		}
+		want := [][]string{{"systemctl", "daemon-reload"}, {"systemctl", "daemon-reload"}}
+		if !slices.EqualFunc(h.calls, want, slices.Equal) {
+			t.Errorf("%s: ran %v", name, h.calls)
+		}
+		if st, ok := h.mounted["/mnt/data"]; ok && st != foreign {
+			t.Errorf("%s: %+v mounted", name, st)
+		}
+		if (name == "clone appears" || name == "mounted over by hand") && h.mounted["/mnt/data"] != foreign {
+			t.Errorf("%s: the foreign mount was stopped", name)
+		}
+		if h.fstab != before || h.restores != 1 {
+			t.Errorf("%s: fstab %q restores %d", name, h.fstab, h.restores)
+		}
+	}
+}
+
+// Codex review of #240 round 2: a mount point MakeDir created but could
+// not set up or remove is reported, never "nothing was changed".
+func TestMountReportsAMountPointLeftBehind(t *testing.T) {
+	for err, outcome := range map[error]string{errDirLeft: OutcomeUncertain, os.ErrPermission: OutcomeFailed} {
+		h := newMountHost()
+		h.makeDirErr = err
+		out := mountThenApply(t, h, mountReq())
+		if out.Outcome != outcome || h.writes != 0 || len(h.calls) != 0 {
+			t.Errorf("%v: %+v writes=%d calls=%v", err, out, h.writes, h.calls)
+		}
+	}
+}
+
+// Codex review of #240 round 2: each step is in the journal before it runs.
+func TestMountJournalsEachStep(t *testing.T) {
+	var steps []string
+	old := StepLog
+	StepLog = func(s string) { steps = append(steps, s) }
+	t.Cleanup(func() { StepLog = old })
+	h := newMountHost()
+	if out := mountThenApply(t, h, mountReq()); out.Outcome != OutcomeSucceeded {
+		t.Fatalf("%+v", out)
+	}
+	want := []string{"mkdir /mnt/data", "write /etc/fstab: add " + ManagedLine("ext4", testFSUUID, "/mnt/data", false),
+		"systemctl daemon-reload", "systemctl start -- mnt-data.mount"}
+	if !slices.Equal(steps, want) {
+		t.Errorf("journal:\n%q\nwant\n%q", steps, want)
+	}
+}
+
+// Codex review of #240 round 2: the unmount digest binds the very mount
+// reviewed, and a bind mount of part of the filesystem is not the line's.
+func TestUnmountBindsTheReviewedMount(t *testing.T) {
+	h := mountedHost(t)
+	r := Review(h, unmountReq())
+	st := h.mounted["/mnt/data"]
+	st.ID = "999" // unmounted and mounted again from the same disk
+	h.mounted["/mnt/data"] = st
+	req := unmountReq()
+	req.Mode, req.Digest = ModeApply, r.Digest
+	calls := len(h.calls)
+	if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.calls) != calls {
+		t.Fatalf("remounted after review: %+v", out)
+	}
+	st.Root = "/sub"
+	h.mounted["/mnt/data"] = st
+	if r := Review(h, unmountReq()); r.Code != CodeConflict {
+		t.Errorf("bind mount: %+v", r)
+	}
+}
+
+// A daemon-reload that fails before the start leaves any mount alone: no
+// stop runs, and a filesystem mounted at the path meanwhile stays.
+func TestMountReloadFailureNeverStops(t *testing.T) {
+	h := newMountHost()
+	foreign := MountState{ID: "77", Rdev: "8:50", Root: "/", FSType: "xfs"}
+	h.reloadFails = 1
+	h.reloadHook = func() { h.mounted["/mnt/data"] = foreign }
+	out := mountThenApply(t, h, mountReq())
+	if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "daemon-reload") {
+		t.Errorf("%+v", out)
+	}
+	for _, c := range h.calls {
+		if c[1] != "daemon-reload" {
+			t.Errorf("ran %v", c)
+		}
+	}
+	if h.mounted["/mnt/data"] != foreign {
+		t.Error("the foreign mount was stopped")
 	}
 }

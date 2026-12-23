@@ -113,6 +113,7 @@ func (s *Server) mountApply(w http.ResponseWriter, r *http.Request, sess *auth.S
 	}
 	c.args["token"] = c.token
 	var out types.StorageMountOutcome
+	brokerWriteDeadline(w, c.op)
 	err := s.broker.CallWithArgs(context.WithoutCancel(r.Context()), c.op, c.args, actor, &out)
 	if err != nil {
 		var pe *proto.Error

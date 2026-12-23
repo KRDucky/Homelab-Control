@@ -20,6 +20,10 @@ import (
 	"homelab-control/backend/internal/storagecap"
 )
 
+// StepLog records each step of a multi-step kind before it runs. The helper
+// binary sends it to the journal (ADR 0019 C-3-6); tests leave it silent.
+var StepLog = func(string) {}
+
 // ErrTimeout is what Host.Run returns when a command ran past its budget.
 var ErrTimeout = errors.New("timeout")
 

@@ -133,7 +133,9 @@ by-id path once and keeps that file open through the command and the GPT read-ba
 - the helper reopens it with `O_EXCL` and closes it again: the kernel refuses that while the device is
   mounted (in any mount namespace), swap, an md or device-mapper member, or held by another `O_EXCL`
   opener;
-- it scans `/proc/<pid>/fd` of every other process (at most 65,536 processes and 1,048,576 files) and
+- it scans the descriptor table of every thread of every other process, `/proc/<pid>/task/<tid>/fd`
+  (a thread may have its own table after `unshare(CLONE_FILES)`, which `/proc/<pid>/fd` does not show;
+  independent review, #239 round 3), at most 65,536 processes and 4,194,304 files in all, and
   refuses when one has the device or a related device open (a whole disk's partitions, or a partition's
   disk), naming the process. A process whose open files cannot be read, or an open file whose device
   cannot be checked for any reason other than having just closed (EACCES, EIO, ENOMEM), refuses the
@@ -146,7 +148,9 @@ by-id path once and keeps that file open through the command and the GPT read-ba
   held open, so this ties the pinned file to the reviewed identity, its uniqueness, the partition extent
   and the geometry; the pin's own check covers only the device number (independent review, #239).
 - the directories the scan reads are walked 256 entries at a time, holding only the current batch, and
-  refused as soon as a limit is passed; one pass of the scan stops after 20 s.
+  refused as soon as a limit is passed. All passes and the waits between them share one 30 s deadline
+  (`PinBudget`), and the broker's wait for an apply is the tool's own timeout plus `PinBudget` plus a
+  margin, so a slow check cannot turn a finished write into a lost answer (#239 round 3).
 - the digest includes the related devices (sorted), so a partition that appears before the review under
   the pin refuses the write instead of escaping the opener scan.
 - after the command, the partition must still have the reviewed start and size (the extent); otherwise
@@ -303,6 +307,34 @@ is erased, but apply needs the sudo step-up (ADR 0018).
   device could take the UUID link; the read back then reports `uncertain`. ext4 only; other filesystems
   and network mounts are separate amendments.
 
+### Independent review of the mount kinds, round 2 (Codex, 2026-12-23)
+
+- **A refusal before the start never stops a mount.** A failed `daemon-reload`, a changed mount point,
+  a moved UUID link or a duplicate UUID found before `systemctl start` only restores the table, reloads
+  and removes the directory the helper made; `systemctl stop` runs only after a start was attempted, so a
+  filesystem someone mounted at the path meanwhile stays mounted. The final mount point check also
+  requires the directory to exist.
+- **A timed-out systemctl is `uncertain`.** A `start` or `stop` that ran past its 30 s budget may still
+  complete in systemd, so it is never reported as `failed`, even when the mount state looks unchanged or
+  the rollback succeeded.
+- **Every other device is checked for the UUID** at review and again just before the start
+  (`UUIDHolders`): each non-empty block device's superblock, or, for a device the sandbox cannot open,
+  udev's probe record. The scan fails closed: a device whose size cannot be read, or that has neither a
+  readable superblock nor a udev record, refuses (`unavailable`).
+- **The unmount digest binds the very mount reviewed**: its mount ID, device, root, type and read-only
+  flag. A remount between review and apply is a conflict, and a bind mount of part of the filesystem
+  (root not `/`) is refused as not the line's mount.
+- **fstab writes.** `safefile.Replace` waits at most 10 s for the directory lock (`unavailable`
+  otherwise), and compares the table once more just before the rename. A program that edits fstab
+  without the lock can still change it between that compare and the rename (one system call); that is
+  the residual. A rollback restores the table without overwriting the backup the forward change wrote.
+  hc-mergerfs-apply's rollback removes or restores fstab only while it still holds its own change, under
+  the same lock, and reports when it could not.
+- **Mount point.** The helper records the identity (device and inode) of a directory it creates and
+  removes it only while the path is still that directory. A directory created and then not set up is
+  removed again at once; if that fails the result is `uncertain`, never "nothing was changed".
+- **Journal (C-3-6).** Each step of a mount or unmount (mkdir, the fstab change, each systemctl call,
+  rmdir) is written to the helper's journal before it runs.
 ## XFS and Btrfs (S4, 2026-12-22)
 
 Kinds `fs.mkfs.xfs` and `fs.mkfs.btrfs`, reached through the existing broker op `ext4.format.*` and route
@@ -339,6 +371,31 @@ and route keep their names to leave reviewed callers alone. Scope and risk are u
   it, before the disk is read (found by the first VM run: Debian 13 ships without xfsprogs and btrfs-progs).
 - **Audit.** Broker and API audit add `fs=<name>`; any other caller text is kept out.
 - **Guard.** Every `mkfs.*` name is confined to the helper's files, not only `mkfs.ext4`.
+
+### Independent review of XFS and Btrfs (Codex, 2026-12-23)
+
+- **One device per filesystem UUID.** The fstab line names the filesystem UUID, and udev links one of the
+  devices that carry it, so a cloned disk could be mounted in place of the reviewed one, now or at boot.
+  Review and the last check before `systemctl start` list every block device in `/sys/class/block` that
+  carries the UUID. Each device is checked two ways: the UUID udev recorded when it probed the device
+  (`/run/udev/data`, from which the by-uuid links are built) and the device's own ext4, XFS and Btrfs
+  superblocks. The helper's `DevicePolicy=closed` sandbox does not let it open every kind of device (loop,
+  md, optical), so for those devices udev's record is the only check; no new device access was added. A
+  device of size 0 is skipped. Any other read error refuses. Only the reviewed device may carry the UUID;
+  otherwise the mount is refused (`conflict`), and before the start it rolls back with nothing mounted.
+  A copy that appears after the start is outside this check (accepted residual). The post-mount check
+  still compares the mounted device with the reviewed one.
+- **Device numbers.** Only a Btrfs line with an anonymous device number (major 0) is resolved through its
+  mount source. For ext4, XFS, and Btrfs on a real device number, field 3 of mountinfo is authoritative,
+  whatever the source path now leads to. `MountedAt` is tested against synthetic mountinfo for a Btrfs
+  mount with a matching source, a missing source and an XFS mount whose source now leads elsewhere.
+- **Review text.** The plan names the detected filesystem and the requested access ("Mount this XFS
+  filesystem read-only at ..."), says what that access allows, and says that the filesystem replays its
+  journal or log on mount if it was not cleanly unmounted, even for a read-only mount.
+- **Tests.** The apply-time refusal of an XFS or Btrfs format is tested from a real digest of a blank
+  disk, with an ext4, XFS or Btrfs signature appearing before the apply and while the disk is pinned.
+- **Audit.** The API audit names only `ext4`, `xfs`, `btrfs` (or none, meaning ext4) and the identity kinds
+  `wwn`, `nvme-uuid` and `serial`; anything else is recorded as `invalid args`.
 
 ## LVM RAID volume groups (S3, 2026-12-22)
 
@@ -423,27 +480,33 @@ data disks with one SSD as a cache.
   its own, with one image per data disk. The names and the `devices` format were taken from the Debian
   and Ubuntu VM evidence of the S3 runs.
 
-### Independent review of XFS and Btrfs (Codex, 2026-12-23)
+### Independent review of the LVM kind, round 2 (Codex, 2026-12-23)
 
-- **One device per filesystem UUID.** The fstab line names the filesystem UUID, and udev links one of the
-  devices that carry it, so a cloned disk could be mounted in place of the reviewed one, now or at boot.
-  Review and the last check before `systemctl start` list every block device in `/sys/class/block` that
-  carries the UUID. Each device is checked two ways: the UUID udev recorded when it probed the device
-  (`/run/udev/data`, from which the by-uuid links are built) and the device's own ext4, XFS and Btrfs
-  superblocks. The helper's `DevicePolicy=closed` sandbox does not let it open every kind of device (loop,
-  md, optical), so for those devices udev's record is the only check; no new device access was added. A
-  device of size 0 is skipped. Any other read error refuses. Only the reviewed device may carry the UUID;
-  otherwise the mount is refused (`conflict`), and before the start it rolls back with nothing mounted.
-  A copy that appears after the start is outside this check (accepted residual). The post-mount check
-  still compares the mounted device with the reviewed one.
-- **Device numbers.** Only a Btrfs line with an anonymous device number (major 0) is resolved through its
-  mount source. For ext4, XFS, and Btrfs on a real device number, field 3 of mountinfo is authoritative,
-  whatever the source path now leads to. `MountedAt` is tested against synthetic mountinfo for a Btrfs
-  mount with a matching source, a missing source and an XFS mount whose source now leads elsewhere.
-- **Review text.** The plan names the detected filesystem and the requested access ("Mount this XFS
-  filesystem read-only at ..."), says what that access allows, and says that the filesystem replays its
-  journal or log on mount if it was not cleanly unmounted, even for a read-only mount.
-- **Tests.** The apply-time refusal of an XFS or Btrfs format is tested from a real digest of a blank
-  disk, with an ext4, XFS or Btrfs signature appearing before the apply and while the disk is pinned.
-- **Audit.** The API audit names only `ext4`, `xfs`, `btrfs` (or none, meaning ext4) and the identity kinds
-  `wwn`, `nvme-uuid` and `serial`; anything else is recorded as `invalid args`.
+- **The SSD is checked again before it is written.** It waits untouched while the data side is built, so
+  just before its `pvcreate` it is pinned again (exclusive probe and open-file scan) and reviewed again as
+  at the start: same device number, identity and size, no partitions, holders or mounts, still blank. A
+  change stops the run as `uncertain`, with the SSD untouched.
+- **Blank means blank to udev too.** After the helper's own read of the first 1 MiB (now also F2FS,
+  ReiserFS, JFS and bcache), the disk's udev probe record must exist and name no filesystem type
+  (`ID_FS_TYPE`) or partition table (`ID_PART_TABLE_TYPE`); blkid knows far more formats than a fixed
+  list. A disk with no udev record is not taken as blank.
+- **Read back accounts for every LV.** `lvs -a` must list exactly the LVs the plan creates, each once: the
+  RAID LV built from `<raid>_rimage_0(0)…_rimage_<n-1>(0)` in order, each image linear with
+  `size / data stripes` bytes and on one reviewed data disk of its own together with its `_rmeta_` LV,
+  and for a cache the cache LV over the RAID LV with its cache volume on the SSD. The fixtures follow the
+  real `lvs -a` output recorded on the Ubuntu VM.
+- **lvmconfig.** Only `use_devicesfile=1` or `use_devicesfile=0` is accepted; any other answer stops the
+  run as `uncertain`, so it never turns the devices-file checks off.
+- **Deadlines nest.** `LVMBudget` counts the open-file check of every disk (and the SSD's second); the
+  broker op waits 27 minutes, the broker client 28, and every storage write handler (format, partition,
+  mount, unmount, LVM) extends its HTTP write deadline past the client's, so a long write's outcome is not
+  cut off by the server's 120 s write timeout. The unit's `TimeoutStartSec` is 30 minutes. A guard test
+  checks the chain.
+- **Guard.** The unit must carry every directive LVM needs (device rules, run-time paths, the module load,
+  `LimitMEMLOCK`), not only no others.
+- **Not changed: the check-to-open gap of the LVM operands.** LVM opens each disk by its by-id path. The
+  helper checks before every command that each path still leads to the device it holds open, but a link
+  can still change between that check and LVM's own open. This is the residual this ADR already accepts
+  (section 4) and the open council item on exclusive access; binding the operands to the pinned device
+  (for example `/dev/block/<maj>:<min>`) needs evidence from real LVM on a disposable VM before it can
+  replace the by-id operands, and is referred to the council.

@@ -38,7 +38,7 @@ var ext4Write = storageWrite{
 	op: ext4FormatOpName, action: ext4FormatAction, kind: storageapply.KindMkfsExt4, verb: "formatted",
 	recovery: []string{"Do not retry blindly. The disk may be partially formatted. Inspect it, then review a new plan.",
 		"On the host, do not run mkfs again until the device identity and mounts have been checked."},
-	budget: storageapply.MkfsTimeout + time.Minute,
+	budget: storageapply.MkfsTimeout + storageapply.PinBudget() + time.Minute,
 }
 
 // formatFilesystems are the filesystems ext4.format can make (S4). The op

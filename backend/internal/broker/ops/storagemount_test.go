@@ -52,9 +52,10 @@ func (m *memMounts) Superblock(_ string, off int64) ([]byte, error) {
 }
 func (m *memMounts) ReadFstab() (string, error)        { return m.fstab, nil }
 func (m *memMounts) WriteFstab(_, t string) error      { m.fstab = t; return nil }
+func (m *memMounts) RestoreFstab(_, t string) error    { m.fstab = t; return nil }
 func (m *memMounts) MountPoint(p string) (bool, error) { return !m.dirs[p], nil }
-func (m *memMounts) MakeDir(p string) error            { m.dirs[p] = true; return nil }
-func (m *memMounts) RemoveDir(p string) error          { delete(m.dirs, p); return nil }
+func (m *memMounts) MakeDir(p string) (string, error)  { m.dirs[p] = true; return p, nil }
+func (m *memMounts) RemoveDir(p, _ string) error       { delete(m.dirs, p); return nil }
 func (m *memMounts) MountedAt(p string) (storageapply.MountState, bool, error) {
 	r, ok := m.mounted[p]
 	return r, ok, nil
@@ -76,7 +77,7 @@ func (m *memMounts) systemctl(argv []string) int {
 	m.calls = append(m.calls, strings.Join(argv[1:], " "))
 	switch argv[1] {
 	case "start":
-		st := storageapply.MountState{Rdev: readyFact().Rdev}
+		st := storageapply.MountState{ID: "301", Rdev: readyFact().Rdev, Root: "/"}
 		for _, l := range strings.Split(m.fstab, "\n") {
 			if f := strings.Fields(l); len(f) >= 4 && f[1] == "/mnt/data" {
 				st.FSType, st.ReadOnly = f[2], strings.Contains(","+f[3]+",", ",ro,")
@@ -190,7 +191,7 @@ func TestUnmountNeedsStepUp(t *testing.T) {
 	m := newMemMounts()
 	e.host.MountFS = m
 	m.fstab += storageapply.ManagedLine("ext4", "3f1c2a9e-4401-4b7a-8c3d-001122334455", "/mnt/data", false) + "\n"
-	m.mounted["/mnt/data"] = storageapply.MountState{Rdev: readyFact().Rdev, FSType: "ext4"}
+	m.mounted["/mnt/data"] = storageapply.MountState{ID: "301", Rdev: readyFact().Rdev, Root: "/", FSType: "ext4"}
 	got, err := storageUnmountPlan(context.Background(), e.env, unmountRaw("/mnt/data", ""))
 	if err != nil {
 		t.Fatal(err)

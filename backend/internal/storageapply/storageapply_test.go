@@ -45,9 +45,11 @@ type FakeHost struct {
 	// PinErr refuses the pin; Pins counts pins and Unpinned the closed ones.
 	PinErr error
 	Pins   int
-	Devs   []*os.File
-	Runs   [][]string
-	Stdins [][]byte
+	// PinArgs is each pin's by-id path, device number and related devices.
+	PinArgs [][]string
+	Devs    []*os.File
+	Runs    [][]string
+	Stdins  [][]byte
 	// RunDevs is the device each run was given; OpenAtRun says it was open.
 	RunDevs   []*os.File
 	OpenAtRun []bool
@@ -72,10 +74,11 @@ func (h *FakeHost) Inspect(string) (DeviceFact, error) {
 
 func (h *FakeHost) Geometry(string) (uint64, uint64, error) { return 512, diskSize, nil }
 
-func (h *FakeHost) Pin(string, string, []string) (*os.File, error) {
+func (h *FakeHost) Pin(byID, rdev string, related []string) (*os.File, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.Pins++
+	h.PinArgs = append(h.PinArgs, append([]string{byID, rdev}, related...))
 	if h.PinErr != nil {
 		return nil, h.PinErr
 	}
@@ -984,5 +987,39 @@ func TestApplyRefusesWhenOnlyTheRelatedDevicesChange(t *testing.T) {
 	}}
 	if res := reviewThenApply(t, h, gptReq()); res.Outcome != OutcomeSucceeded {
 		t.Fatalf("reordered: %+v", res)
+	}
+}
+
+// Codex review of #239 round 3, finding 4: Apply pins the reviewed path and
+// device number with the related devices the review saw, for a whole disk
+// (its partitions) and for a partition (the disk and its siblings).
+func TestApplyPinsWithTheReviewedRelatedDevices(t *testing.T) {
+	for name, c := range map[string]struct {
+		req     Request
+		related []string
+	}{
+		"whole disk": {gptReq(), []string{"254:1", "254:2"}},
+		"partition": {func() Request {
+			r := mkfsReq()
+			r.Device.ByID += "-part1"
+			return r
+		}(), []string{"254:0", "254:2"}},
+	} {
+		h := &FakeHost{Facts: func(int) DeviceFact {
+			f := ready()
+			f.Related = c.related
+			if strings.HasSuffix(c.req.Device.ByID, "-part1") {
+				f.Rdev, f.Extent = "254:1", "2048 4096"
+			}
+			return f
+		}}
+		out := reviewThenApply(t, h, c.req)
+		if out.Outcome == "" {
+			t.Fatalf("%s: %+v", name, out)
+		}
+		want := append([]string{c.req.Device.ByID, h.Facts(0).Rdev}, c.related...)
+		if len(h.PinArgs) != 1 || !slices.Equal(h.PinArgs[0], want) {
+			t.Errorf("%s: pinned %v, want %v", name, h.PinArgs, want)
+		}
 	}
 }

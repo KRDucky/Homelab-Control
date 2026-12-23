@@ -922,7 +922,15 @@ func TestStorageApplyHelperConfined(t *testing.T) {
 		"PrivateNetwork=yes", "IPAddressDeny=any", "ProtectSystem=strict", "RuntimeDirectoryPreserve=yes",
 		"ConditionPathExists=/etc/homelab-control/storage-apply.enabled", "RefuseManualStart=yes",
 		// The mount kinds write /etc/fstab and make mount points (Codex review of #240, finding 9).
-		"ReadWritePaths=/etc /mnt /srv"} {
+		"ReadWritePaths=/etc /mnt /srv",
+		// Every rule LVM needs must be present, not only allowed (Codex review
+		// of #241 round 2, finding 7): without them the helper fails after
+		// writing PV or VG metadata.
+		"DeviceAllow=block-sd rw", "DeviceAllow=block-blkext rw", "DeviceAllow=block-virtblk rw",
+		"DeviceAllow=block-device-mapper rw", "DeviceAllow=/dev/mapper/control rw",
+		"ReadWritePaths=-/run/lvm -/run/lock/lvm -/run/dmeventd-server -/run/dmeventd-client",
+		"ExecStartPre=-+/usr/sbin/modprobe -q -a dm-raid dm-cache dm-cache-smq",
+		"ExecStart=/usr/lib/homelab-control/hc-storage-apply", "LimitMEMLOCK=128M"} {
 		if !lines[want] {
 			t.Errorf("hc-storage-apply unit lacks %q", want)
 		}

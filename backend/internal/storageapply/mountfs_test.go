@@ -5,6 +5,8 @@
 package storageapply
 
 import (
+	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,10 +74,10 @@ func TestMountPointStates(t *testing.T) {
 
 func TestMountedAtReadsMountinfo(t *testing.T) {
 	d := mountTree(t, fixtureMountinfo)
-	if st, ok, err := d.MountedAt("/srv/busy"); err != nil || !ok || st != (MountState{"8:17", "ext4", false}) {
+	if st, ok, err := d.MountedAt("/srv/busy"); err != nil || !ok || st != (MountState{ID: "40", Rdev: "8:17", Root: "/", FSType: "ext4"}) {
 		t.Errorf("%+v %v %v", st, ok, err)
 	}
-	if st, ok, _ := d.MountedAt("/mnt/my disk"); !ok || st != (MountState{"8:33", "ext4", true}) {
+	if st, ok, _ := d.MountedAt("/mnt/my disk"); !ok || st != (MountState{ID: "41", Rdev: "8:33", Root: "/", FSType: "ext4", ReadOnly: true}) {
 		t.Errorf("escaped path: %+v %v", st, ok)
 	}
 	if _, ok, _ := d.MountedAt("/mnt/none"); ok {
@@ -95,13 +97,13 @@ func TestMountedAtReadsMountinfo(t *testing.T) {
 		}
 		return "", false, os.ErrNotExist
 	}
-	if st, ok, err := d.MountedAt("/srv/btrfs"); err != nil || !ok || st != (MountState{"254:32", "btrfs", false}) {
+	if st, ok, err := d.MountedAt("/srv/btrfs"); err != nil || !ok || st != (MountState{ID: "44", Rdev: "254:32", Root: "/", FSType: "btrfs"}) {
 		t.Errorf("btrfs: %+v %v %v", st, ok, err)
 	}
-	if st, ok, err := d.MountedAt("/srv/xfs"); err != nil || !ok || st != (MountState{"8:49", "xfs", false}) {
+	if st, ok, err := d.MountedAt("/srv/xfs"); err != nil || !ok || st != (MountState{ID: "45", Rdev: "8:49", Root: "/", FSType: "xfs"}) {
 		t.Errorf("xfs: %+v %v %v", st, ok, err)
 	}
-	if st, ok, err := d.MountedAt("/srv/btrfs-gone"); err != nil || !ok || st != (MountState{"0:54", "btrfs", false}) {
+	if st, ok, err := d.MountedAt("/srv/btrfs-gone"); err != nil || !ok || st != (MountState{ID: "46", Rdev: "0:54", Root: "/", FSType: "btrfs"}) {
 		t.Errorf("btrfs, source gone: %+v %v %v", st, ok, err)
 	}
 	// Codex review of #240, finding 4: stacked mounts are refused.
@@ -156,7 +158,7 @@ func TestMountPointRefusesUntrustedParents(t *testing.T) {
 	if _, err := d.MountPoint("/mnt/shared/x"); RefusalCode(err) != CodePolicy || !strings.Contains(err.Error(), "writable by other users") {
 		t.Fatalf("world-writable parent: %v", err)
 	}
-	if err := d.MakeDir("/mnt/shared/x"); err == nil {
+	if _, err := d.MakeDir("/mnt/shared/x"); err == nil {
 		t.Fatal("made a directory under a world-writable parent")
 	}
 	if err := os.Chmod(filepath.Join(d.Root, "mnt"), 0o775); err != nil {
@@ -187,20 +189,37 @@ func TestMountPointRefusesAnUnreadableDirectory(t *testing.T) {
 
 func TestMakeAndRemoveDir(t *testing.T) {
 	d := mountTree(t, fixtureMountinfo)
-	if err := d.MakeDir("/mnt/new"); err != nil {
-		t.Fatal(err)
+	id, err := d.MakeDir("/mnt/new")
+	if err != nil || id == "" {
+		t.Fatal(id, err)
 	}
 	fi, err := os.Stat(filepath.Join(d.Root, "mnt/new"))
 	if err != nil || fi.Mode().Perm() != 0o755 {
 		t.Fatalf("%v %v", fi, err)
 	}
-	if err := d.RemoveDir("/mnt/full"); err == nil {
+	full, _ := os.Stat(filepath.Join(d.Root, "mnt/full"))
+	if err := d.RemoveDir("/mnt/full", dirID(full)); err == nil {
 		t.Error("removed a directory with files")
 	}
-	if err := d.RemoveDir("/mnt/new"); err != nil {
+	// Codex review of #240 round 2: a directory swapped in at the path is
+	// not the one the helper made, and stays.
+	if err := os.Remove(filepath.Join(d.Root, "mnt/new")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(d.Root, "mnt/new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := os.Stat(filepath.Join(d.Root, "mnt/new"))
+	if dirID(other) == id {
+		t.Skip("the filesystem reused the inode")
+	}
+	if err := d.RemoveDir("/mnt/new", id); err == nil {
+		t.Error("removed a directory the helper did not make")
+	}
+	if err := d.RemoveDir("/mnt/new", dirID(other)); err != nil {
 		t.Error(err)
 	}
-	if err := d.MakeDir("/etc/x"); err == nil {
+	if _, err := d.MakeDir("/etc/x"); err == nil {
 		t.Error("made a directory outside /mnt and /srv")
 	}
 }
@@ -243,7 +262,8 @@ func TestUUIDHoldersReadsEveryBlockDevice(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 	// A device the sandbox does not let the helper open (here mode 000) is
-	// found through udev's record; without one it is passed over.
+	// judged by udev's record alone; without one the scan refuses (fails
+	// closed, Codex review of #242 round 2).
 	udev := func(rdev, text string) {
 		os.MkdirAll(filepath.Join(d.Root, "run/udev/data"), 0o755)
 		if err := os.WriteFile(filepath.Join(d.Root, "run/udev/data/b"+rdev), []byte(text), 0o600); err != nil {
@@ -259,6 +279,10 @@ func TestUUIDHoldersReadsEveryBlockDevice(t *testing.T) {
 	}
 	udev("7:0", "S:disk/by-uuid/3f1c2a9e-4401-4b7a-8c3d-001122334455\nE:ID_FS_TYPE=ext4\nE:ID_FS_UUID=3f1c2a9e-4401-4b7a-8c3d-001122334455\n")
 	udev("254:48", "E:ID_FS_UUID=3f1c2a9e-4401-4b7a-8c3d-001122334455\n") // udev's record, superblock since changed
+	if _, err := d.UUIDHolders("3f1c2a9e-4401-4b7a-8c3d-001122334455"); err == nil || RefusalCode(err) != CodeUnavailable {
+		t.Fatalf("md0 unreadable with no udev record: %v", err)
+	}
+	udev("9:0", "E:ID_FS_TYPE=linux_raid_member\n") // probed: no such UUID
 	got, err = d.UUIDHolders("3f1c2a9e-4401-4b7a-8c3d-001122334455")
 	slices.Sort(got)
 	if err != nil || !slices.Equal(got, []string{"104:0", "254:16", "254:33", "254:48", "7:0"}) {
@@ -269,5 +293,106 @@ func TestUUIDHoldersReadsEveryBlockDevice(t *testing.T) {
 	dev("sde", "8:64", "256", nil)
 	if _, err := d.UUIDHolders("3f1c2a9e-4401-4b7a-8c3d-001122334455"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("unreadable device: %v", err)
+	}
+}
+
+// Codex review of #240 round 2: a MakeDir that fails after creating the
+// directory removes it again, so a failed result means nothing changed.
+func TestMakeDirUndoesAFailedSetUp(t *testing.T) {
+	d := mountTree(t, fixtureMountinfo)
+	old := dirChmod
+	t.Cleanup(func() { dirChmod = old })
+	dirChmod = func(*os.File, os.FileMode) error { return syscall.EIO }
+	if _, err := d.MakeDir("/mnt/new"); err == nil || errors.Is(err, errDirLeft) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(d.Root, "mnt/new")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("directory left: %v", err)
+	}
+}
+
+// blockTree adds block devices to d: name → size, rdev, superblock content
+// (nil: no node), udev record (""=none).
+type blockDev struct {
+	size, rdev, udev string
+	sb               []byte
+	unreadable       bool // the helper may not open the node (EPERM)
+}
+
+func blockTree(t *testing.T, d Disks, devs map[string]blockDev) {
+	t.Helper()
+	for _, dir := range []string{"sys/class/block", "dev", "run/udev/data"} {
+		if err := os.MkdirAll(filepath.Join(d.Root, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, b := range devs {
+		sys := filepath.Join(d.Root, "sys/class/block", name)
+		os.MkdirAll(sys, 0o755)
+		if b.size != "" {
+			os.WriteFile(filepath.Join(sys, "size"), []byte(b.size+"\n"), 0o644)
+		}
+		os.WriteFile(filepath.Join(sys, "dev"), []byte(b.rdev+"\n"), 0o644)
+		if b.udev != "" {
+			os.WriteFile(filepath.Join(d.Root, "run/udev/data/b"+b.rdev), []byte(b.udev), 0o644)
+		}
+		if b.sb != nil {
+			node := filepath.Join(d.Root, "dev", name)
+			img := make([]byte, superblockOffset+superblockSize)
+			copy(img[superblockOffset:], b.sb)
+			os.WriteFile(node, img, 0o600)
+			if b.unreadable {
+				os.Chmod(node, 0)
+			}
+		}
+	}
+}
+
+// Codex review of #242 round 2, finding 1: the UUID scan fails closed. A
+// device it can read, or that udev probed, is judged; one with neither, or
+// whose size cannot be read, refuses.
+func TestUUIDHoldersFailsClosed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens any node")
+	}
+	u := []byte{0x3f, 0x1c, 0x2a, 0x9e, 0x44, 0x01, 0x4b, 0x7a, 0x8c, 0x3d, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55}
+	ours := superblock(ext4Magic, u)
+	other := superblock(ext4Magic, make([]byte, 16))
+	base := map[string]blockDev{
+		"vda":   {size: "100", rdev: "254:0", sb: ours},
+		"vdb":   {size: "100", rdev: "254:16", sb: other},
+		"loop0": {size: "0", rdev: "7:0"},                                                            // unbound
+		"md0":   {size: "100", rdev: "9:0", udev: "E:ID_FS_TYPE=xfs\n", sb: other, unreadable: true}, // udev only
+	}
+	d := mountTree(t, fixtureMountinfo)
+	blockTree(t, d, base)
+	if h, err := d.UUIDHolders(testFSUUID); err != nil || !slices.Equal(h, []string{"254:0"}) {
+		t.Fatalf("holders %v %v", h, err)
+	}
+	for name, c := range map[string]struct {
+		dev     blockDev
+		holders []string
+		code    string
+	}{
+		"clone readable":          {blockDev{size: "100", rdev: "8:0", sb: ours}, []string{"254:0", "8:0"}, ""},
+		"clone in udev only":      {blockDev{size: "100", rdev: "9:1", udev: "E:ID_FS_UUID=" + testFSUUID + "\n", sb: other, unreadable: true}, []string{"254:0", "9:1"}, ""},
+		"no udev record, no read": {blockDev{size: "100", rdev: "9:2", sb: other, unreadable: true}, nil, CodeUnavailable},
+		"no node, no udev record": {blockDev{size: "100", rdev: "9:3"}, nil, CodeUnavailable},
+		"size unreadable":         {blockDev{rdev: "9:4", sb: ours}, nil, CodeUnavailable},
+	} {
+		d := mountTree(t, fixtureMountinfo)
+		devs := maps.Clone(base)
+		devs["x"+strings.ReplaceAll(name, " ", "")] = c.dev
+		blockTree(t, d, devs)
+		h, err := d.UUIDHolders(testFSUUID)
+		slices.Sort(h)
+		want := slices.Sorted(slices.Values(c.holders))
+		if c.code != "" {
+			if err == nil || RefusalCode(err) != c.code {
+				t.Errorf("%s: %v %v", name, h, err)
+			}
+		} else if err != nil || !slices.Equal(h, want) {
+			t.Errorf("%s: %v %v", name, h, err)
+		}
 	}
 }

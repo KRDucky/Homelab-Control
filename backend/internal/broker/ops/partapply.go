@@ -38,7 +38,7 @@ var partWrite = storageWrite{
 	op: partApplyOpName, action: partApplyAction, kind: storageapply.KindPartitionGPT, verb: "partitioned",
 	recovery: []string{"Do not retry blindly. The partition table may be partial. Inspect the disk, then review a new plan.",
 		"On the host, do not run sfdisk again until the device identity and mounts have been checked."},
-	budget: storageapply.PartitionTimeout + 2*time.Minute,
+	budget: storageapply.PartitionTimeout + storageapply.PinBudget() + 2*time.Minute,
 }
 
 type partApplyArgs struct {

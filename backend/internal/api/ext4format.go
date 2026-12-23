@@ -101,6 +101,7 @@ func (s *Server) handleExt4FormatApply(w http.ResponseWriter, r *http.Request, s
 	args := req.args()
 	args["token"] = req.Token
 	var out types.Ext4FormatOutcome
+	brokerWriteDeadline(w, "ext4.format.apply")
 	err := s.broker.CallWithArgs(context.WithoutCancel(r.Context()), "ext4.format.apply", args, actor, &out)
 	if err != nil {
 		var pe *proto.Error

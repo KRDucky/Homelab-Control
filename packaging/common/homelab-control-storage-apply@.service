@@ -80,7 +80,7 @@ SystemCallFilter=~@mount @swap @reboot @module @obsolete @debug @cpu-emulation @
 SystemCallErrorNumber=EPERM
 InaccessiblePaths=-/etc/homelab-control -/var/lib/homelab-control -/var/log/homelab-control -/var/log/homelab-control-broker
 UMask=0077
-TimeoutStartSec=20min
+TimeoutStartSec=30min
 MemoryMax=256M
 # LVM locks its memory during device-mapper suspends (default limit 8M is too small).
 LimitMEMLOCK=128M

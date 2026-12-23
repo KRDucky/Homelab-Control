@@ -140,11 +140,11 @@ func TestPinWaitsOutABriefOpen(t *testing.T) {
 
 func TestPinIgnoresItself(t *testing.T) {
 	f := newPinFixture(t)
-	if who, err := (Disks{Root: f.root}).openers(4242, map[string]bool{"8:0": true}); err != nil || who != "" {
+	if who, err := (Disks{Root: f.root}).openers(4242, map[string]bool{"8:0": true}, time.Now().Add(time.Minute)); err != nil || who != "" {
 		t.Fatalf("empty: %q %v", who, err)
 	}
 	f.process(t, "4242", "hc-storage-apply", "8:0")
-	if who, err := (Disks{Root: f.root}).openers(4242, map[string]bool{"8:0": true}); err != nil || who != "" {
+	if who, err := (Disks{Root: f.root}).openers(4242, map[string]bool{"8:0": true}, time.Now().Add(time.Minute)); err != nil || who != "" {
 		t.Fatalf("self: %q %v", who, err)
 	}
 }
@@ -291,10 +291,67 @@ func TestEachEntryStopsAtTheFirstBatchPastTheLimit(t *testing.T) {
 		t.Fatalf("over the fd limit: %v", err)
 	}
 	maxScanFDs = oldFDs
-	oldTimeout := scanTimeout
-	scanTimeout = -time.Second
-	t.Cleanup(func() { scanTimeout = oldTimeout })
+	oldTimeout := pinTimeout
+	pinTimeout = -time.Second
+	t.Cleanup(func() { pinTimeout = oldTimeout })
 	if _, err := f.pin(); RefusalCode(err) != CodeUnavailable || !strings.Contains(err.Error(), "took too long") {
 		t.Fatalf("past the deadline: %v", err)
+	}
+}
+
+// thread adds thread tid of process pid with its own descriptor table holding
+// one file that names rdev (unshare(CLONE_FILES)); the leader's table is
+// empty.
+func (f *pinFixture) thread(t *testing.T, pid, tid, comm, rdev string) {
+	t.Helper()
+	dir := filepath.Join(f.root, "proc", pid)
+	for _, d := range []string{"fd", "task/" + pid + "/fd", "task/" + tid + "/fd"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	os.WriteFile(filepath.Join(dir, "comm"), []byte(comm+"\n"), 0o600)
+	fd := filepath.Join(dir, "task", tid, "fd", "5")
+	if err := os.WriteFile(fd, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.rdevs[fd] = rdev
+}
+
+// Codex review of #239 round 3, finding 2: a worker thread with a private
+// descriptor table holding the partition is found although the leader's
+// table is empty.
+func TestPinFindsAThreadWithItsOwnFileTable(t *testing.T) {
+	f := newPinFixture(t)
+	f.thread(t, "4800", "4803", "worker", "8:2")
+	if _, err := f.pin(); err == nil || RefusalCode(err) != CodePolicy || !strings.Contains(err.Error(), "pid 4800 (worker)") {
+		t.Fatalf("got %v", err)
+	}
+	// The same thread on another disk is not a holder.
+	g := newPinFixture(t)
+	g.thread(t, "4800", "4803", "worker", "8:48")
+	dev, err := g.pin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev.Close()
+}
+
+// Codex review of #239 round 3, finding 5: every scan pass and wait shares
+// one deadline, so the check never outlasts PinBudget however often an
+// opener comes and goes.
+func TestPinRetriesShareOneDeadline(t *testing.T) {
+	f := newPinFixture(t)
+	f.process(t, "4300", "systemd-udevd", "8:0")
+	old, oldWait, oldRetries := pinTimeout, openerWait, openerRetries
+	t.Cleanup(func() { pinTimeout, openerWait, openerRetries = old, oldWait, oldRetries })
+	pinTimeout, openerWait, openerRetries = 120*time.Millisecond, 50*time.Millisecond, 100
+	start := time.Now()
+	_, err := f.pin()
+	if err == nil || RefusalCode(err) != CodePolicy {
+		t.Fatalf("got %v", err)
+	}
+	if took := time.Since(start); took > pinTimeout+openerWait+50*time.Millisecond {
+		t.Fatalf("the check took %v, past its %v budget", took, pinTimeout)
 	}
 }

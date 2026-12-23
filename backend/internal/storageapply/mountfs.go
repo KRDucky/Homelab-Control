@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -26,13 +27,20 @@ type MountFS interface {
 	// old table is copied to FstabBackup (root only). A table changed by
 	// anyone since it was read is refused with errFstabChanged.
 	WriteFstab(expected, text string) error
+	// RestoreFstab is WriteFstab without the backup: a rollback puts the
+	// table back and keeps the copy the forward change made.
+	RestoreFstab(expected, text string) error
 	// MountPoint checks path: it reports true when it must be created (its
 	// parent exists), false when it is an empty directory that is not a
 	// mount point. Every existing directory on the way must be owned by root
 	// and writable by no one else. Anything else refuses.
 	MountPoint(path string) (create bool, err error)
-	MakeDir(path string) error
-	RemoveDir(path string) error // only an empty directory
+	// MakeDir creates the mount point and returns its identity (device and
+	// inode); RemoveDir removes it only while path is still that directory,
+	// and only when empty. A MakeDir that fails after creating the directory
+	// removes it again, or says it could not (errDirLeft).
+	MakeDir(path string) (id string, err error)
+	RemoveDir(path, id string) error
 	// MountedAt reports what is mounted at path, if anything. More than one
 	// filesystem stacked at path is refused.
 	MountedAt(path string) (MountState, bool, error)
@@ -45,13 +53,21 @@ type MountFS interface {
 	UUIDHolders(uuid string) ([]string, error)
 }
 
-// MountState is one mountinfo entry: the device number, the filesystem type
-// and whether the mount is read-only.
+// MountState is one mountinfo entry: the mount ID (field 1), the device
+// number, the root of the mount within its filesystem (field 4: "/" for a
+// whole filesystem, a directory for a bind mount), the filesystem type and
+// whether the mount is read-only.
 type MountState struct {
+	ID       string
 	Rdev     string
+	Root     string
 	FSType   string
 	ReadOnly bool
 }
+
+// errDirLeft: MakeDir created the directory, then failed, and could not
+// remove it again.
+var errDirLeft = errors.New("the mount point was created but could not be set up or removed again")
 
 var errFstabChanged = refuse(CodeConflict, "/etc/fstab was changed by someone else since it was reviewed")
 
@@ -92,9 +108,20 @@ func (d Disks) WriteFstab(expected, text string) error {
 	} else if _, err := os.Lstat(d.path(FstabPath)); err == nil {
 		want = []byte{} // an empty table that exists
 	}
-	err := safefile.Replace(d.path(FstabPath), d.path(FstabBackup), want, []byte(text), maxFstabBytes)
-	if errors.Is(err, safefile.ErrChanged) {
+	return d.replaceFstab(want, text, d.path(FstabBackup))
+}
+
+func (d Disks) RestoreFstab(expected, text string) error {
+	return d.replaceFstab([]byte(expected), text, "")
+}
+
+func (d Disks) replaceFstab(want []byte, text, backup string) error {
+	err := safefile.Replace(d.path(FstabPath), backup, want, []byte(text), maxFstabBytes)
+	switch {
+	case errors.Is(err, safefile.ErrChanged):
 		return errFstabChanged
+	case errors.Is(err, safefile.ErrBusy):
+		return refuse(CodeUnavailable, "another program held the /etc/fstab lock too long")
 	}
 	return err
 }
@@ -159,34 +186,66 @@ func (d Disks) MountPoint(path string) (bool, error) {
 	return false, nil
 }
 
-func (d Disks) MakeDir(path string) error {
+// dirID is a directory's device and inode.
+func dirID(fi os.FileInfo) string {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return ""
+	}
+	return strconv.FormatUint(uint64(st.Dev), 10) + ":" + strconv.FormatUint(st.Ino, 10)
+}
+
+// dirChmod is f.Chmod, a seam for a test to make the set-up fail.
+var dirChmod = func(f *os.File, mode os.FileMode) error { return f.Chmod(mode) }
+
+func (d Disks) MakeDir(path string) (string, error) {
 	if !ValidMountPath(path) {
-		return errors.New("invalid mount point")
+		return "", errors.New("invalid mount point")
 	}
 	parent := filepath.Dir(path)
 	fi, err := os.Lstat(d.path(parent))
 	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return errors.New("the parent of the mount point is not a plain directory")
+		return "", errors.New("the parent of the mount point is not a plain directory")
 	}
 	if err := d.trustedDir(parent, fi); err != nil {
-		return err
+		return "", err
 	}
 	if err := os.Mkdir(d.path(path), 0o755); err != nil {
-		return err
+		return "", err
 	}
 	// The helper's umask is 0077. Set the mode through a descriptor of the
 	// directory just made, never through a path that could be swapped.
 	f, err := os.OpenFile(d.path(path), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return err
+		if syscall.Rmdir(d.path(path)) != nil {
+			return "", errDirLeft
+		}
+		return "", err
 	}
 	defer f.Close()
-	return f.Chmod(0o755)
+	fi, err = f.Stat()
+	if err == nil {
+		err = dirChmod(f, 0o755)
+	}
+	if err != nil {
+		if d.RemoveDir(path, dirID(fi)) != nil {
+			return "", errDirLeft
+		}
+		return "", err
+	}
+	return dirID(fi), nil
 }
 
-func (d Disks) RemoveDir(path string) error {
+func (d Disks) RemoveDir(path, id string) error {
 	if !ValidMountPath(path) {
 		return errors.New("invalid mount point")
+	}
+	fi, err := os.Lstat(d.path(path))
+	if err != nil {
+		return err
+	}
+	if id == "" || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() || dirID(fi) != id {
+		return errors.New(path + " is no longer the directory the helper made")
 	}
 	return syscall.Rmdir(d.path(path))
 }
@@ -205,7 +264,7 @@ func (d Disks) MountedAt(path string) (MountState, bool, error) {
 		if len(f) < 6 || unescapeFstab(f[4]) != path {
 			continue
 		}
-		st := MountState{Rdev: f[2], ReadOnly: slices.Contains(strings.Split(f[5], ","), "ro")}
+		st := MountState{ID: f[0], Rdev: f[2], Root: unescapeFstab(f[3]), ReadOnly: slices.Contains(strings.Split(f[5], ","), "ro")}
 		if r := mountSource(f, d.sourceRdev); r != "" { // Btrfs: field 3 is anonymous (0:n)
 			st.Rdev = r
 		}
@@ -255,14 +314,15 @@ var errNoMounts = refuse(CodeUnavailable, "mounts are not available here")
 func (NoMountFS) Superblock(string, int64) ([]byte, error) { return nil, errNoMounts }
 func (NoMountFS) ReadFstab() (string, error)               { return "", errNoMounts }
 func (NoMountFS) WriteFstab(string, string) error          { return errNoMounts }
+func (NoMountFS) RestoreFstab(string, string) error        { return errNoMounts }
 func (NoMountFS) MountPoint(string) (bool, error)          { return false, errNoMounts }
-func (NoMountFS) MakeDir(string) error                     { return errNoMounts }
-func (NoMountFS) RemoveDir(string) error                   { return errNoMounts }
+func (NoMountFS) MakeDir(string) (string, error)           { return "", errNoMounts }
+func (NoMountFS) RemoveDir(string, string) error           { return errNoMounts }
+func (NoMountFS) UUIDHolders(string) ([]string, error)     { return nil, errNoMounts }
 func (NoMountFS) MountedAt(string) (MountState, bool, error) {
 	return MountState{}, false, errNoMounts
 }
-func (NoMountFS) SpecRdev(string) (string, bool)       { return "", false }
-func (NoMountFS) UUIDHolders(string) ([]string, error) { return nil, errNoMounts }
+func (NoMountFS) SpecRdev(string) (string, bool) { return "", false }
 
 // readDirNames is dir.Readdirnames, a seam for a test to inject a read error.
 var readDirNames = func(dir *os.File, n int) ([]string, error) { return dir.Readdirnames(n) }
@@ -270,14 +330,18 @@ var readDirNames = func(dir *os.File, n int) ([]string, error) { return dir.Read
 // maxBlockDevices bounds the UUID scan.
 const maxBlockDevices = 4096
 
-// UUIDHolders checks every block device in /sys/class/block (partitions,
-// md, dm and loop devices too) two ways: the UUID udev recorded when it
-// probed the device (/run/udev/data, what the by-uuid links are built
-// from), and the device's own superblocks, as blkid reads them. The helper's
-// sandbox does not let it open every kind of device (loop, md, optical):
-// such a device is checked through udev alone. A device of size 0 (no
-// medium, an unbound loop) is skipped. Any other read error refuses: a copy
-// of the filesystem on it could not be ruled out.
+// UUIDHolders checks every block device in /sys/class/block (partitions, md,
+// dm and loop devices too) for a filesystem with uuid, from two sources: the
+// device's own superblock, as blkid reads it, and the record udev wrote when
+// it probed the device (/run/udev/data, what the by-uuid links are built
+// from). The helper's sandbox cannot open every kind of device (loop, md,
+// optical); such a device is judged from udev's record alone. A device with
+// size 0 (no medium, an unbound loop) holds no filesystem and is skipped.
+//
+// It fails closed: a device whose size cannot be read, or that the helper
+// can neither read nor find a udev record for, refuses, because a copy of
+// the filesystem on it could not be ruled out (independent review, #242
+// round 2).
 func (d Disks) UUIDHolders(uuid string) ([]string, error) {
 	entries, err := os.ReadDir(d.path("/sys/class/block"))
 	if err != nil {
@@ -286,47 +350,60 @@ func (d Disks) UUIDHolders(uuid string) ([]string, error) {
 	if len(entries) > maxBlockDevices {
 		return nil, refuse(CodeUnavailable, "too many block devices to check the filesystem UUID")
 	}
+	cannot := func(name string) error {
+		return refuse(CodeUnavailable, "/dev/"+name+" could not be checked for another copy of the filesystem UUID")
+	}
 	var holders []string
 	for _, e := range entries {
 		name := e.Name()
-		if size, err := d.sysfsUint("/sys/class/block/" + name + "/size"); err != nil || size == 0 {
+		size, err := d.sysfsUint("/sys/class/block/" + name + "/size")
+		if err != nil {
+			return nil, cannot(name)
+		}
+		if size == 0 {
 			continue
 		}
 		text, err := readText(d.path("/sys/class/block/"+name+"/dev"), 64)
 		if err != nil {
-			return nil, unreadable("block device " + name)
+			return nil, cannot(name)
 		}
 		rdev := strings.TrimSpace(text)
-		if d.udevUUID(rdev, uuid) {
-			holders = append(holders, rdev)
-			continue
+		recorded, named, err := d.udevUUID(rdev, uuid)
+		if err != nil {
+			return nil, cannot(name)
 		}
 		has, err := d.carriesUUID("/dev/"+strings.ReplaceAll(name, "!", "/"), uuid)
 		switch {
-		case errors.Is(err, os.ErrPermission), errors.Is(err, os.ErrNotExist):
-			// Outside the sandbox's device list, or no node: udev was asked.
-		case err != nil:
-			return nil, refuse(CodeUnavailable, "/dev/"+name+" could not be read to check that no other device holds the filesystem UUID")
-		case has:
+		case named || (err == nil && has):
 			holders = append(holders, rdev)
+		case err == nil:
+			// Its superblock does not carry the UUID.
+		case (errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrNotExist)) && recorded:
+			// Outside the sandbox's device list, or no node: udev's probe
+			// found no such UUID.
+		default:
+			return nil, cannot(name)
 		}
 	}
 	return holders, nil
 }
 
-// udevUUID reports whether udev's record of the device rdev names uuid as
-// its filesystem UUID.
-func (d Disks) udevUUID(rdev, uuid string) bool {
+// udevUUID reads udev's record of the device rdev: recorded is whether one
+// exists, named whether it gives uuid as the filesystem UUID.
+func (d Disks) udevUUID(rdev, uuid string) (recorded, named bool, err error) {
 	text, err := readText(d.path("/run/udev/data/b"+rdev), 1<<16)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, false, nil
+	}
 	if err != nil {
-		return false
+		return false, false, err
 	}
 	for _, line := range strings.Split(text, "\n") {
 		if v, ok := strings.CutPrefix(line, "E:ID_FS_UUID="); ok && strings.EqualFold(strings.TrimSpace(v), uuid) {
-			return true
+			return true, true, nil
 		}
 	}
-	return false
+	return true, false, nil
 }
 
 // carriesUUID reads node's ext4, XFS and Btrfs superblocks and reports
