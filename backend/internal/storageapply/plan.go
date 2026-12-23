@@ -62,6 +62,7 @@ type plan struct {
 	related []string // device numbers no other program may have open (Pin)
 	mount   *mountPlan
 	key     string // identityKey of the reviewed identity, checked again after the write
+	extent  string // the reviewed partition start and size ("" for a whole disk), checked again after the write
 }
 
 // Review re-reads the disk and returns the facts and digest of the action,
@@ -123,7 +124,7 @@ func review(host Host, req Request) (plan, error) {
 	if other, shared := fact.Shared[key]; shared {
 		return plan{}, refuse(CodePolicy, "another disk ("+other+") reports the same "+string(dev.Kind)+" identity, so the write cannot be tied to one disk")
 	}
-	p.facts.Rdev, p.related, p.key = fact.Rdev, fact.Related, key
+	p.facts.Rdev, p.extent, p.related, p.key = fact.Rdev, fact.Extent, fact.Related, key
 	// The related devices (partitions, or the parent disk) are what the
 	// opener scan checks, so a change to them must change the digest.
 	related := slices.Clone(fact.Related)
@@ -280,6 +281,10 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 		return OutcomeUncertain, p.tool + " exited 0, but the disk no longer reports the reviewed identity as its own, so the result is not verified."
 	case !reports:
 		return OutcomeUncertain, p.tool + " failed and the disk no longer reports the reviewed identity as its own, so the result is not verified."
+	case after.Extent != p.extent && exit == 0:
+		return OutcomeUncertain, p.tool + " exited 0, but the partition no longer has the reviewed start and size, so the result is not verified."
+	case after.Extent != p.extent:
+		return OutcomeUncertain, p.tool + " failed and the partition no longer has the reviewed start and size, so the result is not verified."
 	case shared && exit == 0:
 		return OutcomeUncertain, p.tool + " exited 0, but another disk also reports the reviewed identity, so the result cannot be tied to one disk and is not verified."
 	case shared:
