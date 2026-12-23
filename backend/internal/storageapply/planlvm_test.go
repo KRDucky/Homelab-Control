@@ -440,6 +440,10 @@ func TestLVMGrammar(t *testing.T) {
 // a disk that kept its device number no longer reports the reviewed identity
 // as its own. The result is uncertain, never succeeded.
 func TestLVMIsUncertainWhenADiskIdentityChanged(t *testing.T) {
+	words := map[string]string{
+		"identity gone": "no longer reports the reviewed identity",
+		"now shared":    "another disk also reports the reviewed identity",
+	}
 	for name, change := range map[string]func(DeviceFact) DeviceFact{
 		"identity gone": func(f DeviceFact) DeviceFact {
 			f.Identities = []string{identityKey("wwn", "naa.5000c500deadbe99")}
@@ -460,7 +464,8 @@ func TestLVMIsUncertainWhenADiskIdentityChanged(t *testing.T) {
 		}
 		out := lvmApply(t, h, lvmReq(5, "raid6"))
 		if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, lvmDiskID(3)) ||
-			!strings.Contains(out.Message, "no longer reports the reviewed identity") {
+			!strings.Contains(out.Message, words[name]) ||
+			(name == "now shared") == strings.Contains(out.Message, "no longer reports") {
 			t.Fatalf("%s: %+v", name, out)
 		}
 	}
