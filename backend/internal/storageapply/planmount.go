@@ -134,6 +134,9 @@ func reviewMount(host Host, req Request) (plan, error) {
 	if r, ok := host.SpecRdev("UUID=" + uuid); !ok || r != fact.Rdev {
 		return plan{}, refuse(CodeConflict, "the filesystem UUID "+uuid+" does not lead to this disk (another disk may hold a copy of the filesystem), so the mount cannot be tied to it")
 	}
+	if err := uniqueUUID(host, uuid, fact.Rdev); err != nil {
+		return plan{}, err
+	}
 	create, err := host.MountPoint(path)
 	if err != nil {
 		return plan{}, err
@@ -247,6 +250,9 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 	if r, ok := host.SpecRdev("UUID=" + m.uuid); !ok || r != m.rdev {
 		return rollback("the filesystem UUID no longer leads to the reviewed disk", false)
 	}
+	if err := uniqueUUID(host, m.uuid, m.rdev); err != nil {
+		return rollback("before the mount: "+err.Error(), false)
+	}
 	if ok, why := systemctl(ctx, host, "start", "--", m.unit); !ok {
 		return rollback("systemctl start "+m.unit+" "+why, false)
 	}
@@ -297,4 +303,23 @@ func applyUnmount(ctx context.Context, host Host, m *mountPlan, finish func(stri
 		return finish(OutcomeUncertain, m.path+" was unmounted and its /etc/fstab line removed, but systemctl daemon-reload "+why)
 	}
 	return finish(OutcomeSucceeded, m.path+" was unmounted and its /etc/fstab line removed (copy in "+FstabBackup+"). The directory was kept.")
+}
+
+// uniqueUUID refuses a mount whose filesystem UUID another block device also
+// carries (a cloned disk): the fstab line names the UUID, and at boot udev
+// may link the copy instead of the reviewed disk.
+func uniqueUUID(host Host, uuid, rdev string) error {
+	holders, err := host.UUIDHolders(uuid)
+	if err != nil {
+		return err
+	}
+	for _, h := range holders {
+		if h != rdev {
+			return refuse(CodeConflict, "another block device ("+h+") holds a filesystem with the same UUID "+uuid+"; at boot it could be mounted instead. Give one of them a new UUID first")
+		}
+	}
+	if !slices.Contains(holders, rdev) {
+		return refuse(CodeConflict, "the reviewed disk was not found among the devices that hold the filesystem UUID "+uuid)
+	}
+	return nil
 }

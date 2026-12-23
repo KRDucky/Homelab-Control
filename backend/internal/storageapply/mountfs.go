@@ -39,6 +39,10 @@ type MountFS interface {
 	// SpecRdev resolves an fstab source (UUID=, LABEL=, PARTUUID=,
 	// PARTLABEL=, /dev/...) to a device number, if it names one now.
 	SpecRdev(spec string) (rdev string, ok bool)
+	// UUIDHolders lists the device numbers of every block device whose ext4,
+	// XFS or Btrfs superblock carries uuid. udev links one of them as
+	// /dev/disk/by-uuid, and which one may change at boot.
+	UUIDHolders(uuid string) ([]string, error)
 }
 
 // MountState is one mountinfo entry: the device number, the filesystem type
@@ -202,7 +206,7 @@ func (d Disks) MountedAt(path string) (MountState, bool, error) {
 			continue
 		}
 		st := MountState{Rdev: f[2], ReadOnly: slices.Contains(strings.Split(f[5], ","), "ro")}
-		if r := mountSource(f, d.sourceRdev); r != "" { // Btrfs: field 3 is anonymous
+		if r := mountSource(f, d.sourceRdev); r != "" { // Btrfs: field 3 is anonymous (0:n)
 			st.Rdev = r
 		}
 		if i := slices.Index(f, "-"); i > 0 && i+1 < len(f) {
@@ -257,7 +261,90 @@ func (NoMountFS) RemoveDir(string) error                   { return errNoMounts 
 func (NoMountFS) MountedAt(string) (MountState, bool, error) {
 	return MountState{}, false, errNoMounts
 }
-func (NoMountFS) SpecRdev(string) (string, bool) { return "", false }
+func (NoMountFS) SpecRdev(string) (string, bool)       { return "", false }
+func (NoMountFS) UUIDHolders(string) ([]string, error) { return nil, errNoMounts }
 
 // readDirNames is dir.Readdirnames, a seam for a test to inject a read error.
 var readDirNames = func(dir *os.File, n int) ([]string, error) { return dir.Readdirnames(n) }
+
+// maxBlockDevices bounds the UUID scan.
+const maxBlockDevices = 4096
+
+// UUIDHolders checks every block device in /sys/class/block (partitions,
+// md, dm and loop devices too) two ways: the UUID udev recorded when it
+// probed the device (/run/udev/data, what the by-uuid links are built
+// from), and the device's own superblocks, as blkid reads them. The helper's
+// sandbox does not let it open every kind of device (loop, md, optical):
+// such a device is checked through udev alone. A device of size 0 (no
+// medium, an unbound loop) is skipped. Any other read error refuses: a copy
+// of the filesystem on it could not be ruled out.
+func (d Disks) UUIDHolders(uuid string) ([]string, error) {
+	entries, err := os.ReadDir(d.path("/sys/class/block"))
+	if err != nil {
+		return nil, unreadable("block devices")
+	}
+	if len(entries) > maxBlockDevices {
+		return nil, refuse(CodeUnavailable, "too many block devices to check the filesystem UUID")
+	}
+	var holders []string
+	for _, e := range entries {
+		name := e.Name()
+		if size, err := d.sysfsUint("/sys/class/block/" + name + "/size"); err != nil || size == 0 {
+			continue
+		}
+		text, err := readText(d.path("/sys/class/block/"+name+"/dev"), 64)
+		if err != nil {
+			return nil, unreadable("block device " + name)
+		}
+		rdev := strings.TrimSpace(text)
+		if d.udevUUID(rdev, uuid) {
+			holders = append(holders, rdev)
+			continue
+		}
+		has, err := d.carriesUUID("/dev/"+strings.ReplaceAll(name, "!", "/"), uuid)
+		switch {
+		case errors.Is(err, os.ErrPermission), errors.Is(err, os.ErrNotExist):
+			// Outside the sandbox's device list, or no node: udev was asked.
+		case err != nil:
+			return nil, refuse(CodeUnavailable, "/dev/"+name+" could not be read to check that no other device holds the filesystem UUID")
+		case has:
+			holders = append(holders, rdev)
+		}
+	}
+	return holders, nil
+}
+
+// udevUUID reports whether udev's record of the device rdev names uuid as
+// its filesystem UUID.
+func (d Disks) udevUUID(rdev, uuid string) bool {
+	text, err := readText(d.path("/run/udev/data/b"+rdev), 1<<16)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if v, ok := strings.CutPrefix(line, "E:ID_FS_UUID="); ok && strings.EqualFold(strings.TrimSpace(v), uuid) {
+			return true
+		}
+	}
+	return false
+}
+
+// carriesUUID reads node's ext4, XFS and Btrfs superblocks and reports
+// whether one of them carries uuid.
+func (d Disks) carriesUUID(node, uuid string) (bool, error) {
+	f, err := os.OpenFile(d.path(node), os.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	for _, sig := range signatures {
+		sb := make([]byte, superblockSize)
+		if _, err := f.ReadAt(sb, sig.offset); err != nil && !errors.Is(err, io.EOF) {
+			return false, err
+		}
+		if u, matched, err := sig.read(sb); matched && err == nil && strings.EqualFold(u, uuid) {
+			return true, nil
+		}
+	}
+	return false, nil
+}

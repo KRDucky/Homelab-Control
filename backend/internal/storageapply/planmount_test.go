@@ -38,7 +38,9 @@ type mountHost struct {
 	reloads        int
 	removeDirFails bool
 	onStart        func(h *mountHost) // runs when the unit starts
-	reloadHook     func()             // runs on each daemon-reload
+	holders        []string           // devices holding the filesystem UUID (nil: the test disk only)
+	holdersErr     error
+	reloadHook     func() // runs on each daemon-reload
 }
 
 func newMountHost() *mountHost {
@@ -95,6 +97,13 @@ func (h *mountHost) MountedAt(p string) (MountState, bool, error) {
 	return r, ok, nil
 }
 func (h *mountHost) SpecRdev(s string) (string, bool) { r, ok := h.specs[s]; return r, ok }
+
+func (h *mountHost) UUIDHolders(string) ([]string, error) {
+	if h.holders == nil {
+		return []string{"254:0"}, h.holdersErr
+	}
+	return h.holders, h.holdersErr
+}
 
 // lineMount reports the type of the fstab line for path and whether it
 // asks for ro.
@@ -266,6 +275,9 @@ func TestMountRollsBack(t *testing.T) {
 		}, OutcomeUncertain},
 		"UUID moves before the start": {func(h *mountHost, _ *Request) {
 			h.reloadHook = func() { h.specs["UUID="+testFSUUID] = "8:99" }
+		}, OutcomeFailed},
+		"clone appears before the start": {func(h *mountHost, _ *Request) {
+			h.reloadHook = func() { h.holders = []string{"254:0", "8:99"} }
 		}, OutcomeFailed},
 		"identity changes after the mount": {func(h *mountHost, _ *Request) {
 			h.Facts = func(n int) DeviceFact {
@@ -460,6 +472,28 @@ func TestMountRollbackNeverHidesAFailure(t *testing.T) {
 		}
 		if name == "fstab edited during the start" && !strings.Contains(h.fstab, "# admin edit") {
 			t.Errorf("%s: the edit was lost:\n%s", name, h.fstab)
+		}
+	}
+}
+
+// Codex review of #242, finding 1: a filesystem UUID another block device
+// also carries (a cloned disk) is refused at review; udev could link the
+// copy at boot. An unreadable scan refuses too.
+func TestMountRefusesADuplicateUUID(t *testing.T) {
+	for name, c := range map[string]struct {
+		holders []string
+		err     error
+		code    string
+	}{
+		"clone":           {[]string{"8:99", "254:0"}, nil, CodeConflict},
+		"only elsewhere":  {[]string{"8:99"}, nil, CodeConflict},
+		"none":            {[]string{}, nil, CodeConflict},
+		"scan unreadable": {nil, refuse(CodeUnavailable, "/dev/sdz could not be read"), CodeUnavailable},
+	} {
+		h := newMountHost()
+		h.holders, h.holdersErr = c.holders, c.err
+		if r := Review(h, mountReq()); r.Code != c.code || h.writes != 0 {
+			t.Errorf("%s: %+v writes %d", name, r, h.writes)
 		}
 	}
 }

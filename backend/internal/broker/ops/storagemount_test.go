@@ -21,7 +21,8 @@ import (
 // broker mount ops, driven through the real helper logic.
 type memMounts struct {
 	fstab   string
-	blank   bool // no filesystem signature at all (a new disk)
+	blank   bool   // no filesystem signature at all (a new disk)
+	fs      string // "" (ext4), "xfs" or "btrfs"
 	mounted map[string]storageapply.MountState
 	dirs    map[string]bool
 	calls   []string
@@ -34,11 +35,19 @@ func newMemMounts() *memMounts {
 
 func (m *memMounts) Superblock(_ string, off int64) ([]byte, error) {
 	sb := make([]byte, 1024)
-	if off != 1024 || m.blank {
-		return sb, nil // only the ext4 superblock carries a signature here
+	uuid := []byte{0x3f, 0x1c, 0x2a, 0x9e, 0x44, 0x01, 0x4b, 0x7a, 0x8c, 0x3d, 0, 0x11, 0x22, 0x33, 0x44, 0x55}
+	switch {
+	case m.blank:
+	case m.fs == "xfs" && off == 0:
+		copy(sb, "XFSB")
+		copy(sb[32:], uuid)
+	case m.fs == "btrfs" && off == 65536:
+		copy(sb[0x40:], "_BHRfS_M")
+		copy(sb[0x20:], uuid)
+	case m.fs == "" && off == 1024:
+		binary.LittleEndian.PutUint16(sb[0x38:], 0xEF53)
+		copy(sb[0x68:], uuid)
 	}
-	binary.LittleEndian.PutUint16(sb[0x38:], 0xEF53)
-	copy(sb[0x68:], []byte{0x3f, 0x1c, 0x2a, 0x9e, 0x44, 0x01, 0x4b, 0x7a, 0x8c, 0x3d, 0, 0x11, 0x22, 0x33, 0x44, 0x55})
 	return sb, nil
 }
 func (m *memMounts) ReadFstab() (string, error)        { return m.fstab, nil }
@@ -50,6 +59,9 @@ func (m *memMounts) MountedAt(p string) (storageapply.MountState, bool, error) {
 	r, ok := m.mounted[p]
 	return r, ok, nil
 }
+
+// UUIDHolders: only the test disk holds the test filesystem.
+func (m *memMounts) UUIDHolders(string) ([]string, error) { return []string{readyFact().Rdev}, nil }
 
 // SpecRdev: the test filesystem's UUID and the managed line lead to the
 // test disk.
@@ -198,4 +210,38 @@ func errCodeOf(err error) string {
 		return pe.Code
 	}
 	return ""
+}
+
+// Codex review of #242, finding 3: the review names the filesystem the
+// helper detected and the access asked for, and says what a mount can write.
+func TestMountReviewNamesTheFilesystem(t *testing.T) {
+	for fs, want := range map[string]string{"": "ext4", "xfs": "XFS", "btrfs": "Btrfs"} {
+		for _, ro := range []bool{false, true} {
+			e := newApplyEnv(t)
+			m := newMemMounts()
+			m.fs = fs
+			e.host.MountFS = m
+			raw := mountRaw("/mnt/data", "")
+			if ro {
+				raw = json.RawMessage(strings.Replace(string(raw), `"read_only":false`, `"read_only":true`, 1))
+			}
+			got, err := storageMountPlan(context.Background(), e.env, raw)
+			if err != nil {
+				t.Fatalf("%s: %v", want, err)
+			}
+			p := got.(StorageMountPlan)
+			access, effectOn := "read-write", "create, change and delete"
+			if ro {
+				access, effectOn = "read-only", "cannot be changed"
+			}
+			text := strings.Join(p.Consequences, " ")
+			if !strings.HasPrefix(p.Effect, "Mount this "+want+" filesystem "+access+" at /mnt/data") || !strings.Contains(text, effectOn) ||
+				!strings.Contains(text, want+" replays") || strings.Contains(p.Effect+text, "nothing on disk changes") {
+				t.Errorf("%s ro=%v: %q %q", want, ro, p.Effect, p.Consequences)
+			}
+			if fs != "" && (strings.Contains(p.Effect, "ext4") || !strings.Contains(p.FstabLine, " "+fs+" ")) {
+				t.Errorf("%s: effect %q line %q", want, p.Effect, p.FstabLine)
+			}
+		}
+	}
 }

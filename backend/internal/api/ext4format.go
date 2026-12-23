@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"regexp"
 
 	"homelab-control/backend/internal/auth"
 	"homelab-control/backend/internal/broker/proto"
@@ -31,12 +30,16 @@ func (req ext4FormatRequest) args() map[string]any {
 	}
 }
 
-// auditFSRE keeps a caller's filesystem out of the audit text unless it is a
-// short lowercase word (the broker checks the actual value).
-var auditFSRE = regexp.MustCompile(`^[a-z0-9]{0,8}$`)
+// auditFilesystems and auditIdentityKinds are the closed sets the audit
+// names; any other caller text is recorded as "invalid args" (the broker
+// refuses it).
+var (
+	auditFilesystems   = map[string]bool{"": true, "ext4": true, "xfs": true, "btrfs": true}
+	auditIdentityKinds = map[string]bool{"wwn": true, "nvme-uuid": true, "serial": true}
+)
 
 func ext4FormatAudit(req ext4FormatRequest) string {
-	if req.IdentityKind == "" || !auditFSRE.MatchString(req.Filesystem) {
+	if !auditIdentityKinds[req.IdentityKind] || !auditFilesystems[req.Filesystem] {
 		return "invalid args"
 	}
 	fs := req.Filesystem

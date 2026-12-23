@@ -720,23 +720,77 @@ func (h *FakeHost) Superblock(_ string, off int64) ([]byte, error) {
 // XFS and Btrfs formats are refused at review on a disk that holds any
 // filesystem these tools would refuse to overwrite; nothing runs.
 func TestXFSAndBtrfsRefuseAnExistingFilesystem(t *testing.T) {
+	existing := map[string]map[int64][]byte{
+		"ext4":  {superblockOffset: superblock(ext4Magic, fsTestUUID)},
+		"xfs":   {xfsSuperblockOffset: xfsSuperblock(fsTestUUID)},
+		"btrfs": {btrfsSuperblockOffset: btrfsSuperblock(fsTestUUID)},
+	}
 	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
-		h := &FakeHost{SBs: map[int64][]byte{superblockOffset: superblock(ext4Magic, fsTestUUID)}}
-		req := mkfsReq()
-		req.Kind = kind
-		r := Review(h, req)
-		if r.Code != CodePolicy || !strings.Contains(r.Refused, "holds a ext4 filesystem") || !strings.Contains(r.Refused, MkfsTool(kind)) {
-			t.Errorf("%s: %+v", kind, r)
-		}
-		req.Mode, req.Digest = ModeApply, r.Digest
-		if out := Apply(context.Background(), h, req); out.Outcome == OutcomeSucceeded || len(h.Runs) != 0 {
-			t.Errorf("%s apply: %+v runs %v", kind, out, h.Runs)
+		for fs, sbs := range existing {
+			h := &FakeHost{SBs: sbs}
+			req := mkfsReq()
+			req.Kind = kind
+			if r := Review(h, req); r.Code != CodePolicy || !strings.Contains(r.Refused, "holds a "+fs+" filesystem") || !strings.Contains(r.Refused, MkfsTool(kind)) {
+				t.Errorf("%s over %s: %+v", kind, fs, r)
+			}
 		}
 	}
 	// ext4 keeps overwriting, as reviewed before (the page warns).
 	h := &FakeHost{SBs: map[int64][]byte{xfsSuperblockOffset: xfsSuperblock(fsTestUUID)}}
 	if r := Review(h, mkfsReq()); r.Refused != "" {
 		t.Errorf("ext4 over xfs: %+v", r)
+	}
+}
+
+// pinHook runs onPin after the pin, before the review held under it.
+type pinHook struct {
+	*FakeHost
+	onPin func()
+}
+
+func (h pinHook) Pin(byID, rdev string, related []string) (*os.File, error) {
+	f, err := h.FakeHost.Pin(byID, rdev, related)
+	if err == nil && h.onPin != nil {
+		h.onPin()
+	}
+	return f, err
+}
+
+// Codex review of #242, finding 4: the check holds at apply. A blank disk is
+// reviewed (a real digest); a filesystem then appears before the apply, or
+// while the disk is pinned. The apply is refused and nothing runs.
+func TestXFSAndBtrfsApplyRefusesAFilesystemThatAppeared(t *testing.T) {
+	existing := map[string]map[int64][]byte{
+		"ext4":  {superblockOffset: superblock(ext4Magic, fsTestUUID)},
+		"xfs":   {xfsSuperblockOffset: xfsSuperblock(fsTestUUID)},
+		"btrfs": {btrfsSuperblockOffset: btrfsSuperblock(fsTestUUID)},
+	}
+	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
+		for fs, sbs := range existing {
+			for _, when := range []string{"before apply", "under the pin"} {
+				fh := &FakeHost{}
+				h := pinHook{FakeHost: fh}
+				req := mkfsReq()
+				req.Kind = kind
+				r := Review(h, req)
+				if r.Refused != "" || r.Digest == "" {
+					t.Fatalf("%s blank review: %+v", kind, r)
+				}
+				if when == "before apply" {
+					fh.SBs = sbs
+				} else {
+					h.onPin = func() { fh.SBs = sbs }
+				}
+				req.Mode, req.Digest = ModeApply, r.Digest
+				out := Apply(context.Background(), h, req)
+				if out.Refused == "" || len(fh.Runs) != 0 {
+					t.Errorf("%s over %s %s: %+v runs %v", kind, fs, when, out, fh.Runs)
+				}
+				if when == "before apply" && (out.Code != CodePolicy || !strings.Contains(out.Refused, "holds a "+fs+" filesystem")) {
+					t.Errorf("%s over %s before apply: %+v", kind, fs, out)
+				}
+			}
+		}
 	}
 }
 
@@ -775,6 +829,17 @@ func TestMountBusyFindsBtrfsBySource(t *testing.T) {
 	}
 	if got := mountSource(strings.Fields(line), src); got != "254:32" {
 		t.Errorf("source %q", got)
+	}
+	// Codex review of #242, finding 2: an XFS or ext4 line keeps its device
+	// number; its source path is not followed, even when it leads to the disk.
+	for _, l := range []string{
+		"40 30 8:17 / /srv/x rw - xfs /dev/vdc rw\n",
+		"40 30 8:17 / /srv/x rw - ext4 /dev/vdc rw\n",
+		"40 30 8:17 / /srv/x rw - btrfs /dev/vdc rw\n", // not anonymous
+	} {
+		if mountBusy(l, "254:32", nil, src) || mountSource(strings.Fields(l), src) != "" {
+			t.Errorf("followed the source of %q", l)
+		}
 	}
 }
 

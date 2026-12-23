@@ -287,24 +287,29 @@ func mountBusy(mountinfo, self string, parts map[string]bool, source func(string
 	return false
 }
 
-// mountSource is the device number of a mountinfo line's mount source (the
-// second field after the "-" separator) when it is a /dev path, or "".
+// mountSource is the device number of a Btrfs mount's source (the second
+// field after the "-" separator, a /dev path), or "". Only a Btrfs line with
+// an anonymous device number (major 0) is resolved this way: every other
+// filesystem names its block device in field 3, and that number is
+// authoritative, whatever its source path leads to now.
 func mountSource(fields []string, source func(string) string) string {
+	if len(fields) < 3 || !strings.HasPrefix(fields[2], "0:") || source == nil {
+		return ""
+	}
 	for i, f := range fields {
-		if f == "-" && i+2 < len(fields) && strings.HasPrefix(fields[i+2], "/dev/") && source != nil {
+		if f == "-" && i+2 < len(fields) && fields[i+1] == "btrfs" && strings.HasPrefix(fields[i+2], "/dev/") {
 			return source(unescapeFstab(fields[i+2]))
 		}
 	}
 	return ""
 }
 
-// sourceRdev stats a /dev path and returns its block device number, or "".
+// sourceRdev returns the block device number a /dev path leads to, or "".
 func (d Disks) sourceRdev(path string) string {
-	fi, err := os.Stat(d.path(path))
-	if err != nil || fi.Mode()&os.ModeDevice == 0 || fi.Mode()&os.ModeCharDevice != 0 {
+	r, ok, err := rdevOf(d.path(path))
+	if err != nil || !ok {
 		return ""
 	}
-	r, _ := linuxRdev(fi)
 	return r
 }
 

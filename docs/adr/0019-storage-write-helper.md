@@ -422,3 +422,28 @@ data disks with one SSD as a cache.
   the reviewed RAID type and size. For every volume each RAID image must lie on a reviewed data disk of
   its own, with one image per data disk. The names and the `devices` format were taken from the Debian
   and Ubuntu VM evidence of the S3 runs.
+
+### Independent review of XFS and Btrfs (Codex, 2026-12-23)
+
+- **One device per filesystem UUID.** The fstab line names the filesystem UUID, and udev links one of the
+  devices that carry it, so a cloned disk could be mounted in place of the reviewed one, now or at boot.
+  Review and the last check before `systemctl start` list every block device in `/sys/class/block` that
+  carries the UUID. Each device is checked two ways: the UUID udev recorded when it probed the device
+  (`/run/udev/data`, from which the by-uuid links are built) and the device's own ext4, XFS and Btrfs
+  superblocks. The helper's `DevicePolicy=closed` sandbox does not let it open every kind of device (loop,
+  md, optical), so for those devices udev's record is the only check; no new device access was added. A
+  device of size 0 is skipped. Any other read error refuses. Only the reviewed device may carry the UUID;
+  otherwise the mount is refused (`conflict`), and before the start it rolls back with nothing mounted.
+  A copy that appears after the start is outside this check (accepted residual). The post-mount check
+  still compares the mounted device with the reviewed one.
+- **Device numbers.** Only a Btrfs line with an anonymous device number (major 0) is resolved through its
+  mount source. For ext4, XFS, and Btrfs on a real device number, field 3 of mountinfo is authoritative,
+  whatever the source path now leads to. `MountedAt` is tested against synthetic mountinfo for a Btrfs
+  mount with a matching source, a missing source and an XFS mount whose source now leads elsewhere.
+- **Review text.** The plan names the detected filesystem and the requested access ("Mount this XFS
+  filesystem read-only at ..."), says what that access allows, and says that the filesystem replays its
+  journal or log on mount if it was not cleanly unmounted, even for a read-only mount.
+- **Tests.** The apply-time refusal of an XFS or Btrfs format is tested from a real digest of a blank
+  disk, with an ext4, XFS or Btrfs signature appearing before the apply and while the disk is pinned.
+- **Audit.** The API audit names only `ext4`, `xfs`, `btrfs` (or none, meaning ext4) and the identity kinds
+  `wwn`, `nvme-uuid` and `serial`; anything else is recorded as `invalid args`.

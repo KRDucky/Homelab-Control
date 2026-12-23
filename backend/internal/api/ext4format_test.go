@@ -68,7 +68,7 @@ func TestExt4FormatApplyMapsStepUp(t *testing.T) {
 }
 
 // The filesystem reaches the broker unchanged, and the audit names it only
-// when it is a short lowercase word (the broker decides whether it is valid).
+// when it is one the helper formats (the broker decides whether it is valid).
 func TestFormatPassesTheFilesystem(t *testing.T) {
 	plan := map[string]any{"action": "format", "risk": "destructive", "step_up_required": true, "confirmation_required": true, "token": "hcp1.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "expires_at": "2026-11-23T00:00:00Z", "identity_kind": "wwn", "rdev": "254:0", "filesystem": "xfs", "effect": "format", "consequences": []string{}, "warnings": []string{}}
 	fb := &fakeBroker{errs: map[string]error{}, results: map[string]any{"ext4.format.plan": plan}}
@@ -88,5 +88,26 @@ func TestFormatPassesTheFilesystem(t *testing.T) {
 	}
 	if got := ext4FormatAudit(ext4FormatRequest{IdentityKind: "wwn"}); got != "kind=wwn fs=ext4" {
 		t.Errorf("empty filesystem: %q", got)
+	}
+	// Codex review of #242, finding 6: only the closed sets reach the audit.
+	for _, req := range []ext4FormatRequest{
+		{IdentityKind: "wwn", Filesystem: "secret42"},
+		{IdentityKind: "wwn", Filesystem: "ntfs"},
+		{IdentityKind: "secret42", Filesystem: "xfs"},
+		{IdentityKind: "", Filesystem: "xfs"},
+	} {
+		if got := ext4FormatAudit(req); got != "invalid args" {
+			t.Errorf("%+v: %q", req, got)
+		}
+	}
+	for _, fs := range []string{"ext4", "xfs", "btrfs"} {
+		for _, k := range []string{"wwn", "nvme-uuid", "serial"} {
+			if got := ext4FormatAudit(ext4FormatRequest{IdentityKind: k, Filesystem: fs}); got != "kind="+k+" fs="+fs {
+				t.Errorf("%s %s: %q", k, fs, got)
+			}
+		}
+	}
+	if got := partitionApplyAudit(partitionApplyRequest{IdentityKind: "secret42"}); got != "invalid args" {
+		t.Errorf("partition audit took an unknown kind: %q", got)
 	}
 }
