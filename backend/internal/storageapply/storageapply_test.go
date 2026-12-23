@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -645,5 +646,92 @@ func TestHoldersDirectoryRequired(t *testing.T) {
 	}
 	if _, err := (Disks{Root: root}).hasHolders("8:1"); RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing holders: %v", err)
+	}
+}
+
+// partitionTree is the TestPartitionParentDisk sysfs tree: disk vda (8:0)
+// with vda1 and vda2, and vda's serial; vdb carries the same serial when
+// clone is set.
+func partitionTree(t *testing.T, clone bool) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "proc/self/mountinfo"), "")
+	writeFile(t, filepath.Join(root, "proc/swaps"), "Filename Type\n")
+	disk := filepath.Join(root, "sys/devices/virtual/block/vda")
+	writeFile(t, filepath.Join(disk, "dev"), "8:0\n")
+	for i, p := range []string{"vda1", "vda2"} {
+		writeFile(t, filepath.Join(disk, p, "dev"), fmt.Sprintf("8:%d\n", i+1))
+		writeFile(t, filepath.Join(disk, p, "partition"), fmt.Sprintf("%d\n", i+1))
+		writeFile(t, filepath.Join(disk, p, "start"), fmt.Sprintf("%d\n", 2048+i*1048576))
+		writeFile(t, filepath.Join(disk, p, "size"), "1048576\n")
+	}
+	if err := os.MkdirAll(filepath.Join(root, "sys/class/block"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"vda", "vda1", "vda2"} {
+		target := "../../devices/virtual/block/vda"
+		if n != "vda" {
+			target += "/" + n
+		}
+		if err := os.Symlink(target, filepath.Join(root, "sys/class/block", n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{"8:0/holders", "8:0/slaves", "8:1/holders", "8:2/holders"} {
+		if err := os.MkdirAll(filepath.Join(root, "sys/dev/block", p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"vda", "vda1", "vda2"} {
+		if err := os.MkdirAll(filepath.Join(root, "dev"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "dev", n), make([]byte, 1<<20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(root, "sys/block/vda/serial"), "HCTESTA01")
+	if clone {
+		writeFile(t, filepath.Join(root, "sys/block/vdb/serial"), "HCTESTA01")
+	}
+	return root
+}
+
+// Codex review of #237, finding 1: a by-id name that says partition N must
+// resolve to partition N, and a whole-disk name to a whole disk.
+func TestInspectRefusesAPartitionNameThatResolvesElsewhere(t *testing.T) {
+	d := Disks{Root: partitionTree(t, false)}
+	const base = "/dev/disk/by-id/virtio-HCTESTA01"
+	for _, c := range []struct{ byID, name, rdev string }{
+		{base + "-part1", "vda2", "8:2"}, // stale -part1 link to partition 2
+		{base + "-part1", "vda", "8:0"},  // partition name, whole disk
+		{base, "vda1", "8:1"},            // whole-disk name, partition
+	} {
+		if _, err := d.inspectNode(c.byID, c.name, c.rdev); RefusalCode(err) != CodeConflict || !strings.Contains(err.Error(), "nothing was written") {
+			t.Errorf("%s -> %s: %v", c.byID, c.name, err)
+		}
+	}
+	for _, c := range []struct{ byID, name, rdev string }{
+		{base + "-part2", "vda2", "8:2"},
+		{base, "vda", "8:0"},
+	} {
+		if _, err := d.inspectNode(c.byID, c.name, c.rdev); err != nil {
+			t.Errorf("%s -> %s refused: %v", c.byID, c.name, err)
+		}
+	}
+}
+
+// Codex review of #237, finding 6: inspecting a partition reads its disk's
+// identity, and sees a clone of it on another disk, through the real
+// inspection path.
+func TestInspectReadsTheParentIdentityOfAPartition(t *testing.T) {
+	const byID = "/dev/disk/by-id/virtio-HCTESTA01-part1"
+	fact, err := Disks{Root: partitionTree(t, false)}.inspectNode(byID, "vda1", "8:1")
+	if err != nil || !slices.Equal(fact.Identities, []string{"serial:HCTESTA01"}) || fact.Extent != "2048 1048576" {
+		t.Fatalf("%+v %v", fact, err)
+	}
+	fact, err = Disks{Root: partitionTree(t, true)}.inspectNode(byID, "vda1", "8:1")
+	if err != nil || fact.Shared["serial:HCTESTA01"] != "vdb" {
+		t.Fatalf("clone not seen: %+v %v", fact, err)
 	}
 }

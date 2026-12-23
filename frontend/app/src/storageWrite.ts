@@ -131,3 +131,14 @@ export function carrySelection(
   if (!selected || !next.graph.nodes.some((n) => n.id === selected.id)) return null;
   return { id: selected.id, at: next.collected_at };
 }
+
+/**
+ * The serial printed on the disk's label, for the typed confirmation of a
+ * write: only an observed, unambiguous serial. Never a fallback to another
+ * identifier, which a person cannot read off the disk.
+ */
+export function observedSerial(disk: StorageNode): string | undefined {
+  const serials = (disk.identifiers ?? []).filter((i) => i.kind === 'serial');
+  if (serials.length !== 1 || serials[0]?.ambiguous || !serials[0]?.value) return undefined;
+  return serials[0].value;
+}

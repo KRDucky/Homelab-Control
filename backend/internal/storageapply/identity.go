@@ -55,7 +55,7 @@ func vpdSerial(page []byte) string {
 	}
 	n := int(page[2])<<8 | int(page[3])
 	if n > len(page)-4 {
-		n = len(page) - 4
+		return "" // truncated: not a reliable identity
 	}
 	return strings.Trim(string(page[4:4+n]), " \x00")
 }
