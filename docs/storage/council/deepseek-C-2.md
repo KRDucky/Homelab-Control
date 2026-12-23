@@ -106,9 +106,9 @@ users.
 
 Source: `lvmraid(7)`. Each `_rimage_#` (data/parity) is paired with an
 `_rmeta_#` metadata SubLV of at least 1 extent; raid5 has `N-1` data legs and
-1 parity, raid6 has `N-2` data legs and 2 parity. These target C-1's
-`CalculateLVM`, absent from base commit `6b080ba`, so they are reference values
-to assert after C-1 merges. PE = 4 MiB.
+1 parity, raid6 has `N-2` data legs and 2 parity. They were written
+before C-1's `CalculateLVM` existed; `TestCouncilLVMVectors` in
+`backend/internal/capacity/vectors_council_test.go` now asserts them. PE = 4 MiB.
 
 | Profile | Images | PVs (free extents) | Alloc | AllocatedPE | MetadataPE | UsablePE | UsableBytes |
 |---|---|---|---|---|---|---|---|

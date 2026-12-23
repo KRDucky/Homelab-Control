@@ -24,7 +24,7 @@ No confirmed defect. No remediation of the Go files.
 | Security and data integrity | 24/25 | No disk I/O, extent overflow guard, id checks, drive limit. One point withheld because the overflow path has a single test, not a fuzz run. |
 | Testing and evidence | 18/20 | Race test passed. The table covers every profile and both allocation policies. |
 | Architecture and maintainability | 9/10 | New files only, same errors and id rules as the rest of the package. |
-| Performance and resource efficiency | 9/10 | At most 256 extents, one sort. No timed benchmark. |
+| Performance and resource efficiency | 9/10 | At most 256 PV entries (`MaxDrives`), one sort. No timed benchmark. |
 | Documentation | 4/5 | The comments state the model. They do not say a real metadata area can grow past one extent on a very large volume. |
 | Scope compliance | 5/5 | Only the two new Go files. No other tree changed in the code commit. |
 
