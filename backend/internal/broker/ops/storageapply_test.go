@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -41,6 +42,7 @@ type applyHost struct {
 	writes   [][]string
 	entered  chan struct{}
 	release  chan struct{}
+	pinErr   error // Pin refuses (C-3-1: another opener)
 }
 
 func readyFact() storageapply.DeviceFact {
@@ -64,7 +66,14 @@ func (h *applyHost) Tooling(kind string) storagecap.Tooling {
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Installed: true}}}
 }
 
-func (h *applyHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duration) (int, []byte, error) {
+func (h *applyHost) Pin(string, string, []string) (*os.File, error) {
+	if h.pinErr != nil {
+		return nil, h.pinErr
+	}
+	return os.Open(os.DevNull)
+}
+
+func (h *applyHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duration, _ *os.File) (int, []byte, error) {
 	if !storageapply.ValidArgv(argv) {
 		panic("argv outside the grammar")
 	}
@@ -517,5 +526,39 @@ func TestStorageWriteAuditOmitsPath(t *testing.T) {
 	}
 	if got := partApplyAuditArgs(partRaw(partSlice())); got != "kind=wwn slices=1" {
 		t.Fatal(got)
+	}
+}
+
+// A pin refusal at apply (another program opened the disk after the review)
+// is a journaled failure whose recovery says nothing ran: the generic
+// "may be partially formatted" text would be wrong. VM finding 53944d94.
+func TestApplyRefusalSaysNothingRan(t *testing.T) {
+	e := newApplyEnv(t)
+	plan := ext4Plan(t, e)
+	e.host.pinErr = errors.New("another program (pid 7 (sleep)) has the disk open; close it and review again. Nothing was written")
+	out := ext4Apply(t, e, plan.Token)
+	if out.Outcome != OutcomeFailed || !strings.Contains(out.Message, "has the disk open") {
+		t.Fatalf("%+v", out)
+	}
+	if len(out.Recovery) != 1 || out.Recovery[0] != refusedRecovery {
+		t.Errorf("recovery %q", out.Recovery)
+	}
+	if e.host.ran() != 0 {
+		t.Error("the format ran")
+	}
+}
+
+// Codex review of #239 round 3, finding 5: the broker waits for the tool's
+// own timeout, the whole open-file check and a minute for reviews, read-back
+// and the answer, so a slow check never turns a finished write into a lost
+// answer.
+func TestStorageWriteBudgetsCoverThePin(t *testing.T) {
+	for _, c := range []struct {
+		w    storageWrite
+		tool time.Duration
+	}{{ext4Write, storageapply.MkfsTimeout}, {partWrite, storageapply.PartitionTimeout + storageapply.ReadBackTimeout}} {
+		if c.w.budget < c.tool+storageapply.PinBudget()+time.Minute {
+			t.Errorf("%s: budget %v < tool %v + pin %v + 1m", c.w.op, c.w.budget, c.tool, storageapply.PinBudget())
+		}
 	}
 }

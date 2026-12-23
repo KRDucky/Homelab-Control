@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"homelab-control/backend/internal/partplan"
@@ -30,9 +32,14 @@ type Host interface {
 	Geometry(rdev string) (sector, bytes uint64, err error)
 	// Tooling reports whether the kind's tool is installed.
 	Tooling(kind string) storagecap.Tooling
-	// Run executes one ValidArgv command with stdin. err is set only when the
-	// command could not be started or did not finish (ErrTimeout).
-	Run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration) (exit int, out []byte, err error)
+	// Pin opens byID for the write and checks it is still rdev and that no
+	// other program has it or one of related open (see Disks.Pin).
+	Pin(byID, rdev string, related []string) (*os.File, error)
+	// Run executes one ValidArgv command with stdin on the pinned device dev,
+	// which the command reaches as /dev/fd/3 in place of the by-id path. err is
+	// set only when the command could not be started or did not finish
+	// (ErrTimeout).
+	Run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration, dev *os.File) (exit int, out []byte, err error)
 }
 
 // Command budgets, independent of the request context.
@@ -51,6 +58,9 @@ type plan struct {
 	digest  string
 	tool    string // the command name in messages
 	timeout time.Duration
+	related []string // device numbers no other program may have open (Pin)
+	key     string   // identityKey of the reviewed identity, checked again after the write
+	extent  string   // the reviewed partition start and size ("" for a whole disk), checked again after the write
 }
 
 // Review re-reads the disk and returns the facts and digest of the action,
@@ -109,8 +119,12 @@ func review(host Host, req Request) (plan, error) {
 	if other, shared := fact.Shared[key]; shared {
 		return plan{}, refuse(CodePolicy, "another disk ("+other+") reports the same "+string(dev.Kind)+" identity, so the write cannot be tied to one disk")
 	}
-	p.facts.Rdev = fact.Rdev
-	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent}
+	p.facts.Rdev, p.extent, p.related, p.key = fact.Rdev, fact.Extent, fact.Related, key
+	// The related devices (partitions, or the parent disk) are what the
+	// opener scan checks, so a change to them must change the digest.
+	related := slices.Clone(fact.Related)
+	slices.Sort(related)
+	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent, strings.Join(related, ",")}
 	if req.Kind == KindPartitionGPT {
 		sector, size, err := host.Geometry(fact.Rdev)
 		if err != nil {
@@ -202,8 +216,20 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 	if p.digest != req.Digest {
 		return refused(refuse(CodeConflict, "the disk or the layout changed since it was reviewed"))
 	}
+	dev, err := host.Pin(req.Device.ByID, p.facts.Rdev, p.related)
+	if err != nil {
+		return refused(err)
+	}
+	defer dev.Close()
+	// The pin checked only the device number. Review once more while the
+	// device is held open: its number cannot pass to another disk while it is
+	// open, so a fresh review that still matches ties the pinned file to the
+	// reviewed identity, uniqueness, extent and geometry.
+	if again, err := review(host, req); err != nil || again.digest != p.digest {
+		return refused(refuse(CodeConflict, "the disk changed while it was being pinned; nothing was written"))
+	}
 	started := time.Now().UTC()
-	exit, _, runErr := host.Run(ctx, p.argv, p.stdin, p.timeout)
+	exit, _, runErr := host.Run(ctx, p.argv, p.stdin, p.timeout, dev)
 	after, afterErr := host.Inspect(req.Device.ByID)
 	out := Result{Version: ProtocolVersion, Facts: p.facts, Digest: p.digest, StartedAt: &started}
 	if runErr == nil {
@@ -211,7 +237,7 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 	}
 	out.Outcome, out.Message = classify(p, exit, runErr, after, afterErr)
 	if out.Outcome == OutcomeSucceeded && req.Kind == KindPartitionGPT {
-		if err := readBack(ctx, host, req.Device.ByID, p.rows); err != nil {
+		if err := readBack(ctx, host, req.Device.ByID, p.rows, dev); err != nil {
 			out.Outcome = OutcomeUncertain
 			out.Message = "sfdisk exited 0, but the new partition table could not be confirmed: " + err.Error() + ". No filesystem was formatted. Nothing further was run."
 		} else {
@@ -226,6 +252,11 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 
 func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) (string, string) {
 	same := afterErr == nil && after.BlockDevice && after.Rdev == p.facts.Rdev && !after.Mounted && !after.HasHolders
+	// The device number alone does not tie the result to the reviewed disk: a
+	// replaced disk can take the same number. The disk must still report the
+	// reviewed identity, and no other disk may report it.
+	reports := slices.Contains(after.Identities, p.key)
+	_, shared := after.Shared[p.key]
 	switch {
 	case errors.Is(runErr, ErrTimeout):
 		return OutcomeUncertain, p.tool + " did not finish within " + p.timeout.String() + ". The result is not verified. It was not retried."
@@ -235,6 +266,18 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 		return OutcomeUncertain, p.tool + " exited 0, but the device identity could not be read back, so the result is not verified."
 	case !same:
 		return OutcomeUncertain, p.tool + " failed and the device identity could not be read back, so the result is not verified."
+	case !reports && exit == 0:
+		return OutcomeUncertain, p.tool + " exited 0, but the disk no longer reports the reviewed identity as its own, so the result is not verified."
+	case !reports:
+		return OutcomeUncertain, p.tool + " failed and the disk no longer reports the reviewed identity as its own, so the result is not verified."
+	case after.Extent != p.extent && exit == 0:
+		return OutcomeUncertain, p.tool + " exited 0, but the partition no longer has the reviewed start and size, so the result is not verified."
+	case after.Extent != p.extent:
+		return OutcomeUncertain, p.tool + " failed and the partition no longer has the reviewed start and size, so the result is not verified."
+	case shared && exit == 0:
+		return OutcomeUncertain, p.tool + " exited 0, but another disk also reports the reviewed identity, so the result cannot be tied to one disk and is not verified."
+	case shared:
+		return OutcomeUncertain, p.tool + " failed, and another disk also reports the reviewed identity, so the result cannot be tied to one disk and is not verified."
 	case exit != 0:
 		return OutcomeUncertain, fmt.Sprintf("%s exited with status %d. The disk may already have been written. Nothing further was run.", p.tool, exit)
 	case p.tool == "mkfs.ext4":
@@ -244,12 +287,12 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 	}
 }
 
-func readBack(ctx context.Context, host Host, byID string, want []partplan.Row) error {
+func readBack(ctx context.Context, host Host, byID string, want []partplan.Row, dev *os.File) error {
 	argv := gptReadArgv(byID)
 	if !ValidArgv(argv) {
 		return errors.New("the read-back is outside the helper's grammar")
 	}
-	exit, out, err := host.Run(ctx, argv, nil, ReadBackTimeout)
+	exit, out, err := host.Run(ctx, argv, nil, ReadBackTimeout, dev)
 	if err != nil {
 		return errors.New("sfdisk --json could not run")
 	}

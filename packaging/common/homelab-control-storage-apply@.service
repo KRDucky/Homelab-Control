@@ -30,8 +30,13 @@ DeviceAllow=block-blkext rw
 DeviceAllow=block-virtblk rw
 DeviceAllow=block-device-mapper r
 # BLKRRPART (sfdisk re-reading the new table) needs CAP_SYS_ADMIN.
-CapabilityBoundingSet=CAP_SYS_ADMIN
-AmbientCapabilities=CAP_SYS_ADMIN
+# CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH only let the helper read which files
+# other processes have open (/proc/<pid>/fd is 0500 and owned by the
+# process's user; each entry is also ptrace-checked), so it can refuse a disk
+# another program holds open (ADR 0019, C-3-1). The ptrace system calls stay
+# blocked by ~@debug below; ProtectHome and ProtectSystem still apply.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+AmbientCapabilities=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

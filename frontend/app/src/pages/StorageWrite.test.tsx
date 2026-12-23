@@ -182,3 +182,49 @@ it('does not offer to format a mounted partition', () => {
   expect(screen.queryByRole('button')).toBeNull();
   expect(screen.getByText(/mounted at \/srv\/data/)).toBeTruthy();
 });
+
+it('withholds the write when the disk has no serial of its own to type', () => {
+  const noSerial: StorageNode = {
+    ...disk,
+    persistent_id: 'wwn:naa.5000c500deadbe01',
+    identifiers: [
+      { kind: 'serial', value: 'CTRL01', source: 'nvme', scope: 'controller', ambiguous: false },
+      { kind: 'by-id', value: 'wwn-0x5000c500deadbe01', source: 'probe', scope: 'device', ambiguous: false },
+    ],
+  };
+  render(<PartitionWrite disk={noSerial} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  expect(screen.getByText(/does not report exactly one serial of its own/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
+  cleanup();
+  render(
+    <Ext4Format
+      node={noSerial}
+      nodes={new Map([[noSerial.id, noSerial]])}
+      edges={[]}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  expect(screen.getByText(/does not report exactly one serial of its own/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Review formatting as ext4' })).toBeNull();
+});
+
+it('forgets the typed serial and the sudo password on Cancel and on a new review', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json(plan)),
+  );
+  render(<PartitionWrite disk={disk} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'secret' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  expect((screen.getByLabelText(/Type the serial/) as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Your sudo password') as HTMLInputElement).value).toBe('');
+  expect((screen.getByRole('button', { name: 'Write partition table' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
+});

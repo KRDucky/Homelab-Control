@@ -12,10 +12,13 @@ import {
   type StorageWriteOutcome,
   type StorageWritePlan,
 } from '../api';
-import { labelSerial } from '../driveSwap';
 import type { StorageEdge, StorageNode } from '../storageModel';
-import { containingDisk, looksFormattable, writeTarget } from '../storageWrite';
+import { confirmSerial, containingDisk, looksFormattable, writeTarget } from '../storageWrite';
 import { explain } from '../useData';
+
+/** Why an erasing write is withheld: there is no single label serial to type. */
+const NO_SERIAL =
+  'The disk does not report exactly one serial of its own (an NVMe controller serial does not count), so there is no label serial to confirm the write with.';
 
 type Common = {
   csrf: string;
@@ -60,10 +63,16 @@ function WriteReview({
     else if (e instanceof ApiError) setError(e.message);
     else setError(explain(e instanceof Error ? e : new Error(String(e))));
   };
+  // The typed serial and the sudo password never outlive one review.
+  const forget = () => {
+    setTyped('');
+    setPassword('');
+  };
   const doReview = async () => {
     setBusy(true);
     setError(null);
     setOutcome(null);
+    forget();
     try {
       setPlan(await review());
     } catch (e) {
@@ -85,8 +94,7 @@ function WriteReview({
     } finally {
       // The token is single-use: any attempt needs a fresh review.
       setPlan(null);
-      setTyped('');
-      setPassword('');
+      forget();
       setBusy(false);
     }
   };
@@ -138,7 +146,15 @@ function WriteReview({
           <button type="submit" disabled={busy || typed.trim() !== serial}>
             {runLabel}
           </button>{' '}
-          <button type="button" className="ghost" disabled={busy} onClick={() => setPlan(null)}>
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            onClick={() => {
+              setPlan(null);
+              forget();
+            }}
+          >
             Cancel
           </button>
         </form>
@@ -179,6 +195,14 @@ export function PartitionWrite({
   parts: { start_bytes: number; size_bytes: number; filesystem: string }[];
 }) {
   const target = writeTarget(disk, disk);
+  const serial = confirmSerial(disk);
+  if (serial === null) {
+    return (
+      <p className="banner" role="status">
+        The partition table cannot be written from here. {NO_SERIAL}
+      </p>
+    );
+  }
   if ('refused' in target) {
     return (
       <p className="banner" role="status">
@@ -192,7 +216,7 @@ export function PartitionWrite({
       key={JSON.stringify(body)}
       reviewLabel="Review writing this partition table"
       runLabel="Write partition table"
-      serial={labelSerial(disk)}
+      serial={serial}
       review={() => planPartitionWrite(common.csrf, body)}
       apply={(token) => applyPartitionWrite(common.csrf, { ...body, token })}
       {...common}
@@ -214,6 +238,7 @@ export function Ext4Format({
   const disk = containingDisk(node, nodes, edges);
   const busy = looksFormattable(node, edges);
   const target = writeTarget(node, disk);
+  const serial = disk ? confirmSerial(disk) : null;
   return (
     <div className="ext4-format">
       <h3 className="subhead">Format as ext4</h3>
@@ -222,6 +247,10 @@ export function Ext4Format({
       ) : 'refused' in target ? (
         <p className="banner" role="status">
           This cannot be formatted from here. {target.refused}
+        </p>
+      ) : serial === null ? (
+        <p className="banner" role="status">
+          This cannot be formatted from here. {NO_SERIAL}
         </p>
       ) : (
         <>
@@ -234,7 +263,7 @@ export function Ext4Format({
             key={JSON.stringify(target)}
             reviewLabel="Review formatting as ext4"
             runLabel="Format as ext4"
-            serial={disk ? labelSerial(disk) : ''}
+            serial={serial}
             review={() => planExt4Format(common.csrf, target)}
             apply={(token) => applyExt4Format(common.csrf, { ...target, token })}
             {...common}

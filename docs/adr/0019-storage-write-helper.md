@@ -39,7 +39,10 @@ later kind widens it only as its amendment is reviewed:
   `block-virtblk` (whole disks and partitions), and read-only for `block-device-mapper`. md, zvol and
   device-mapper nodes are refused as targets. Later kinds add `block-md`, `/dev/zfs` and
   `/dev/mapper/control` when they need them.
-- `CAP_SYS_ADMIN` only (sfdisk re-reading the table). No network (`PrivateNetwork=yes`).
+- `CAP_SYS_ADMIN` (sfdisk re-reading the table) and, since the C-3-1 pin, `CAP_SYS_PTRACE` and
+  `CAP_DAC_READ_SEARCH` only to read `/proc/<pid>/fd` (section 4); the ptrace system calls stay denied
+  by `~@debug`. No network
+  (`PrivateNetwork=yes`).
 - `ProtectSystem=strict`: the only writable path is the runtime directory that holds the write lock.
   Later kinds add their own paths (`/etc/fstab` managed lines, `/etc/lvm`, `/etc/zfs`, `/etc/mdadm`).
 - `@mount` stays denied until the mount kinds land.
@@ -122,15 +125,52 @@ multipath paths to one disk, or a cloned serial); loop, RAM, device-mapper, md, 
 block devices are not counted. An NVMe controller serial is shared by its namespaces and is not used.
 A missing attribute is no identity; any other read failure refuses.
 
+**Pinned device (C-3-1 remainder).** After the last review, inside the write lock, the helper opens the
+by-id path once and keeps that file open through the command and the GPT read-back:
+
+- the open file must report the reviewed device number, or the write is refused (`conflict`);
+- the helper reopens it with `O_EXCL` and closes it again: the kernel refuses that while the device is
+  mounted (in any mount namespace), swap, an md or device-mapper member, or held by another `O_EXCL`
+  opener;
+- it scans the descriptor table of every thread of every other process, `/proc/<pid>/task/<tid>/fd`
+  (a thread may have its own table after `unshare(CLONE_FILES)`, which `/proc/<pid>/fd` does not show;
+  independent review, #239 round 3), at most 65,536 processes and 4,194,304 files in all, and
+  refuses when one has the device or a related device open (a whole disk's partitions, or a partition's
+  disk), naming the process. A process whose open files cannot be read, or an open file whose device
+  cannot be checked for any reason other than having just closed (EACCES, EIO, ENOMEM), refuses the
+  write. The scan is
+  repeated up to three times, 300 ms apart, so a udev probe right after a table change does not refuse;
+- sfdisk and mkfs.ext4 get that open file as their fd 3 and the path `/dev/fd/3`, never the by-id path,
+  so a link that changes after the check cannot send the write to another disk.
+- with the file still open, the whole review runs once more and its digest must equal the reviewed one,
+  or the write is refused (`conflict`). A device number cannot pass to another disk while the device is
+  held open, so this ties the pinned file to the reviewed identity, its uniqueness, the partition extent
+  and the geometry; the pin's own check covers only the device number (independent review, #239).
+- the directories the scan reads are walked 256 entries at a time, holding only the current batch, and
+  refused as soon as a limit is passed. All passes and the waits between them share one 30 s deadline
+  (`PinBudget`), and the broker's wait for an apply is the tool's own timeout plus `PinBudget` plus a
+  margin, so a slow check cannot turn a finished write into a lost answer (#239 round 3).
+- the digest includes the related devices (sorted), so a partition that appears before the review under
+  the pin refuses the write instead of escaping the opener scan.
+- after the command, the partition must still have the reviewed start and size (the extent); otherwise
+  the outcome is uncertain, as for a changed identity.
+
+This needs `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` in the unit, which the first version of this ADR
+withheld. `/proc/<pid>/fd` is mode 0500 and owned by the process's user, so listing it needs
+`CAP_DAC_READ_SEARCH`, and each entry is ptrace-checked, so reading it needs `CAP_SYS_PTRACE`. Measured on
+Debian 13 under the unit's sandbox: with both, all 453 open files on the guest were readable; with
+`CAP_DAC_READ_SEARCH` alone, 449 were refused; with neither, the fd directories of every non-root
+process were refused. They are used only for this scan; `~@debug` still denies the ptrace system calls,
+and `ProtectHome`, `ProtectSystem=strict` and `InaccessiblePaths` still limit what the helper can read
+or write. Recorded here for the council's security review.
+
 Accepted residuals, stated so a later kind does not assume otherwise:
 
-- A device that a process holds open without a mount or holder (a disk passed raw to a running VM, or a
-  mount in another mount namespace) is not seen. Reading `/proc/*/fd` of other users' processes needs
-  `CAP_SYS_PTRACE`, which the helper does not get.
-- sfdisk and mkfs open the by-id path themselves, so a udev relink in the short window between the
-  fresh review and the exec could send the write elsewhere. Disks that share an identity, the usual
-  cause of such a relink, are refused (above). The rdev is checked again after the command and a change
-  is reported as `uncertain`.
+- A program that opens the disk after the scan, in the moment before the command starts, is not seen;
+  sfdisk and mkfs.ext4 then open it themselves (mkfs.ext4 with `O_EXCL`).
+- The rdev is checked again after the command and a change is reported as `uncertain`. Exit 0 is a
+  success only while the disk still reports the reviewed identity itself and no other disk reports it; a
+  disk that kept its device number but lost or shares that identity is `uncertain` (council S2-pin round 1).
 
 Kinds that act on a stack (S2 and later) need a narrower rule: they may touch the stack they target, and
 nothing else. Their amendment adds a protected list (`/etc/homelab-control/storage-protected`, readable by
@@ -208,7 +248,7 @@ the Proposed text. Against the S1 implementation:
 
 | Finding | Response |
 |---|---|
-| C-3-1 identity, TOCTOU | The digest is SHA-256 over kind, identity kind and value, by-id path, rdev and, for a partition, its start and size, plus sector size, disk size and the exact sfdisk script for `partition.gpt`; argv is fixed by kind and by-id path. Apply reviews again inside the host write lock immediately before the command, and inspects again after it. Residual: no file descriptor is held across the exec, because sfdisk and mkfs open the device exclusively themselves. S2: the helper reads the disk's own identity back from sysfs and refuses one the disk does not report or another disk also reports (section 4). The UI asks for the serial on the disk label before a write. Multi-disk kinds confirm each disk's label serial. |
+| C-3-1 identity, TOCTOU | The digest is SHA-256 over kind, identity kind and value, by-id path, rdev and, for a partition, its start and size, plus sector size, disk size and the exact sfdisk script for `partition.gpt`; argv is fixed by kind and by-id path. Apply reviews again inside the host write lock immediately before the command, and inspects again after it. S2: the device is pinned (an open file checked against the reviewed rdev, an `O_EXCL` probe, a scan of other processes' open files) and the command writes that file as `/dev/fd/3` (section 4). Also S2: the helper reads the disk's own identity back from sysfs and refuses one the disk does not report or another disk also reports (section 4). The UI asks for the serial on the disk label before a write. Multi-disk kinds confirm each disk's label serial. |
 | C-3-2 protected devices | Section 4: stack labels are read from the device, so `tank`-style pool members refuse without a list; partitions are walked for mounts, swap, holders and labels. The protected list is required for stack kinds and comes with them. |
 | C-3-3 argv grammar | Exactly three argv forms; the only operand is a by-id path under `/dev/disk/by-id/` (so never a leading dash), after `--`. Stdin exists only for the GPT write and is the planner's script, which is in the digest. No caller path or option. |
 | C-3-4 sandbox | The unit is narrower than `hc-storage-replace` (section 1). `TestStorageApplyHelperConfined` pins it. |

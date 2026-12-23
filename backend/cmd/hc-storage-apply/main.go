@@ -83,6 +83,6 @@ func (h host) Tooling(kind string) storagecap.Tooling {
 	return storagecap.Probe(h.family, []storagecap.Spec{{ID: id, Package: pkg, Paths: toolCandidates[id], Required: true}}, nil)
 }
 
-func (host) Run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration) (int, []byte, error) {
-	return run(ctx, argv, stdin, timeout)
+func (host) Run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration, dev *os.File) (int, []byte, error) {
+	return run(ctx, argv, stdin, timeout, dev)
 }

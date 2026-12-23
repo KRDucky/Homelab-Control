@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,8 +39,17 @@ type FakeHost struct {
 	Exit     int
 	RunErr   error
 	ReadBack func() (int, []byte, error)
-	Runs     [][]string
-	Stdins   [][]byte
+	// PinErr refuses the pin; Pins counts pins and Unpinned the closed ones.
+	PinErr error
+	Pins   int
+	// PinArgs is each pin's by-id path, device number and related devices.
+	PinArgs [][]string
+	Devs    []*os.File
+	Runs    [][]string
+	Stdins  [][]byte
+	// RunDevs is the device each run was given; OpenAtRun says it was open.
+	RunDevs   []*os.File
+	OpenAtRun []bool
 	// Entered is closed when the first write starts; the write then waits
 	// for Release.
 	Entered, Release chan struct{}
@@ -61,15 +71,30 @@ func (h *FakeHost) Inspect(string) (DeviceFact, error) {
 
 func (h *FakeHost) Geometry(string) (uint64, uint64, error) { return 512, diskSize, nil }
 
+func (h *FakeHost) Pin(byID, rdev string, related []string) (*os.File, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.Pins++
+	h.PinArgs = append(h.PinArgs, append([]string{byID, rdev}, related...))
+	if h.PinErr != nil {
+		return nil, h.PinErr
+	}
+	f, err := os.Open(os.DevNull)
+	h.Devs = append(h.Devs, f)
+	return f, err
+}
+
 func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Package: "x", Installed: !h.Missing}}}
 }
 
-func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration) (int, []byte, error) {
+func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration, dev *os.File) (int, []byte, error) {
 	if !ValidArgv(argv) {
 		panic("argv outside the grammar: " + strings.Join(argv, " "))
 	}
 	h.mu.Lock()
+	_, statErr := dev.Stat()
+	h.RunDevs, h.OpenAtRun = append(h.RunDevs, dev), append(h.OpenAtRun, dev != nil && statErr == nil)
 	h.Runs = append(h.Runs, argv)
 	h.Stdins = append(h.Stdins, stdin)
 	first := len(h.Runs) == 1
@@ -226,9 +251,9 @@ func TestCommandFailuresAreUncertainAndNotRetried(t *testing.T) {
 		"non-zero": {Exit: 1},
 		"timeout":  {RunErr: ErrTimeout},
 		"no start": {RunErr: os.ErrNotExist},
-		"gone":     {Facts: func(n int) DeviceFact { return map[bool]DeviceFact{true: ready()}[n <= 2] }},
+		"gone":     {Facts: func(n int) DeviceFact { return map[bool]DeviceFact{true: ready()}[n <= 3] }},
 		"mounted": {Facts: func(n int) DeviceFact {
-			return map[bool]DeviceFact{true: ready(), false: {BlockDevice: true, Mounted: true, Rdev: "254:0"}}[n <= 2]
+			return map[bool]DeviceFact{true: ready(), false: {BlockDevice: true, Mounted: true, Rdev: "254:0"}}[n <= 3]
 		}},
 	} {
 		out := reviewThenApply(t, h, mkfsReq())
@@ -645,5 +670,165 @@ func TestHoldersDirectoryRequired(t *testing.T) {
 	}
 	if _, err := (Disks{Root: root}).hasHolders("8:1"); RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing holders: %v", err)
+	}
+}
+
+// Council S2-pin finding 2: exit 0 with the same device number is a success
+// only while the disk still reports the reviewed identity and no other disk
+// reports it. Otherwise the result is uncertain, for GPT and ext4 alike.
+func TestApplyIsUncertainWhenTheIdentityChanged(t *testing.T) {
+	key := identityKey("wwn", testWWN)
+	for name, c := range map[string]struct {
+		after DeviceFact
+		words string
+	}{
+		"identity gone": {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", "0x5000c500deadbe99")}}, "no longer reports the reviewed identity"},
+		"no identities": {DeviceFact{BlockDevice: true, Rdev: "254:0"}, "no longer reports the reviewed identity"},
+		"now shared":    {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{key}, Shared: map[string]string{key: "sdz"}}, "another disk also reports the reviewed identity"},
+		// Codex review of #237, finding 2: the reviewed extent is checked too.
+		"moved": {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{key}, Extent: "4096 1048576"}, "no longer has the reviewed start and size"},
+	} {
+		after := c.after
+		for _, req := range []Request{gptReq(), mkfsReq()} {
+			h := &FakeHost{Facts: func(n int) DeviceFact {
+				if n >= 4 { // review, apply review, pinned review, then after the write
+					return after
+				}
+				return ready()
+			}}
+			res := reviewThenApply(t, h, req)
+			if res.Outcome != OutcomeUncertain || len(h.Runs) != 1 || strings.Contains(res.Message, "still matches") ||
+				!strings.Contains(res.Message, c.words) ||
+				(name == "now shared" || name == "moved") == strings.Contains(res.Message, "no longer reports") {
+				t.Fatalf("%s %s: %+v runs=%d", name, req.Kind, res, len(h.Runs))
+			}
+			if res.ExitCode == nil || *res.ExitCode != 0 {
+				t.Fatalf("%s %s: exit %v", name, req.Kind, res.ExitCode)
+			}
+		}
+	}
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{}
+		if res := reviewThenApply(t, h, req); res.Outcome != OutcomeSucceeded {
+			t.Fatalf("unchanged %s: %+v", req.Kind, res)
+		}
+	}
+}
+
+// Codex review of #239, finding 1: the pin checks only the device number, so
+// a disk replaced between the last review and the pin, with the same number
+// and a stale link, must be caught by the review held under the pin. Nothing
+// runs.
+func TestApplyRefusesADiskReplacedBeforeThePin(t *testing.T) {
+	for name, pinned := range map[string]DeviceFact{
+		"other identity": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", "0x5000c500deadbe99")}},
+		"identity shared": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", testWWN)},
+			Shared: map[string]string{identityKey("wwn", testWWN): "sdz"}},
+		"other extent": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", testWWN)}, Extent: "2048 4096"},
+	} {
+		for _, req := range []Request{gptReq(), mkfsReq()} {
+			pinned := pinned
+			h := &FakeHost{Facts: func(n int) DeviceFact {
+				if n == 3 {
+					return pinned
+				}
+				return ready()
+			}}
+			res := reviewThenApply(t, h, req)
+			if res.Code != CodeConflict || len(h.Runs) != 0 || h.Pins != 1 || !strings.Contains(res.Refused, "nothing was written") {
+				t.Fatalf("%s %s: %+v runs=%d pins=%d", name, req.Kind, res, len(h.Runs), h.Pins)
+			}
+			if _, err := h.Devs[0].Stat(); !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("%s %s: pinned device left open", name, req.Kind)
+			}
+		}
+	}
+}
+
+// Codex review of #239, finding 3: the write and the GPT read-back both get
+// the device the pin returned, still open.
+func TestApplyRunsOnThePinnedDevice(t *testing.T) {
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{}
+		if res := reviewThenApply(t, h, req); res.Outcome != OutcomeSucceeded {
+			t.Fatalf("%s: %+v", req.Kind, res)
+		}
+		want := 1
+		if req.Kind == KindPartitionGPT {
+			want = 2
+		}
+		if len(h.RunDevs) != want || h.Pins != 1 {
+			t.Fatalf("%s: runs %d pins %d", req.Kind, len(h.RunDevs), h.Pins)
+		}
+		for i, d := range h.RunDevs {
+			if d == nil || d != h.Devs[0] || !h.OpenAtRun[i] {
+				t.Fatalf("%s run %d: not the pinned device or not open", req.Kind, i)
+			}
+		}
+	}
+}
+
+// Codex second pass on #239, finding 2: the opener scan checks the related
+// devices of the review before the pin. A partition that appears by the
+// review under the pin changes the digest, so nothing runs.
+func TestApplyRefusesWhenOnlyTheRelatedDevicesChange(t *testing.T) {
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{Facts: func(n int) DeviceFact {
+			f := ready()
+			if n == 3 {
+				f.Related = []string{"254:1"}
+			}
+			return f
+		}}
+		res := reviewThenApply(t, h, req)
+		if res.Code != CodeConflict || len(h.Runs) != 0 {
+			t.Fatalf("%s: %+v runs=%d", req.Kind, res, len(h.Runs))
+		}
+	}
+	// The order the kernel lists them in does not matter.
+	h := &FakeHost{Facts: func(n int) DeviceFact {
+		f := ready()
+		f.Related = []string{"254:1", "254:2"}
+		if n >= 3 {
+			f.Related = []string{"254:2", "254:1"}
+		}
+		return f
+	}}
+	if res := reviewThenApply(t, h, gptReq()); res.Outcome != OutcomeSucceeded {
+		t.Fatalf("reordered: %+v", res)
+	}
+}
+
+// Codex review of #239 round 3, finding 4: Apply pins the reviewed path and
+// device number with the related devices the review saw, for a whole disk
+// (its partitions) and for a partition (the disk and its siblings).
+func TestApplyPinsWithTheReviewedRelatedDevices(t *testing.T) {
+	for name, c := range map[string]struct {
+		req     Request
+		related []string
+	}{
+		"whole disk": {gptReq(), []string{"254:1", "254:2"}},
+		"partition": {func() Request {
+			r := mkfsReq()
+			r.Device.ByID += "-part1"
+			return r
+		}(), []string{"254:0", "254:2"}},
+	} {
+		h := &FakeHost{Facts: func(int) DeviceFact {
+			f := ready()
+			f.Related = c.related
+			if strings.HasSuffix(c.req.Device.ByID, "-part1") {
+				f.Rdev, f.Extent = "254:1", "2048 4096"
+			}
+			return f
+		}}
+		out := reviewThenApply(t, h, c.req)
+		if out.Outcome == "" {
+			t.Fatalf("%s: %+v", name, out)
+		}
+		want := append([]string{c.req.Device.ByID, h.Facts(0).Rdev}, c.related...)
+		if len(h.PinArgs) != 1 || !slices.Equal(h.PinArgs[0], want) {
+			t.Errorf("%s: pinned %v, want %v", name, h.PinArgs, want)
+		}
 	}
 }
