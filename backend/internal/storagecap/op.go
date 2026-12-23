@@ -92,14 +92,7 @@ type Op struct {
 	Reason         string
 }
 
-func deviceKey(d DeviceRef) string {
-	v := d.Value
-	switch d.Kind {
-	case IdentityWWN, IdentityNVMeUUID:
-		v = strings.ToLower(v)
-	}
-	return string(d.Kind) + ":" + v
-}
+func deviceKey(d DeviceRef) string { return IdentityKey(d.Kind, d.Value) }
 
 // DigestDevices is the TOCTOU identity digest (sorted kind:value).
 func DigestDevices(devs []DeviceRef) string {

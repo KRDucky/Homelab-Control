@@ -122,6 +122,13 @@ var migrations = []migration{
 		// cannot both silently overwrite.
 		`ALTER TABLE layout_chassis ADD COLUMN version INTEGER NOT NULL DEFAULT 1`,
 	}},
+	{5, "bay assignment label serial (HC-016)", []string{
+		// The serial printed on the drive's label, recorded when the drive is
+		// assigned, so a missing drive is still named by what a person can
+		// read on it. Display only: assignments stay keyed by identity.
+		// Existing rows keep an empty serial.
+		`ALTER TABLE layout_assignments ADD COLUMN serial TEXT NOT NULL DEFAULT '' CHECK(length(serial) <= 256)`,
+	}},
 }
 
 // SchemaVersion is the newest schema this binary understands.

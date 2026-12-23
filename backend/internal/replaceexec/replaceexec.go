@@ -142,6 +142,7 @@ func Digest(req replaceplan.Request, rep replaceplan.Report, cmds [][]string) st
 		w(d.Node)
 		w(d.Persistent)
 		w(d.Serial)
+		w(d.ConfirmWith)
 	}
 	for _, c := range cmds {
 		w(strings.Join(c, "\x01"))

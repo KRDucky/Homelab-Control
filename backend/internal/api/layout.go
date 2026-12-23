@@ -31,7 +31,7 @@ type LayoutStore interface {
 	Import(context.Context, []state.ChassisSpec, time.Time) (int, error)
 	Update(context.Context, int64, state.ChassisSpec, int64, time.Time) error
 	Delete(context.Context, int64, int64) error
-	Assign(ctx context.Context, id int64, row, col int, identity, by string, expectedVersion int64, at time.Time) error
+	Assign(ctx context.Context, id int64, row, col int, identity, serial, by string, expectedVersion int64, at time.Time) error
 	Unassign(ctx context.Context, id int64, row, col int, expectedVersion int64, at time.Time) error
 }
 
@@ -80,14 +80,14 @@ func (s *Server) writeLayout(w http.ResponseWriter, r *http.Request, sess *auth.
 }
 
 // redactLayoutIdentities blanks every stored assignment identity (serial/WWN)
-// in place. A layout.manage caller without storage.read may write and see the
+// and recorded label serial in place. A layout.manage caller without storage.read may write and see the
 // geometry and assignment metadata, but never the persistent identities, which
 // are released only through the audited storage read path.
 func redactLayoutIdentities(list []state.Chassis) {
 	for i := range list {
 		for j := range list[i].Cells {
 			if a := list[i].Cells[j].Assignment; a != nil {
-				a.Identity = ""
+				a.Identity, a.Serial = "", ""
 			}
 		}
 	}
@@ -305,20 +305,24 @@ func (s *Server) handleLayoutAssign(w http.ResponseWriter, r *http.Request, sess
 		writeError(w, http.StatusServiceUnavailable, "storage_unavailable", "The drive could not be confirmed against a current observation. Nothing was changed.")
 		return
 	}
-	if !assignableNow(g, req.PersistentID) {
+	node, ok := assignableNow(g, req.PersistentID)
+	if !ok {
 		writeError(w, http.StatusConflict, "identity_not_assignable", "The drive is not currently observed as exactly one whole disk with an unambiguous identity. Nothing was changed.")
 		return
 	}
 	tier, _, _ := strings.Cut(req.PersistentID, ":")
 	s.layoutWrite(w, r, sess, "layout.bay.assign", bayDetail(id, row, col)+" tier="+tier, http.StatusOK, func() error {
-		return s.layouts.Assign(r.Context(), id, row, col, req.PersistentID, sess.Username, req.Version, time.Now())
+		// The label serial is recorded so a missing drive is still named by
+		// what is printed on it (HC-016); the assignment stays keyed by identity.
+		serial, _ := storageinfo.LabelSerial(*node)
+		return s.layouts.Assign(r.Context(), id, row, col, req.PersistentID, serial, sess.Username, req.Version, time.Now())
 	})
 }
 
 // assignableNow: exactly one node carries the identity (as persistent ID or
 // as any identifier), and it is a whole disk whose identity is observed and
 // not duplicated.
-func assignableNow(g storageinfo.Graph, identity string) bool {
+func assignableNow(g storageinfo.Graph, identity string) (*storageinfo.Node, bool) {
 	var match *storageinfo.Node
 	count := 0
 	for i := range g.Nodes {
@@ -328,7 +332,7 @@ func assignableNow(g storageinfo.Graph, identity string) bool {
 			if id.Kind+":"+id.Value == identity {
 				hit = true
 				if id.Ambiguous {
-					return false
+					return nil, false
 				}
 			}
 		}
@@ -337,7 +341,10 @@ func assignableNow(g storageinfo.Graph, identity string) bool {
 			match = n
 		}
 	}
-	return count == 1 && match.Kind == "block" && match.IdentityStatus == "observed" && match.PersistentID == identity
+	if count == 1 && match.Kind == "block" && match.IdentityStatus == "observed" && match.PersistentID == identity {
+		return match, true
+	}
+	return nil, false
 }
 
 func (s *Server) handleLayoutUnassign(w http.ResponseWriter, r *http.Request, sess *auth.Session, _ string) {

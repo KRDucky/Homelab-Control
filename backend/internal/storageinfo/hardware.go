@@ -44,14 +44,18 @@ type Hardware struct {
 // Controller is a storage controller function. ID is "pci:<address>" when the
 // PCI function is known; otherwise it is snapshot-local ("scsi-host:hostN").
 type Controller struct {
-	ID         string   `json:"id"`
-	Kind       string   `json:"kind"`
-	Driver     string   `json:"driver,omitempty"`
-	PCIAddress string   `json:"pci_address,omitempty"`
-	SASAddress string   `json:"sas_address,omitempty"`
-	Model      string   `json:"model,omitempty"`
-	Firmware   string   `json:"firmware,omitempty"`
-	Hosts      []string `json:"hosts,omitempty"`
+	ID         string `json:"id"`
+	Kind       string `json:"kind"`
+	Driver     string `json:"driver,omitempty"`
+	PCIAddress string `json:"pci_address,omitempty"`
+	SASAddress string `json:"sas_address,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Firmware   string `json:"firmware,omitempty"`
+	// Slot is the firmware's name for the PCI slot holding the device
+	// (sysfs bus/pci/slots), when it reports one. U.2/U.3 bays and
+	// hot-plug slots usually do; M.2 sockets often do not.
+	Slot  string   `json:"slot,omitempty"`
+	Hosts []string `json:"hosts,omitempty"`
 }
 
 // Enclosure is one SES enclosure. ID is "ses:<logical id>" only when the
@@ -108,8 +112,9 @@ const (
 	maxHosts          = 256
 	maxNVMe           = 256
 	maxEnclosures     = 64
+	maxPCISlots       = 256
 	maxComponents     = 512
-	hardwareSourceTag = "sysfs scsi_host, nvme, enclosure, sas_device"
+	hardwareSourceTag = "sysfs scsi_host, nvme, pci slots, enclosure, sas_device"
 )
 
 var (
@@ -123,6 +128,7 @@ var (
 	enclosureDir = regexp.MustCompile(`^[0-9]{1,5}:[0-9]{1,5}:[0-9]{1,5}:[0-9]{1,10}$`)
 	sasAddress   = regexp.MustCompile(`^(?:0x)?[0-9a-fA-F]{16}$`)
 	logicalID    = regexp.MustCompile(`^(?:0x)?[0-9a-f]{1,16}$`)
+	slotAddress  = regexp.MustCompile(`^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}$`)
 )
 
 // sasDrivers are SCSI host drivers of SAS HBAs and RAID controllers.
@@ -283,6 +289,23 @@ func collectHardware(ctx context.Context, root *os.Root, g Graph, read func(stri
 		}
 		nvmeController[name] = c.ID
 		addController(c, "")
+	}
+	// PCI slot names, for NVMe controllers only: "address" is the slot's
+	// domain:bus:device, shared by every function of the device in it.
+	if len(nvmeController) > 0 {
+		slots, _ := list("sys/bus/pci/slots", maxPCISlots)
+		byAddress := map[string]string{}
+		for _, e := range slots {
+			name := attrText(e.Name())
+			if a := strings.ToLower(read("sys/bus/pci/slots/" + e.Name() + "/address")); name == e.Name() && slotAddress.MatchString(a) {
+				byAddress[a] = name
+			}
+		}
+		for i := range hw.Controllers {
+			if c := &hw.Controllers[i]; c.Kind == "nvme" && len(c.PCIAddress) == 12 {
+				c.Slot = byAddress[c.PCIAddress[:10]]
+			}
+		}
 	}
 	if !hostsOK && !nvmeOK {
 		note("Controller metadata (sysfs scsi_host, nvme) is unavailable; controllers and enclosures are unknown.")

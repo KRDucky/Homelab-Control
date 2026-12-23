@@ -7,6 +7,8 @@ package storageinfo
 import (
 	"sort"
 	"strings"
+
+	"homelab-control/backend/internal/storagecap"
 )
 
 // Identifier retains independent corroborating evidence even when the user
@@ -59,21 +61,14 @@ func CanonicalWWID(raw string) (kind, value string, ok bool) {
 	if raw == "" {
 		return "", "", false
 	}
-	lower := strings.ToLower(raw)
-	prefix, rest, _ := strings.Cut(lower, ".")
+	if k, v, ok := storagecap.Designator(raw); ok {
+		if k == storagecap.IdentityWWN {
+			return KindWWN, v, true
+		}
+		return KindNamespaceUUID, v, true
+	}
+	prefix, _, _ := strings.Cut(strings.ToLower(raw), ".")
 	switch prefix {
-	case "naa":
-		if validNAA(rest) {
-			return KindWWN, lower, true
-		}
-	case "eui":
-		if hexDigits(rest) && (len(rest) == 16 || len(rest) == 24 || len(rest) == 32) && !allZero(rest) {
-			return KindWWN, lower, true
-		}
-	case "uuid":
-		if validUUID(rest) {
-			return KindNamespaceUUID, lower, true
-		}
 	case "t10":
 		return KindT10VendorID, raw, true
 	case "nvme":
@@ -94,45 +89,6 @@ func failedDesignator(raw string) bool {
 	prefix, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(raw)), ".")
 	return prefix == "naa" || prefix == "eui" || prefix == "uuid"
 }
-
-// validNAA checks the NAA field (first nibble) against the designator length:
-// 8 bytes for types 2 (IEEE extended) and 5 (IEEE registered), 16 bytes for
-// type 6 (IEEE registered extended). Type 3 (locally assigned) is refused.
-func validNAA(h string) bool {
-	if !hexDigits(h) || allZero(h) {
-		return false
-	}
-	switch len(h) {
-	case 16:
-		return h[0] == '2' || h[0] == '5'
-	case 32:
-		return h[0] == '6'
-	}
-	return false
-}
-
-func validUUID(u string) bool {
-	if len(u) != 36 || u[8] != '-' || u[13] != '-' || u[18] != '-' || u[23] != '-' {
-		return false
-	}
-	h := strings.ReplaceAll(u, "-", "")
-	return hexDigits(h) && !allZero(h)
-}
-
-func hexDigits(s string) bool {
-	if s == "" {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-			return false
-		}
-	}
-	return true
-}
-
-func allZero(s string) bool { return strings.Trim(s, "0") == "" }
 
 func identifiers(b Block) []Identifier {
 	out := []Identifier{}
@@ -179,4 +135,24 @@ func identifierOwner(b Block, id Identifier) string {
 		return "controller\x00" + b.ControllerKey
 	}
 	return "device\x00" + b.DeviceNumber
+}
+
+// LabelSerial is the serial printed on a disk's label, which is how a person
+// is shown the disk (owner decision 2026-12-21): the device's own unambiguous
+// serial, else, for an NVMe namespace, its controller's serial (controller is
+// then true). Every namespace of a controller shares that serial, so it
+// confirms a replacement only when no other disk has it (replaceplan
+// Disk.ConfirmWith).
+func LabelSerial(n Node) (serial string, controller bool) {
+	var ctl string
+	for _, id := range n.Identifiers {
+		switch {
+		case id.Ambiguous || id.Value == "":
+		case id.Kind == KindSerial:
+			return id.Value, false
+		case id.Kind == KindControllerSerial && ctl == "":
+			ctl = id.Value
+		}
+	}
+	return ctl, ctl != ""
 }
