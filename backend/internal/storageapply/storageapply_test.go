@@ -451,7 +451,7 @@ func TestInspectRefusesARegularFileAndKernelNodes(t *testing.T) {
 			t.Errorf("%s: %v", node, err)
 		}
 	}
-	if _, err := d.Inspect("/dev/disk/by-id/virtio-absent"); RefusalCode(err) != CodeUnavailable {
+	if _, err := d.Inspect("/dev/disk/by-id/virtio-absent"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Errorf("absent: %v", err)
 	}
 }
@@ -466,7 +466,7 @@ func TestPartitionTargetBusyCheck(t *testing.T) {
 	if err != nil || len(parts) != 0 {
 		t.Fatalf("%v %v", parts, err)
 	}
-	if _, _, err := d.partitions("vdz"); RefusalCode(err) != CodeUnavailable {
+	if _, _, err := d.partitions("vdz"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("unknown disk: %v", err)
 	}
 }
@@ -483,7 +483,7 @@ func TestGeometry(t *testing.T) {
 	if _, _, err := d.Geometry("../x"); RefusalCode(err) != CodePolicy {
 		t.Fatal(err)
 	}
-	if _, _, err := d.Geometry("254:1"); RefusalCode(err) != CodeUnavailable {
+	if _, _, err := d.Geometry("254:1"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -573,7 +573,7 @@ func TestMemberReadsTheNodeReadOnly(t *testing.T) {
 	if m, err := d.member("/dev/vda1"); err != nil || m != "LVM physical volume" {
 		t.Fatalf("%q %v", m, err)
 	}
-	if _, err := d.member("/dev/vdz"); RefusalCode(err) != CodeUnavailable {
+	if _, err := d.member("/dev/vdz"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing node: %v", err)
 	}
 }
@@ -637,7 +637,7 @@ func TestPartitionParentDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(root, "sys/class/block/vda1/partition"), "1\n")
-	if _, _, err := d.parentDisk("vda1"); RefusalCode(err) != CodeUnavailable {
+	if _, _, err := d.parentDisk("vda1"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("unlinked partition: %v", err)
 	}
 }
@@ -669,7 +669,7 @@ func TestHoldersDirectoryRequired(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "sys/dev/block/8:1/slaves"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Disks{Root: root}).hasHolders("8:1"); RefusalCode(err) != CodeUnavailable {
+	if _, err := (Disks{Root: root}).hasHolders("8:1"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing holders: %v", err)
 	}
 }

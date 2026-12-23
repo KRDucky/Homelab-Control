@@ -124,3 +124,32 @@ func TestStatusResultMarksCutOutput(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+// Codex review of #240, findings 3 and 5 (the other /etc/fstab writer): a
+// restrictive table keeps its mode, and the backup is root only.
+func TestPersistKeepsARestrictiveFstab(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(root+"/etc", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root+"/etc/fstab", []byte("/dev/sda1 / ext4 defaults 0 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := mergerfsapply.Validate(mergerfsapply.Request{
+		Action: mergerfsapply.ActionPersist, Mountpoint: "/mnt/pool",
+		Branches: []string{"/mnt/disk1", "/mnt/disk2"}, Policy: "mfs",
+		Parity:  []string{"/mnt/parity1/snapraid.parity"},
+		Content: []string{"/var/snapraid/content", "/mnt/disk1/snapraid.content"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := persist(root, spec); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{root + "/etc/fstab", root + mergerfsapply.FstabBackup} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", p, err, fi)
+		}
+	}
+}

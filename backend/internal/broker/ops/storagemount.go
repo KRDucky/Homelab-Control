@@ -121,7 +121,8 @@ func storageMountPlan(ctx context.Context, env *Env, raw json.RawMessage) (any, 
 	}
 	p := mountPlanResult("mount", res, tok, b.Expires, "Mount this ext4 filesystem at "+a.Path+" now and at every boot.",
 		[]string{"One line is added to /etc/fstab; the old table is kept in " + storageapply.FstabBackup + ".",
-			"A missing disk does not stop the boot (nofail).", "Nothing on the disk is changed."})
+			"A missing disk does not stop the boot (nofail).",
+			"The disk is not formatted or partitioned. Mounting can still write to it: ext4 replays its journal, even for a read-only mount."})
 	p.Path = a.Path
 	return p, nil
 }

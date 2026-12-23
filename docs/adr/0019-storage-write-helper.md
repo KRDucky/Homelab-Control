@@ -262,32 +262,46 @@ Kinds `fs.mount.ext4` and `fs.unmount`, broker ops `storage.mount.*` and `storag
 is erased, but apply needs the sudo step-up (ADR 0018).
 
 - **Mount point.** One to three plain names under `/mnt` or `/srv` (`ValidMountPath`); every existing
-  component must be a real directory, not a link; the last may be missing (the helper creates it 0755) or an
-  empty directory that is not a mount point. Nothing else is accepted.
+  component must be a real directory, not a link, and every directory above the mount point must be owned
+  by root and writable by no one else (so no user can swap it); the last may be missing (the helper creates
+  it and sets 0755 through the new directory's descriptor) or an empty directory that is not a mount point.
+  Only end-of-directory proves it empty; a read error refuses. Nothing else is accepted.
 - **Filesystem.** The helper reads the ext4 superblock itself (magic and UUID at offset 1024) and refuses a
   zero UUID. The device passes the same gate as a format (block device, unmounted, no holders, identity
-  read back from sysfs, no storage label).
+  read back from sysfs, no storage label). `/dev/disk/by-uuid/<uuid>` must lead to the reviewed device:
+  a clone of the filesystem on another disk is refused, since systemd mounts by that link.
 - **fstab.** Refused when any line already names the path, the UUID, or (resolved through
   `/dev/disk/by-*`) the same device. The added line is
   `UUID=<uuid> <path> ext4 defaults,nofail,x-systemd.device-timeout=10s,x-homelab-control[,ro] 0 2`:
-  a missing disk does not stop the boot. The current table is copied to `/etc/fstab.hc-storage-bak`, then
-  replaced atomically (write and rename, 0644). The digest covers the SHA-256 of the whole table, so any
-  edit between review and apply is a conflict.
+  a missing disk does not stop the boot. The digest covers the SHA-256 of the whole table, so any edit
+  between review and apply is a conflict. The write (`safefile.Replace`, shared with hc-mergerfs-apply)
+  holds an exclusive flock on `/etc`, replaces the table only if it still holds the content the helper
+  planned against, keeps its mode and owner, and copies the old table to `/etc/fstab.hc-storage-bak` with
+  mode 0600. An edit by anyone during the operation is never overwritten.
 - **Mounting.** systemd mounts, not the helper: `systemctl daemon-reload`, then
   `systemctl start -- <unit>` where the unit is `systemd-escape --path --suffix=mount` of the path
   (`MountUnit`, tested against systemd's own output). The grammar admits only `daemon-reload` and
   `start`/`stop` of a mount unit under `mnt-` or `srv-`; `systemctl` never receives the pinned device.
   The helper keeps `@mount` denied. The unit gains `ReadWritePaths=/etc /mnt /srv` (guard-pinned).
-- **Read back and rollback.** After the start the helper reads its mountinfo; the device number at the path
-  must be the reviewed one. Otherwise it stops the unit, and only once nothing is mounted there restores
-  the table, reloads, and removes a directory it created; the result is `failed`. If it cannot confirm the
-  path unmounted, it leaves the line and reports `uncertain`.
+- **Read back and rollback.** Just before the start the helper checks the mount point and the UUID link
+  again. After the start it reads mountinfo: exactly one mount at the path, with the reviewed device
+  number, type ext4 and the requested read-only flag; then the disk must still report the reviewed
+  identity, unshared. Otherwise it stops the unit, and only once nothing is mounted there restores the
+  table (only if it still holds the helper's own version), reloads, and removes a directory it created.
+  The result is `failed` only when nothing was mounted and every step of the rollback succeeded; a wrong
+  mount, or any rollback step that failed, is `uncertain`.
 - **Unmount.** Removes only a line carrying `x-homelab-control` (refuses a foreign line or two lines for
-  the path). It stops the unit first and changes the table only when nothing is mounted at the path, so a
-  busy mount fails with fstab unchanged. The directory and the data are kept.
+  the path). Whatever is mounted at the path must be the filesystem the line names (its source resolves to
+  the mounted device, type ext4); a filesystem mounted over it by hand, or stacked mounts, are refused, and
+  the mount state is part of the digest. It stops the unit first and changes the table only when nothing
+  is mounted at the path, so a busy mount fails with fstab unchanged. A `systemctl stop` error is checked
+  against mountinfo: still mounted is `failed`, anything else `uncertain`. The directory and the data are
+  kept.
 - **Residuals.** systemd's mount runs as PID 1, outside the helper's sandbox. `daemon-reload` reloads every
-  unit, as `systemctl daemon-reload` always does. ext4 only; other filesystems and network mounts are
-  separate amendments.
+  unit, as `systemctl daemon-reload` always does. Mounting can write to the disk (ext4 replays its
+  journal, even read-only); the plan says so. Between the last UUID check and systemd's mount another
+  device could take the UUID link; the read back then reports `uncertain`. ext4 only; other filesystems
+  and network mounts are separate amendments.
 
 ## LVM RAID volume groups (S3, 2026-12-22)
 

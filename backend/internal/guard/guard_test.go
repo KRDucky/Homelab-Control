@@ -914,7 +914,9 @@ func TestStorageApplyHelperConfined(t *testing.T) {
 		"AmbientCapabilities=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH",
 		"SystemCallFilter=~@mount @swap @reboot @module @obsolete @debug @cpu-emulation @clock", "NoNewPrivileges=yes", "DevicePolicy=closed",
 		"PrivateNetwork=yes", "IPAddressDeny=any", "ProtectSystem=strict", "RuntimeDirectoryPreserve=yes",
-		"ConditionPathExists=/etc/homelab-control/storage-apply.enabled", "RefuseManualStart=yes"} {
+		"ConditionPathExists=/etc/homelab-control/storage-apply.enabled", "RefuseManualStart=yes",
+		// The mount kinds write /etc/fstab and make mount points (Codex review of #240, finding 9).
+		"ReadWritePaths=/etc /mnt /srv"} {
 		if !lines[want] {
 			t.Errorf("hc-storage-apply unit lacks %q", want)
 		}

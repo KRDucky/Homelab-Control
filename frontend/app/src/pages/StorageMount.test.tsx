@@ -34,7 +34,7 @@ const plan = {
   mount_unit: 'mnt-media.mount',
   fstab_line: fstabLine,
   effect: 'Mount this ext4 filesystem at /mnt/media now and at every boot.',
-  consequences: ['Nothing on the disk is changed.'],
+  consequences: ['The disk is not formatted or partitioned.'],
   warnings: null,
 };
 
