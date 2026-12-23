@@ -227,10 +227,14 @@ func (d Disks) MakeDir(path string) (string, error) {
 		err = dirChmod(f, 0o755)
 	}
 	if err != nil {
+		if fi == nil {
+			return "", errDirLeft
+		}
 		if d.RemoveDir(path, dirID(fi)) != nil {
 			return "", errDirLeft
 		}
 		return "", err
+	}
 	}
 	return dirID(fi), nil
 }
