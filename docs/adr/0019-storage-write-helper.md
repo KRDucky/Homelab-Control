@@ -149,6 +149,8 @@ by-id path once and keeps that file open through the command and the GPT read-ba
   refused as soon as a limit is passed; one pass of the scan stops after 20 s.
 - the digest includes the related devices (sorted), so a partition that appears before the review under
   the pin refuses the write instead of escaping the opener scan.
+- after the command, the partition must still have the reviewed start and size (the extent); otherwise
+  the outcome is uncertain, as for a changed identity.
 
 This needs `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` in the unit, which the first version of this ADR
 withheld. `/proc/<pid>/fd` is mode 0500 and owned by the process's user, so listing it needs

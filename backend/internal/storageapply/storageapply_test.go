@@ -686,6 +686,8 @@ func TestApplyIsUncertainWhenTheIdentityChanged(t *testing.T) {
 		"identity gone": {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", "0x5000c500deadbe99")}}, "no longer reports the reviewed identity"},
 		"no identities": {DeviceFact{BlockDevice: true, Rdev: "254:0"}, "no longer reports the reviewed identity"},
 		"now shared":    {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{key}, Shared: map[string]string{key: "sdz"}}, "another disk also reports the reviewed identity"},
+		// Codex review of #237, finding 2: the reviewed extent is checked too.
+		"moved": {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{key}, Extent: "4096 1048576"}, "no longer has the reviewed start and size"},
 	} {
 		after := c.after
 		for _, req := range []Request{gptReq(), mkfsReq()} {
@@ -698,7 +700,7 @@ func TestApplyIsUncertainWhenTheIdentityChanged(t *testing.T) {
 			res := reviewThenApply(t, h, req)
 			if res.Outcome != OutcomeUncertain || len(h.Runs) != 1 || strings.Contains(res.Message, "still matches") ||
 				!strings.Contains(res.Message, c.words) ||
-				(name == "now shared") == strings.Contains(res.Message, "no longer reports") {
+				(name == "now shared" || name == "moved") == strings.Contains(res.Message, "no longer reports") {
 				t.Fatalf("%s %s: %+v runs=%d", name, req.Kind, res, len(h.Runs))
 			}
 			if res.ExitCode == nil || *res.ExitCode != 0 {
