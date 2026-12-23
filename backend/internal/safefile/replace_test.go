@@ -35,8 +35,12 @@ func TestReplaceComparesAndKeepsTheMode(t *testing.T) {
 	for p, want := range map[string]string{path: "new\n", bak: "old\n"} {
 		fi, err := os.Stat(p)
 		b, _ := os.ReadFile(p)
-		if err != nil || fi.Mode().Perm() != 0o600 || string(b) != want {
-			t.Errorf("%s: %v %v %q", p, err, fi.Mode().Perm(), b)
+		if err != nil {
+			t.Errorf("%s: %v", p, err)
+			continue
+		}
+		if fi.Mode().Perm() != 0o600 || string(b) != want {
+			t.Errorf("%s: %v %q", p, fi.Mode().Perm(), b)
 		}
 	}
 	// A world-readable file stays world-readable; the backup does not.
