@@ -32,6 +32,15 @@ type lvmHost struct {
 	calls       [][]string
 	created     map[string]bool
 	onRun       func(argv []string) // called for each recorded write command
+	onPin       func(byID string)   // called after each pin
+}
+
+func (h *lvmHost) Pin(byID, rdev string, related []string) (*os.File, error) {
+	f, err := h.FakeHost.Pin(byID, rdev, related)
+	if err == nil && h.onPin != nil {
+		h.onPin(byID)
+	}
+	return f, err
 }
 
 func lvmDiskID(i int) string { return fmt.Sprintf("/dev/disk/by-id/wwn-0x5000c5000000%04x", i) }
@@ -468,5 +477,24 @@ func TestLVMIsUncertainWhenADiskIdentityChanged(t *testing.T) {
 			(name == "now shared") == strings.Contains(out.Message, "no longer reports") {
 			t.Fatalf("%s: %+v", name, out)
 		}
+	}
+}
+
+// Independent review of #239, finding 1, carried to LVM: a disk replaced
+// with the same device number between the last review and the pins is
+// caught by the review held under the pins, and nothing runs.
+func TestLVMRefusesADiskReplacedBeforeThePins(t *testing.T) {
+	h := newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	h.onPin = func(byID string) {
+		if byID == lvmDiskID(5) {
+			f := h.facts[lvmDiskID(3)]
+			f.Identities = []string{identityKey("wwn", "naa.5000c500deadbe99")}
+			h.facts[lvmDiskID(3)] = f
+		}
+	}
+	out := lvmApply(t, h, lvmReq(5, "raid6"))
+	if out.Code != CodeConflict || !strings.Contains(out.Refused, "nothing was written") || len(h.calls) != 0 {
+		t.Fatalf("%+v calls %v", out, h.calls)
 	}
 }

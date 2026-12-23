@@ -48,6 +48,9 @@ type FakeHost struct {
 	Devs   []*os.File
 	Runs   [][]string
 	Stdins [][]byte
+	// RunDevs is the device each run was given; OpenAtRun says it was open.
+	RunDevs   []*os.File
+	OpenAtRun []bool
 	// Entered is closed when the first write starts; the write then waits
 	// for Release.
 	Entered, Release chan struct{}
@@ -92,11 +95,13 @@ func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: id, Package: pkg, Installed: !h.Missing}}}
 }
 
-func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration, _ *os.File) (int, []byte, error) {
+func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration, dev *os.File) (int, []byte, error) {
 	if !ValidArgv(argv) {
 		panic("argv outside the grammar: " + strings.Join(argv, " "))
 	}
 	h.mu.Lock()
+	_, statErr := dev.Stat()
+	h.RunDevs, h.OpenAtRun = append(h.RunDevs, dev), append(h.OpenAtRun, dev != nil && statErr == nil)
 	h.Runs = append(h.Runs, argv)
 	h.Stdins = append(h.Stdins, stdin)
 	first := len(h.Runs) == 1
@@ -258,9 +263,9 @@ func TestCommandFailuresAreUncertainAndNotRetried(t *testing.T) {
 		"non-zero": {Exit: 1},
 		"timeout":  {RunErr: ErrTimeout},
 		"no start": {RunErr: os.ErrNotExist},
-		"gone":     {Facts: func(n int) DeviceFact { return map[bool]DeviceFact{true: ready()}[n <= 2] }},
+		"gone":     {Facts: func(n int) DeviceFact { return map[bool]DeviceFact{true: ready()}[n <= 3] }},
 		"mounted": {Facts: func(n int) DeviceFact {
-			return map[bool]DeviceFact{true: ready(), false: {BlockDevice: true, Mounted: true, Rdev: "254:0"}}[n <= 2]
+			return map[bool]DeviceFact{true: ready(), false: {BlockDevice: true, Mounted: true, Rdev: "254:0"}}[n <= 3]
 		}},
 	} {
 		out := reviewThenApply(t, h, mkfsReq())
@@ -789,7 +794,7 @@ func TestApplyIsUncertainWhenTheIdentityChanged(t *testing.T) {
 		after := c.after
 		for _, req := range []Request{gptReq(), mkfsReq()} {
 			h := &FakeHost{Facts: func(n int) DeviceFact {
-				if n >= 3 {
+				if n >= 4 { // review, apply review, pinned review, then after the write
 					return after
 				}
 				return ready()
@@ -819,7 +824,7 @@ func TestXFSAndBtrfsAreUncertainWhenTheIdentityChanged(t *testing.T) {
 		req := mkfsReq()
 		req.Kind = kind
 		h := &FakeHost{Facts: func(n int) DeviceFact {
-			if n >= 3 {
+			if n >= 4 { // review, apply review, pinned review, then after the write
 				return DeviceFact{BlockDevice: true, Rdev: "254:0"}
 			}
 			return ready()
@@ -827,6 +832,59 @@ func TestXFSAndBtrfsAreUncertainWhenTheIdentityChanged(t *testing.T) {
 		res := reviewThenApply(t, h, req)
 		if res.Outcome != OutcomeUncertain || len(h.Runs) != 1 || !strings.Contains(res.Message, "no longer reports the reviewed identity") {
 			t.Fatalf("%s: %+v runs=%d", kind, res, len(h.Runs))
+		}
+	}
+}
+
+// Codex review of #239, finding 1: the pin checks only the device number, so
+// a disk replaced between the last review and the pin, with the same number
+// and a stale link, must be caught by the review held under the pin. Nothing
+// runs.
+func TestApplyRefusesADiskReplacedBeforeThePin(t *testing.T) {
+	for name, pinned := range map[string]DeviceFact{
+		"other identity": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", "0x5000c500deadbe99")}},
+		"identity shared": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", testWWN)},
+			Shared: map[string]string{identityKey("wwn", testWWN): "sdz"}},
+		"other extent": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", testWWN)}, Extent: "2048 4096"},
+	} {
+		for _, req := range []Request{gptReq(), mkfsReq()} {
+			pinned := pinned
+			h := &FakeHost{Facts: func(n int) DeviceFact {
+				if n == 3 {
+					return pinned
+				}
+				return ready()
+			}}
+			res := reviewThenApply(t, h, req)
+			if res.Code != CodeConflict || len(h.Runs) != 0 || h.Pins != 1 || !strings.Contains(res.Refused, "nothing was written") {
+				t.Fatalf("%s %s: %+v runs=%d pins=%d", name, req.Kind, res, len(h.Runs), h.Pins)
+			}
+			if _, err := h.Devs[0].Stat(); !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("%s %s: pinned device left open", name, req.Kind)
+			}
+		}
+	}
+}
+
+// Codex review of #239, finding 3: the write and the GPT read-back both get
+// the device the pin returned, still open.
+func TestApplyRunsOnThePinnedDevice(t *testing.T) {
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{}
+		if res := reviewThenApply(t, h, req); res.Outcome != OutcomeSucceeded {
+			t.Fatalf("%s: %+v", req.Kind, res)
+		}
+		want := 1
+		if req.Kind == KindPartitionGPT {
+			want = 2
+		}
+		if len(h.RunDevs) != want || h.Pins != 1 {
+			t.Fatalf("%s: runs %d pins %d", req.Kind, len(h.RunDevs), h.Pins)
+		}
+		for i, d := range h.RunDevs {
+			if d == nil || d != h.Devs[0] || !h.OpenAtRun[i] {
+				t.Fatalf("%s run %d: not the pinned device or not open", req.Kind, i)
+			}
 		}
 	}
 }

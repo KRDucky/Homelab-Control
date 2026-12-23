@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -103,5 +104,43 @@ func TestJournalTextIsOneBoundedLine(t *testing.T) {
 	got := journalText([]byte("  raid6: target missing\n\x1b[31mRun `lvcreate --help'\x00\n"))
 	if got != "raid6: target missing | [31mRun `lvcreate --help'" {
 		t.Errorf("%q", got)
+	}
+}
+
+// Codex review of #239, finding 3: the child writes the pinned device as
+// /dev/fd/3, never the by-id path, and inherits exactly that file.
+func TestCommandWritesThePinnedDevice(t *testing.T) {
+	dev, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dev.Close()
+	byID := "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"
+	for _, argv := range [][]string{
+		{"mkfs.ext4", "-q", "--", byID},
+		{"sfdisk", "--wipe=always", "--wipe-partitions=always", "--", byID},
+		{"sfdisk", "--json", "--", byID},
+	} {
+		args, err := childArgs(argv, dev)
+		if err != nil {
+			t.Fatalf("%v: %v", argv, err)
+		}
+		cmd := command(context.Background(), "/usr/sbin/"+argv[0], args, nil, dev)
+		want := append([]string{"/usr/sbin/" + argv[0]}, argv[1:len(argv)-1]...)
+		want = append(want, "/dev/fd/3")
+		if !slices.Equal(cmd.Args, want) {
+			t.Errorf("args %q, want %q", cmd.Args, want)
+		}
+		if len(cmd.ExtraFiles) != 1 || cmd.ExtraFiles[0] != dev {
+			t.Errorf("%v: extra files %v", argv, cmd.ExtraFiles)
+		}
+		if !slices.Equal(cmd.Env, []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}) {
+			t.Errorf("env %q", cmd.Env)
+		}
+		for _, a := range cmd.Args {
+			if strings.Contains(a, "by-id") {
+				t.Errorf("by-id path reached the child: %q", cmd.Args)
+			}
+		}
 	}
 }

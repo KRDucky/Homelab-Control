@@ -6,6 +6,7 @@ package storageapply
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"strconv"
@@ -21,8 +22,8 @@ import (
 // exclusively (kernel claim, O_EXCL opener) or by a plain open file.
 
 // Bounds of the open-file scan, so a host with very many processes or files
-// cannot make the helper run unbounded.
-const (
+// cannot make the helper run unbounded. Variables only so tests can lower them.
+var (
 	maxScanProcs = 1 << 16
 	maxScanFDs   = 1 << 20
 )
@@ -115,8 +116,14 @@ func (d Disks) Pin(byID, rdev string, related []string) (*os.File, error) {
 // be read makes the check fail: an unchecked holder is not a free disk.
 func (d Disks) openers(self int, want map[string]bool) (string, error) {
 	proc := d.path("/proc")
-	entries, err := os.ReadDir(proc)
-	if err != nil {
+	tooManyProcs := refuse(CodeUnavailable, "too many processes to check which one has the disk open; nothing was written")
+	tooManyFDs := refuse(CodeUnavailable, "too many open files to check which program has the disk open; nothing was written")
+	// /proc itself lists pids and some 70 fixed entries.
+	entries, err := readDirBounded(proc, maxScanProcs+256)
+	switch {
+	case errors.Is(err, errTooMany):
+		return "", tooManyProcs
+	case err != nil:
 		return "", unreadable("process list")
 	}
 	procs, fds := 0, 0
@@ -126,11 +133,13 @@ func (d Disks) openers(self int, want map[string]bool) (string, error) {
 			continue
 		}
 		if procs++; procs > maxScanProcs {
-			return "", refuse(CodeUnavailable, "too many processes to check which one has the disk open; nothing was written")
+			return "", tooManyProcs
 		}
 		dir := proc + "/" + e.Name() + "/fd"
-		links, err := os.ReadDir(dir)
+		links, err := readDirBounded(dir, maxScanFDs-fds)
 		switch {
+		case errors.Is(err, errTooMany):
+			return "", tooManyFDs
 		case errors.Is(err, fs.ErrNotExist):
 			continue // exited
 		case err != nil:
@@ -138,7 +147,7 @@ func (d Disks) openers(self int, want map[string]bool) (string, error) {
 		}
 		for _, l := range links {
 			if fds++; fds > maxScanFDs {
-				return "", refuse(CodeUnavailable, "too many open files to check which program has the disk open; nothing was written")
+				return "", tooManyFDs
 			}
 			rdev, ok, err := rdevOf(dir + "/" + l.Name())
 			switch {
@@ -173,4 +182,30 @@ func (d Disks) comm(pid string) string {
 		return "unknown"
 	}
 	return out
+}
+
+var errTooMany = errors.New("too many entries")
+
+// readDirBounded lists at most limit entries of dir, unsorted, reading in
+// batches so a huge directory is refused before it is held in memory.
+func readDirBounded(dir string, limit int) ([]fs.DirEntry, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []fs.DirEntry
+	for {
+		batch, err := f.ReadDir(256)
+		out = append(out, batch...)
+		if len(out) > limit {
+			return nil, errTooMany
+		}
+		if errors.Is(err, io.EOF) || (err == nil && len(batch) == 0) {
+			return out, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
 }
