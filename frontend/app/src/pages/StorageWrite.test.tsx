@@ -182,3 +182,124 @@ it('does not offer to format a mounted partition', () => {
   expect(screen.queryByRole('button')).toBeNull();
   expect(screen.getByText(/mounted at \/srv\/data/)).toBeTruthy();
 });
+
+// Codex review of #237, finding 3: once the apply request has left, a lost
+// answer is an uncertain outcome, not a retryable error, and no new review is
+// offered until the person has checked the disk.
+for (const [name, reply] of [
+  ['the request fails', () => Promise.reject(new TypeError('network down'))],
+  [
+    'the helper loses the result',
+    () =>
+      Promise.resolve(
+        json(
+          { error: { code: 'outcome_unknown', message: 'The privileged helper did not return a result.' } },
+          502,
+        ),
+      ),
+  ],
+] as const) {
+  it(`reports an uncertain write when ${name}`, async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/partition/plan')) return json(plan);
+        if (url.endsWith('/auth/step-up')) return json({ step_up_until: '2026-12-22T00:05:00Z' });
+        return reply();
+      }),
+    );
+    const onWritten = vi.fn();
+    render(
+      <PartitionWrite
+        disk={disk}
+        parts={parts}
+        csrf="c"
+        onUnauthorized={() => undefined}
+        onWritten={onWritten}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+    await screen.findByText('Preview · nothing has been changed yet');
+    fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+    fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/Uncertain\./);
+    expect(alert.textContent).not.toMatch(/retries automatically/);
+    expect(onWritten).toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'I have checked the disk' }));
+    expect(screen.getByRole('button', { name: 'Review writing this partition table' })).toBeTruthy();
+  });
+}
+
+it('treats a failed sudo password as nothing run', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/partition/plan')) return json(plan);
+      return json({ error: 'invalid_credentials', message: 'The sudo password is not correct.' }, 403);
+    }),
+  );
+  render(<PartitionWrite disk={disk} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'bad' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/sudo password is not correct/);
+  expect(screen.queryByText(/Uncertain/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Review writing this partition table' })).toBeTruthy();
+});
+
+// Codex review of #237, finding 5: cancelling forgets the password and the
+// typed serial.
+it('forgets the password and serial when the review is cancelled', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json(plan)),
+  );
+  render(<PartitionWrite disk={disk} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'pw' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  expect((screen.getByLabelText(/Type the serial/) as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Your sudo password') as HTMLInputElement).value).toBe('');
+});
+
+// Codex review of #237, finding 4: the typed confirmation needs a serial the
+// disk reports as its own; no fallback to the by-id name or WWN.
+for (const [name, identifiers] of [
+  [
+    'no serial',
+    [{ kind: 'wwn', value: 'naa.5000c500a1b2c3d4', source: 'sysfs', scope: 'device', ambiguous: false }],
+  ],
+  [
+    'an ambiguous serial',
+    [{ kind: 'serial', value: 'HCTESTA01', source: 'sysfs', scope: 'device', ambiguous: true }],
+  ],
+] as const) {
+  it(`offers no write for a disk with ${name}`, () => {
+    const d: StorageNode = {
+      ...disk,
+      persistent_id: 'wwn:naa.5000c500a1b2c3d4',
+      identifiers: [
+        ...identifiers,
+        {
+          kind: 'by-id',
+          value: 'wwn-0x5000c500a1b2c3d4',
+          source: 'probe',
+          scope: 'device',
+          ambiguous: false,
+        },
+      ],
+    };
+    render(<PartitionWrite disk={d} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+    expect(screen.getByRole('status').textContent).toMatch(/no serial of its own/);
+    expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
+  });
+}

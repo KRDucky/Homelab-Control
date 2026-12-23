@@ -12,9 +12,8 @@ import {
   type StorageWriteOutcome,
   type StorageWritePlan,
 } from '../api';
-import { labelSerial } from '../driveSwap';
 import type { StorageEdge, StorageNode } from '../storageModel';
-import { containingDisk, looksFormattable, writeTarget } from '../storageWrite';
+import { containingDisk, looksFormattable, observedSerial, writeTarget } from '../storageWrite';
 import { explain } from '../useData';
 
 type Common = {
@@ -51,6 +50,9 @@ function WriteReview({
   const [password, setPassword] = useState('');
   const [outcome, setOutcome] = useState<StorageWriteOutcome | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The apply request was sent but no outcome came back: the write may have
+  // run. No new review until the person has checked the disk.
+  const [unknown, setUnknown] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const fail = (e: unknown) => {
@@ -60,10 +62,15 @@ function WriteReview({
     else if (e instanceof ApiError) setError(e.message);
     else setError(explain(e instanceof Error ? e : new Error(String(e))));
   };
+  const clearConfirm = () => {
+    setTyped('');
+    setPassword('');
+  };
   const doReview = async () => {
     setBusy(true);
     setError(null);
     setOutcome(null);
+    clearConfirm();
     try {
       setPlan(await review());
     } catch (e) {
@@ -76,24 +83,46 @@ function WriteReview({
     if (!plan) return;
     setBusy(true);
     setError(null);
+    let sent = false;
     try {
       if (plan.step_up_required) await stepUp(password, csrf);
+      sent = true;
       setOutcome(await apply(plan.token));
       onWritten?.();
     } catch (e) {
-      fail(e);
+      // A refusal the server answered (4xx other than a lost outcome) means
+      // nothing ran. Anything else after the apply request left may have run.
+      const answered = e instanceof ApiError && e.status < 500 && e.code !== 'outcome_unknown';
+      if (sent && !answered && !(e instanceof ApiError && e.status === 401)) {
+        setUnknown(
+          e instanceof ApiError && e.code === 'outcome_unknown'
+            ? e.message
+            : 'The request to write was sent, but no answer came back, so the write may or may not have run.',
+        );
+        onWritten?.();
+      } else fail(e);
     } finally {
       // The token is single-use: any attempt needs a fresh review.
       setPlan(null);
-      setTyped('');
-      setPassword('');
+      clearConfirm();
       setBusy(false);
     }
   };
 
   return (
     <div className="storage-write">
-      {!plan && outcome?.outcome !== 'succeeded' && (
+      {unknown && (
+        <div role="alert" className="banner">
+          <p>
+            <strong>Uncertain.</strong> {unknown} The storage view has been refreshed: check the disk there
+            before you review anything again.
+          </p>
+          <button type="button" onClick={() => setUnknown(null)}>
+            I have checked the disk
+          </button>
+        </div>
+      )}
+      {!plan && !unknown && outcome?.outcome !== 'succeeded' && (
         <p>
           <button type="button" disabled={busy} onClick={() => void doReview()}>
             {reviewLabel}
@@ -138,7 +167,15 @@ function WriteReview({
           <button type="submit" disabled={busy || typed.trim() !== serial}>
             {runLabel}
           </button>{' '}
-          <button type="button" className="ghost" disabled={busy} onClick={() => setPlan(null)}>
+          <button
+            type="button"
+            className="ghost"
+            disabled={busy}
+            onClick={() => {
+              setPlan(null);
+              clearConfirm();
+            }}
+          >
             Cancel
           </button>
         </form>
@@ -169,6 +206,9 @@ function WriteReview({
   );
 }
 
+const NO_SERIAL =
+  'The disk reports no serial of its own, or one it shares with another disk, so there is nothing on its label to confirm against.';
+
 /** Write a GPT that passed the dry run to a whole disk. storage.partition. */
 export function PartitionWrite({
   disk,
@@ -179,10 +219,11 @@ export function PartitionWrite({
   parts: { start_bytes: number; size_bytes: number; filesystem: string }[];
 }) {
   const target = writeTarget(disk, disk);
-  if ('refused' in target) {
+  const serial = observedSerial(disk);
+  if ('refused' in target || !serial) {
     return (
       <p className="banner" role="status">
-        The partition table cannot be written from here. {target.refused}
+        The partition table cannot be written from here. {'refused' in target ? target.refused : NO_SERIAL}
       </p>
     );
   }
@@ -192,7 +233,7 @@ export function PartitionWrite({
       key={JSON.stringify(body)}
       reviewLabel="Review writing this partition table"
       runLabel="Write partition table"
-      serial={labelSerial(disk)}
+      serial={serial}
       review={() => planPartitionWrite(common.csrf, body)}
       apply={(token) => applyPartitionWrite(common.csrf, { ...body, token })}
       {...common}
@@ -214,6 +255,7 @@ export function Ext4Format({
   const disk = containingDisk(node, nodes, edges);
   const busy = looksFormattable(node, edges);
   const target = writeTarget(node, disk);
+  const serial = disk ? observedSerial(disk) : undefined;
   return (
     <div className="ext4-format">
       <h3 className="subhead">Format as ext4</h3>
@@ -222,6 +264,10 @@ export function Ext4Format({
       ) : 'refused' in target ? (
         <p className="banner" role="status">
           This cannot be formatted from here. {target.refused}
+        </p>
+      ) : !serial ? (
+        <p className="banner" role="status">
+          This cannot be formatted from here. {NO_SERIAL}
         </p>
       ) : (
         <>
@@ -234,7 +280,7 @@ export function Ext4Format({
             key={JSON.stringify(target)}
             reviewLabel="Review formatting as ext4"
             runLabel="Format as ext4"
-            serial={disk ? labelSerial(disk) : ''}
+            serial={serial}
             review={() => planExt4Format(common.csrf, target)}
             apply={(token) => applyExt4Format(common.csrf, { ...target, token })}
             {...common}
