@@ -13,6 +13,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"homelab-control/backend/internal/partplan"
@@ -123,7 +124,11 @@ func review(host Host, req Request) (plan, error) {
 		return plan{}, refuse(CodePolicy, "another disk ("+other+") reports the same "+string(dev.Kind)+" identity, so the write cannot be tied to one disk")
 	}
 	p.facts.Rdev, p.related, p.key = fact.Rdev, fact.Related, key
-	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent}
+	// The related devices (partitions, or the parent disk) are what the
+	// opener scan checks, so a change to them must change the digest.
+	related := slices.Clone(fact.Related)
+	slices.Sort(related)
+	fields := []string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fact.Extent, strings.Join(related, ",")}
 	if req.Kind == KindPartitionGPT {
 		sector, size, err := host.Geometry(fact.Rdev)
 		if err != nil {

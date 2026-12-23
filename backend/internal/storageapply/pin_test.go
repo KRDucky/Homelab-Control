@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const pinByID = "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"
@@ -243,34 +244,57 @@ func TestApplyRunsNothingWhenAnOpenFileCannotBeChecked(t *testing.T) {
 	}
 }
 
-// Codex review of #239, finding 4: a directory larger than the limit is
-// refused while it is read, not after it is held in memory and sorted.
-func TestReadDirBoundedRefusesPastTheLimit(t *testing.T) {
+// Codex review of #239, finding 4 (and second pass): the scan reads a
+// directory one batch at a time and stops at the first batch that passes the
+// limit, holding nothing more; it also stops once its deadline has passed.
+func TestEachEntryStopsAtTheFirstBatchPastTheLimit(t *testing.T) {
 	dir := t.TempDir()
-	for i := range 600 {
+	for i := range 1000 {
 		if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if got, err := readDirBounded(dir, 600); err != nil || len(got) != 600 {
-		t.Fatalf("at the limit: %d %v", len(got), err)
+	batches := 0
+	old := readDirBatch
+	t.Cleanup(func() { readDirBatch = old })
+	readDirBatch = func(f *os.File, n int) ([]fs.DirEntry, error) {
+		batches++
+		if n > 256 {
+			t.Errorf("batch of %d", n)
+		}
+		return old(f, n)
 	}
-	if _, err := readDirBounded(dir, 599); !errors.Is(err, errTooMany) {
-		t.Fatalf("past the limit: %v", err)
+	far := time.Now().Add(time.Minute)
+	seen := 0
+	err := eachEntry(dir, 100, far, func(string) (bool, error) { seen++; return false, nil })
+	if !errors.Is(err, errTooMany) || batches != 1 || seen != 100 {
+		t.Fatalf("limit: %v batches=%d seen=%d", err, batches, seen)
 	}
+	batches, seen = 0, 0
+	if err := eachEntry(dir, 1000, far, func(string) (bool, error) { seen++; return false, nil }); err != nil || seen != 1000 || batches > 5 {
+		t.Fatalf("at the limit: %v batches=%d seen=%d", err, batches, seen)
+	}
+	if err := eachEntry(dir, 1000, time.Now().Add(-time.Second), func(string) (bool, error) { return false, nil }); !errors.Is(err, errTooSlow) {
+		t.Fatalf("deadline: %v", err)
+	}
+
 	f := newPinFixture(t)
 	fdDir := filepath.Join(f.root, "proc/4700/fd")
 	f.process(t, "4700", "many", "8:32")
-	for i := range maxScanFDs {
-		if i > 300 {
-			break
-		}
+	for i := range 300 {
 		_ = os.WriteFile(filepath.Join(fdDir, strconv.Itoa(10+i)), nil, 0o600)
 	}
-	old := maxScanFDs
+	oldFDs := maxScanFDs
 	maxScanFDs = 100
-	t.Cleanup(func() { maxScanFDs = old })
+	t.Cleanup(func() { maxScanFDs = oldFDs })
 	if _, err := f.pin(); RefusalCode(err) != CodeUnavailable || !strings.Contains(err.Error(), "too many open files") {
 		t.Fatalf("over the fd limit: %v", err)
+	}
+	maxScanFDs = oldFDs
+	oldTimeout := scanTimeout
+	scanTimeout = -time.Second
+	t.Cleanup(func() { scanTimeout = oldTimeout })
+	if _, err := f.pin(); RefusalCode(err) != CodeUnavailable || !strings.Contains(err.Error(), "took too long") {
+		t.Fatalf("past the deadline: %v", err)
 	}
 }
