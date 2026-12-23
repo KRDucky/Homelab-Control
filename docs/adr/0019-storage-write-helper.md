@@ -418,3 +418,34 @@ data disks with one SSD as a cache.
   the reviewed RAID type and size. For every volume each RAID image must lie on a reviewed data disk of
   its own, with one image per data disk. The names and the `devices` format were taken from the Debian
   and Ubuntu VM evidence of the S3 runs.
+
+### Independent review of the LVM kind, round 2 (Codex, 2026-12-23)
+
+- **The SSD is checked again before it is written.** It waits untouched while the data side is built, so
+  just before its `pvcreate` it is pinned again (exclusive probe and open-file scan) and reviewed again as
+  at the start: same device number, identity and size, no partitions, holders or mounts, still blank. A
+  change stops the run as `uncertain`, with the SSD untouched.
+- **Blank means blank to udev too.** After the helper's own read of the first 1 MiB (now also F2FS,
+  ReiserFS, JFS and bcache), the disk's udev probe record must exist and name no filesystem type
+  (`ID_FS_TYPE`) or partition table (`ID_PART_TABLE_TYPE`); blkid knows far more formats than a fixed
+  list. A disk with no udev record is not taken as blank.
+- **Read back accounts for every LV.** `lvs -a` must list exactly the LVs the plan creates, each once: the
+  RAID LV built from `<raid>_rimage_0(0)…_rimage_<n-1>(0)` in order, each image linear with
+  `size / data stripes` bytes and on one reviewed data disk of its own together with its `_rmeta_` LV,
+  and for a cache the cache LV over the RAID LV with its cache volume on the SSD. The fixtures follow the
+  real `lvs -a` output recorded on the Ubuntu VM.
+- **lvmconfig.** Only `use_devicesfile=1` or `use_devicesfile=0` is accepted; any other answer stops the
+  run as `uncertain`, so it never turns the devices-file checks off.
+- **Deadlines nest.** `LVMBudget` counts the open-file check of every disk (and the SSD's second); the
+  broker op waits 27 minutes, the broker client 28, and every storage write handler (format, partition,
+  mount, unmount, LVM) extends its HTTP write deadline past the client's, so a long write's outcome is not
+  cut off by the server's 120 s write timeout. The unit's `TimeoutStartSec` is 30 minutes. A guard test
+  checks the chain.
+- **Guard.** The unit must carry every directive LVM needs (device rules, run-time paths, the module load,
+  `LimitMEMLOCK`), not only no others.
+- **Not changed: the check-to-open gap of the LVM operands.** LVM opens each disk by its by-id path. The
+  helper checks before every command that each path still leads to the device it holds open, but a link
+  can still change between that check and LVM's own open. This is the residual this ADR already accepts
+  (section 4) and the open council item on exclusive access; binding the operands to the pinned device
+  (for example `/dev/block/<maj>:<min>`) needs evidence from real LVM on a disposable VM before it can
+  replace the by-id operands, and is referred to the council.

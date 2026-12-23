@@ -29,10 +29,10 @@ var (
 
 // LVMBudget is the longest apply: seven write commands (two of them
 // lvcreate/lvconvert), five reads (lvmconfig, pvs for the data disks and
-// for the cache, pvs as the host finds them, lvs), and a devices-file entry
-// per disk.
+// for the cache, pvs as the host finds them, lvs), a devices-file entry per
+// disk, and the open-file check of each disk plus the SSD's second check.
 func LVMBudget() time.Duration {
-	return 5*LVMStepTimeout + 2*LVMCreateTimeout + (5+MaxLVMDisks+1)*LVMReadTimeout
+	return 5*LVMStepTimeout + 2*LVMCreateTimeout + (5+MaxLVMDisks+1)*LVMReadTimeout + (MaxLVMDisks+2)*PinBudget()
 }
 
 type lvmDisk struct {
@@ -309,6 +309,26 @@ func samePVPath(name, rdev string) bool {
 	return err == nil && ok && r == rdev
 }
 
+// dataStripes is how many images of a RAID LV carry distinct data: each
+// image holds size/dataStripes bytes.
+func dataStripes(profile string, n int) uint64 {
+	switch profile {
+	case "raid5":
+		return uint64(n - 1)
+	case "raid6":
+		return uint64(n - 2)
+	case "raid10":
+		return uint64(n / 2)
+	}
+	return 1
+}
+
+// checkLV reads the new group's LVs back (lvs -a) and accounts for every
+// one: the RAID LV built from exactly its images in order, each image and
+// its metadata LV on one reviewed data disk of its own with the image size
+// the geometry gives, and for a cache the cache LV over the RAID LV with
+// its cache volume on the SSD. A row listed twice, or an LV the plan did not
+// create, is refused as a contradictory report.
 func checkLV(host Host, l *lvmPlan) (string, error) {
 	exit, out, err := lvmRun(host, lvsArgv(l.all, l.vg), LVMReadTimeout)
 	if err != nil || exit != 0 {
@@ -318,20 +338,39 @@ func checkLV(host Host, l *lvmPlan) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	n := len(l.disks)
+	raid := l.lv
+	if l.cache != nil {
+		// A cached volume is a cache LV over the RAID LV, renamed <lv>_corig,
+		// with the SSD volume renamed <lv>_ssd_cvol.
+		raid = l.lv + "_corig"
+	}
+	expected := map[string]bool{l.lv: true, raid: true}
+	if l.cache != nil {
+		expected[l.lv+"_ssd_cvol"] = true
+	}
+	images := make([]string, n)
+	for i := range n {
+		images[i] = raid + "_rimage_" + strconv.Itoa(i)
+		expected[images[i]], expected[raid+"_rmeta_"+strconv.Itoa(i)] = true, true
+	}
 	byName := map[string]lvRow{}
 	for _, r := range rows {
-		byName[strings.Trim(r.Name, "[]")] = r // lvs -a brackets hidden LVs
+		name := strings.Trim(r.Name, "[]") // lvs -a brackets hidden LVs
+		if _, dup := byName[name]; dup {
+			return "", fmt.Errorf("lvs listed %s twice", name)
+		}
+		if !expected[name] {
+			return "", fmt.Errorf("%s holds %s, which was not created here", l.vg, name)
+		}
+		byName[name] = r
 	}
 	want := strconv.FormatUint(l.extents*LVMExtent, 10)
 	top, ok := byName[l.lv]
 	if !ok {
 		return "", fmt.Errorf("%s was not found in %s", l.lv, l.vg)
 	}
-	raid := l.lv
 	if l.cache != nil {
-		// A cached volume is a cache LV over the RAID LV, renamed <lv>_corig,
-		// with the SSD volume renamed <lv>_ssd_cvol.
-		raid = l.lv + "_corig"
 		cvol, ok := byName[l.lv+"_ssd_cvol"]
 		switch {
 		case top.Segtype != "cache":
@@ -347,6 +386,10 @@ func checkLV(host Host, l *lvmPlan) (string, error) {
 		}
 	}
 	r, ok := byName[raid]
+	parts := make([]string, n)
+	for i, img := range images {
+		parts[i] = img + "(0)"
+	}
 	switch {
 	case !ok:
 		return "", fmt.Errorf("the RAID volume %s was not found in %s", raid, l.vg)
@@ -354,17 +397,24 @@ func checkLV(host Host, l *lvmPlan) (string, error) {
 		return "", fmt.Errorf("%s is %s, not %s", raid, r.Segtype, l.profile)
 	case r.Size != want:
 		return "", fmt.Errorf("%s is %s bytes, not %s", raid, r.Size, want)
+	case r.Devices != strings.Join(parts, ","):
+		return "", fmt.Errorf("%s is not built from its %d images (%s)", raid, n, r.Devices)
 	}
-	// One image per reviewed data disk, each on its own disk.
+	// Each image and its metadata on one reviewed data disk of its own.
+	imgSize := strconv.FormatUint(l.extents*LVMExtent/dataStripes(l.profile, n), 10)
 	used := map[string]bool{}
-	for i := 0; ; i++ {
-		img, ok := byName[raid+"_rimage_"+strconv.Itoa(i)]
-		if !ok {
-			break
+	for i, name := range images {
+		img, ok := byName[name]
+		meta, mok := byName[raid+"_rmeta_"+strconv.Itoa(i)]
+		switch {
+		case !ok || !mok:
+			return "", fmt.Errorf("image %d of %s or its metadata is missing", i, raid)
+		case img.Segtype != "linear" || img.Size != imgSize:
+			return "", fmt.Errorf("image %d of %s is %s of %s bytes, not linear of %s", i, raid, img.Segtype, img.Size, imgSize)
 		}
 		found := false
 		for _, d := range l.disks {
-			if !used[d.rdev] && onDisk(img.Devices, d.rdev) {
+			if !used[d.rdev] && onDisk(img.Devices, d.rdev) && onDisk(meta.Devices, d.rdev) {
 				used[d.rdev], found = true, true
 				break
 			}
@@ -372,9 +422,6 @@ func checkLV(host Host, l *lvmPlan) (string, error) {
 		if !found {
 			return "", fmt.Errorf("image %d of %s is not on a reviewed data disk of its own (%s)", i, raid, img.Devices)
 		}
-	}
-	if len(used) != len(l.disks) {
-		return "", fmt.Errorf("%s has %d images on the reviewed disks, not %d", raid, len(used), len(l.disks))
 	}
 	return top.UUID, nil
 }
@@ -500,6 +547,21 @@ func applyLVM(ctx context.Context, host Host, req Request, p plan) Result {
 		return stop(err)
 	}
 	if l.cache != nil {
+		// The SSD has waited, untouched, through the data side. Before the
+		// first command that writes to it, it is checked again as at review:
+		// no other opener, the same identity and size, and still blank.
+		f, err := host.Pin(l.cache.byID, l.cache.rdev, l.cache.related)
+		if err != nil {
+			return stop(fmt.Errorf("the SSD %s is no longer free to use (%v), so it was not touched", l.cache.byID, err))
+		}
+		pins = append(pins, f)
+		if again, _, err := vetLVMDisk(host, req.Kind, *req.LVM.Cache); err != nil || again.rdev != l.cache.rdev || again.pe != l.cache.pe || again.key != l.cache.key {
+			why := "it is no longer the reviewed disk"
+			if err != nil {
+				why = err.Error()
+			}
+			return stop(fmt.Errorf("the SSD %s changed since the review (%s), so it was not touched", l.cache.byID, why))
+		}
 		for i := 3; i < 5; i++ {
 			if err := run(steps[i], timeouts[i]); err != nil {
 				return stop(err)
@@ -552,7 +614,15 @@ func usesDevicesFile(host Host) (bool, error) {
 	if err != nil || exit != 0 {
 		return false, errors.New("lvm lvmconfig could not report whether a devices file is used; no logical volume was created")
 	}
-	return strings.TrimSpace(string(out)) == "use_devicesfile=1", nil
+	// lvmconfig prints the one setting as name=value. Anything but the two
+	// known answers is indeterminate, never taken as "no devices file".
+	switch strings.TrimSpace(string(out)) {
+	case "use_devicesfile=1":
+		return true, nil
+	case "use_devicesfile=0":
+		return false, nil
+	}
+	return false, errors.New("lvm lvmconfig gave an answer about the devices file that is neither 0 nor 1; no logical volume was created")
 }
 
 // stillOurs checks after the write that the disk is the reviewed one: the

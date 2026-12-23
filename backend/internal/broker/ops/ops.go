@@ -501,7 +501,7 @@ func Registry() map[string]Op {
 			Description: "Review creating an LVM RAID volume group (raid1, raid5, raid6, raid10) on blank whole by-id disks, optionally with one SSD cache, through hc-storage-apply. Nothing is written",
 			Handle:      lvmCreatePlan, AuditArgs: lvmCreateAuditArgs,
 			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:lvm:<vg>"}},
-		{Name: "storage.lvm.create.apply", Scope: "storage.lvm", Privilege: PrivNone, Timeout: 19 * time.Minute, Admission: AdmissionControlApply,
+		{Name: "storage.lvm.create.apply", Scope: "storage.lvm", Privilege: PrivNone, Timeout: 27 * time.Minute, Admission: AdmissionControlApply,
 			Description: "Run the reviewed LVM create (pvcreate, vgcreate, lvcreate, optional cache) through hc-storage-apply. Requires the plan token and password re-entry; reads the volume group and the volume back; stops at the first failure",
 			Handle:      lvmCreateApply, AuditArgs: lvmCreateAuditArgs,
 			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:lvm:<vg>"}},

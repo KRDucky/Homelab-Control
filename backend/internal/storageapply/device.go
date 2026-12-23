@@ -110,7 +110,7 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 	if err != nil {
 		return DeviceFact{}, err
 	}
-	sig, err := d.signature("/dev/" + name)
+	sig, err := d.signature("/dev/"+name, rdev)
 	if err != nil {
 		return DeviceFact{}, err
 	}

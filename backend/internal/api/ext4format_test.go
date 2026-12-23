@@ -6,8 +6,10 @@ package api
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"homelab-control/backend/internal/auth"
 	"homelab-control/backend/internal/broker/proto"
@@ -64,5 +66,26 @@ func TestExt4FormatApplyMapsStepUp(t *testing.T) {
 	rr := h.post("/api/v1/ext4/format/apply", body)
 	if rr.Code != http.StatusForbidden || !strings.Contains(rr.Body.String(), "step_up_required") {
 		t.Fatalf("step-up: %d %s", rr.Code, rr.Body)
+	}
+}
+
+// deadlineRecorder records the write deadline a handler sets.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+}
+
+func (d *deadlineRecorder) SetWriteDeadline(t time.Time) error { d.deadline = t; return nil }
+
+// Codex review of #241 round 2, finding 4: a storage write's HTTP deadline
+// outlasts the broker client's own.
+func TestBrokerWriteDeadlineOutlastsTheClient(t *testing.T) {
+	for _, op := range []string{"ext4.format.apply", "storage.partition.apply", "storage.mount.apply", "storage.lvm.create.apply"} {
+		w := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		start := time.Now()
+		brokerWriteDeadline(w, op)
+		if got := w.deadline.Sub(start); got <= brokerclient.DefaultDeadline(op) || got <= 120*time.Second {
+			t.Errorf("%s: write deadline %v, client %v", op, got, brokerclient.DefaultDeadline(op))
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 )
 
 // A storage stack member has no mount and, while its pool, volume group or
@@ -101,9 +102,12 @@ func memberLabel(r io.ReaderAt, size int64) (string, error) {
 	return "", nil
 }
 
-// signature opens one /dev node read-only and names a filesystem, header or
-// partition table on it (fsSignature).
-func (d Disks) signature(node string) (string, error) {
+// signature names what a disk carries: first from its own first 1 MiB
+// (fsSignature), then from udev's probe record (/run/udev/data/b<rdev>),
+// where blkid has named every filesystem, RAID member and partition table
+// it knows. A disk udev has no record of is not taken as blank (independent
+// review, #241 round 2).
+func (d Disks) signature(node, rdev string) (string, error) {
 	f, err := os.OpenFile(d.path(node), os.O_RDONLY, 0)
 	if err != nil {
 		return "", unreadable("signatures")
@@ -117,11 +121,43 @@ func (d Disks) signature(node string) (string, error) {
 	if err != nil {
 		return "", unreadable("signatures")
 	}
-	return sig, nil
+	if sig != "" {
+		return sig, nil
+	}
+	text, err := readText(d.path("/run/udev/data/b"+rdev), 1<<16)
+	if errors.Is(err, os.ErrNotExist) {
+		return "content udev has not probed (no udev record)", nil
+	}
+	if err != nil {
+		return "", unreadable("udev record")
+	}
+	for _, line := range strings.Split(text, "\n") {
+		for _, key := range []string{"E:ID_FS_TYPE=", "E:ID_PART_TABLE_TYPE="} {
+			if v, ok := strings.CutPrefix(line, key); ok && strings.TrimSpace(v) != "" {
+				return "a " + safeLabel(strings.TrimSpace(v)) + " signature (found by udev)", nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// safeLabel keeps a udev value to letters, digits, '_' and '-' (at most 32).
+func safeLabel(v string) string {
+	var b strings.Builder
+	for _, r := range v {
+		if b.Len() >= 32 {
+			break
+		}
+		if r == '_' || r == '-' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // fsSignature looks in the first 1 MiB for the magic of the filesystems and
-// headers a disk commonly carries: ext2/3/4, XFS, Btrfs, LUKS, Linux swap,
+// headers a disk commonly carries: F2FS, ext2/3/4, XFS, Btrfs, LUKS, Linux
+// swap, ReiserFS, JFS, bcache,
 // ISO 9660, a GPT, and an MBR or boot sector (also FAT and NTFS). Any read
 // error is returned: an unread disk is not blank. Offsets beyond the device
 // are skipped.
@@ -138,6 +174,8 @@ func fsSignature(r io.ReaderAt, size int64) (string, error) {
 		return off+len(magic) <= len(b) && string(b[off:off+len(magic)]) == magic
 	}
 	switch {
+	case at(0x400, "\x10\x20\xf5\xf2"):
+		return "an F2FS filesystem", nil
 	case at(0x438, "\x53\xef"):
 		return "an ext2/3/4 filesystem", nil
 	case at(0, "XFSB"):
@@ -148,6 +186,12 @@ func fsSignature(r io.ReaderAt, size int64) (string, error) {
 		return "a LUKS header", nil
 	case at(4096-10, "SWAPSPACE2"), at(4096-10, "SWAP-SPACE"):
 		return "a swap area", nil
+	case at(0x10034, "ReIsEr"):
+		return "a ReiserFS filesystem", nil
+	case at(0x8000, "JFS1"):
+		return "a JFS filesystem", nil
+	case at(0x1018, "\xc6\x85\x73\xf6\x4e\x1a\x45\xca\x82\x65\xf5\x7f\x48\xba\x6d\x81"):
+		return "a bcache superblock", nil
 	case at(0x8001, "CD001"):
 		return "an ISO 9660 filesystem", nil
 	case at(512, "EFI PART"):
