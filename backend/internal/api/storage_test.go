@@ -35,7 +35,7 @@ func TestStorageRequiresOwnScopeBeforeCollection(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("collected storage before authorization")
 	}
-	if strings.Contains(auth.DefaultScopes, auth.ScopeStorageRead) || !auth.KnownScopes[auth.ScopeStorageRead] {
+	if !auth.KnownScopes[auth.ScopeStorageRead] {
 		t.Fatal("invalid storage scope policy")
 	}
 }

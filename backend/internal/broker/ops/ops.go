@@ -26,6 +26,7 @@ import (
 	"homelab-control/backend/internal/mergerfsapply"
 	"homelab-control/backend/internal/netinfo"
 	"homelab-control/backend/internal/replaceexec"
+	"homelab-control/backend/internal/storageapply"
 	"homelab-control/backend/internal/storagetools"
 	"io"
 	"os"
@@ -71,6 +72,11 @@ type Env struct {
 	Units UnitController
 	// Enablement overrides the unit-file controller (tests); nil = systemctl.
 	Enablement EnablementController
+	// EtcDir is where auth.verify reads passwd and group ("" = /etc; tests).
+	EtcDir string
+	// Chkpwd overrides the unix_chkpwd root templates in tests (password is
+	// nil for the expiry check). Production leaves it nil.
+	Chkpwd func(ctx context.Context, t runner.RootTemplate, password []byte, user string) (exitCode int, err error)
 	// RootExec is the root-exec handle. The server sets it in the per-call copy of
 	// Env ONLY for ops whose Privilege is PrivRootExec; it is nil otherwise.
 	RootExec *runner.Root
@@ -121,25 +127,8 @@ type Env struct {
 	// HostSettings overrides the hostnamectl/timedatectl controller (tests);
 	// nil = hostnamectl and timedatectl.
 	HostSettings HostSettingsController
-	// Ext4Format overrides ext4 format device inspection (tests). Nil reads
-	// the host. It never formats.
-	Ext4Format Ext4FormatView
-	// Ext4Mkfs overrides the mkfs.ext4 child (tests). Nil runs RootMkfsExt4
-	// through RootExec. The argv is the closed template's argv.
-	Ext4Mkfs func(ctx context.Context, argv []string) (runner.Result, error)
-	// Ext4Tooling overrides the mkfs.ext4 presence probe (tests).
-	Ext4Tooling *ext4ToolFact
-	// PartDisk overrides partition device inspection (tests). Nil reads the host.
-	PartDisk Ext4FormatView
-	// PartGeometry overrides the sysfs logical block size and disk size (tests).
-	PartGeometry func(rdev string) (sector, diskBytes uint64, err error)
-	// PartSfdisk overrides the sfdisk child (tests). Nil runs RootSfdiskGPT.
-	PartSfdisk func(ctx context.Context, argv []string, stdin []byte) (runner.Result, error)
-	// PartTooling overrides the sfdisk presence probe (tests).
-	PartTooling *partToolFact
-	// PartReadback overrides the sfdisk --json read-back child (tests). Nil
-	// runs RootSfdiskJSON.
-	PartReadback func(ctx context.Context, argv []string) (runner.Result, error)
+	// StorageApply overrides the hc-storage-apply socket helper in tests.
+	StorageApply func(ctx context.Context, req storageapply.Request) (storageapply.Result, error)
 }
 
 // WriteSpec documents a write op for review and the registry snapshot test
@@ -162,8 +151,15 @@ type Op struct {
 	// AuditArgs, for ops that take arguments, summarises validated arguments
 	// for the broker audit record ("" if they do not validate). Never secrets.
 	AuditArgs func(args json.RawMessage) string
+	// AuditResult, when set, summarises a successful result for the broker
+	// audit record (for auth.verify: accepted or the refusal class). Never
+	// secrets.
+	AuditResult func(res any) string
 	// Write is set for write ops only.
 	Write *WriteSpec
+	// RootTemplates declares the root templates of a root-exec op that is
+	// not a write (auth.verify); write ops declare them in Write.Templates.
+	RootTemplates []runner.RootTemplate
 	// Admission selects the broker's admission-control bucket. Every op has a
 	// known non-empty class (see the constants below); the registry test pins
 	// the exact set and the server refuses an unclassified op.
@@ -192,11 +188,20 @@ const (
 	// AdmissionInfo covers broker.info (a tiny dedicated slot so it stays
 	// available under read-class saturation).
 	AdmissionInfo AdmissionClass = "info"
+	// AdmissionAuth covers auth.verify (login and sudo-password step-up), so
+	// sign-in never waits behind reads or applies.
+	AdmissionAuth AdmissionClass = "auth"
 )
 
 // Registry returns the compiled-in operation table.
 func Registry() map[string]Op {
 	ops := []Op{
+		// ADR 0018: system-account password check for login and step-up. No
+		// scope: it runs before there is a session. Root-exec for unix_chkpwd.
+		{Name: "auth.verify", Scope: "", Privilege: PrivRootExec, Timeout: 10 * time.Second, Admission: AdmissionAuth,
+			Description: "Check a system administrator account's password with unix_chkpwd (login and sudo-password step-up)",
+			Handle:      authVerify, AuditArgs: authVerifyAuditArgs, AuditResult: authVerifyAuditResult,
+			RootTemplates: []runner.RootTemplate{runner.RootUnixChkpwdVerify, runner.RootUnixChkpwdExpiry}},
 		{Name: "broker.info", Scope: "", Privilege: PrivNone, Timeout: time.Second, Admission: AdmissionInfo,
 			Description: "Broker version and the list of registered operations", Handle: brokerInfo},
 		{Name: "hardware.dmi.identity", Scope: "hardware.read", Privilege: PrivRootRead, Timeout: 2 * time.Second, Admission: AdmissionSystemRead,
@@ -451,31 +456,26 @@ func Registry() map[string]Op {
 			Description: "Change owner, group and mode of the reviewed selections through hc-files-perms after password re-entry; reports changed, skipped and failed counts (no rollback)",
 			Handle:      filesPermsApply, AuditArgs: filesPermsAuditArgs,
 			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDisruptive}, LockDomain: filesPermsLock}},
-		// ext4 format (owner 2026-11-23): the closed mkfs.ext4 template is
-		// this pair's apply, and only this pair's apply. Quiet, one by-id
-		// target, no -F. ext4.read does not grant it. The main broker unit
-		// stays PrivateDevices=yes; a broker that cannot see the device
-		// refuses before exec.
-		{Name: "ext4.format.plan", Scope: "ext4.format", Privilege: PrivRootRead, Timeout: 15 * time.Second, Admission: AdmissionControlPlan,
-			Description: "Review a quiet ext4 format of one by-id disk: persist identity, block device, unmounted, no holders, destructive risk and a single-use plan token. Nothing is formatted",
+		// ext4 format (owner 2026-11-23) and GPT partition writes run in
+		// hc-storage-apply (ADR 0019). The broker holds no device access; the
+		// helper re-reads the disk and runs only its closed grammar.
+		// ext4.read does not grant format.
+		{Name: "ext4.format.plan", Scope: "ext4.format", Privilege: PrivNone, Timeout: 30 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review a quiet ext4 format of one by-id disk through hc-storage-apply: persist identity, block device, unmounted, no holders, destructive risk and a single-use plan token. Nothing is formatted",
 			Handle:      ext4FormatPlan, AuditArgs: ext4FormatAuditArgs,
-			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "ext4-format:<identity>+ext4-format-dev:<rdev>"}},
-		{Name: "ext4.format.apply", Scope: "ext4.format", Privilege: PrivRootExec, Timeout: 9 * time.Minute, Admission: AdmissionControlApply,
-			Description: "Format one reviewed by-id disk with mkfs.ext4 -q. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec. No -F",
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
+		{Name: "ext4.format.apply", Scope: "ext4.format", Privilege: PrivNone, Timeout: 10 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Format one reviewed by-id disk with mkfs.ext4 -q through hc-storage-apply. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec. No -F",
 			Handle:      ext4FormatApply, AuditArgs: ext4FormatAuditArgs,
-			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "ext4-format:<identity>+ext4-format-dev:<rdev>",
-				Templates: []runner.RootTemplate{runner.RootMkfsExt4}}},
-		// GPT partition write. The script is generated, not caller argv.
-		// The device-number lock is shared with ext4 format.
-		{Name: "storage.partition.plan", Scope: "storage.partition", Privilege: PrivRootRead, Timeout: 15 * time.Second, Admission: AdmissionControlPlan,
-			Description: "Review a GPT partition of one whole by-id disk. Nothing is partitioned or formatted",
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
+		{Name: "storage.partition.plan", Scope: "storage.partition", Privilege: PrivNone, Timeout: 30 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review a GPT partition of one whole by-id disk through hc-storage-apply. Nothing is partitioned or formatted",
 			Handle:      partApplyPlan, AuditArgs: partApplyAuditArgs,
-			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-partition:<identity>+ext4-format-dev:<rdev>"}},
-		{Name: "storage.partition.apply", Scope: "storage.partition", Privilege: PrivRootExec, Timeout: 3 * time.Minute, Admission: AdmissionControlApply,
-			Description: "Write one reviewed GPT layout with sfdisk. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec. No format",
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
+		{Name: "storage.partition.apply", Scope: "storage.partition", Privilege: PrivNone, Timeout: 5 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Write one reviewed GPT layout with sfdisk through hc-storage-apply. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec; reads the table back. No format",
 			Handle:      partApplyApply, AuditArgs: partApplyAuditArgs,
-			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-partition:<identity>+ext4-format-dev:<rdev>",
-				Templates: []runner.RootTemplate{runner.RootSfdiskGPT}}},
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
 	}
 	m := make(map[string]Op, len(ops))
 	for _, o := range ops {

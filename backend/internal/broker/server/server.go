@@ -60,6 +60,7 @@ func New(env *ops.Env, al *audit.Logger, allowed ...uint32) *Server {
 			ops.AdmissionPackages:     1,
 			ops.AdmissionProbe:        1,
 			ops.AdmissionInfo:         1,
+			ops.AdmissionAuth:         2,
 		},
 	}
 	s.sem = make(chan struct{}, s.MaxInFlight)
@@ -230,6 +231,11 @@ func (s *Server) handle(ctx context.Context, c *net.UnixConn) {
 	callEnv.RootExec = nil
 	if op.Privilege == types.PrivRootExec {
 		callEnv.RootExec = s.RootExec
+		if len(op.RootTemplates) > 0 {
+			// A non-write root op (auth.verify, reachable before sign-in)
+			// gets a handle for its declared templates only.
+			callEnv.RootExec = s.RootExec.Restrict(op.RootTemplates...)
+		}
 	}
 	res, err := s.run(octx, op, &callEnv, req.Args)
 	dur := time.Since(start).Round(time.Millisecond)
@@ -254,6 +260,11 @@ func (s *Server) handle(ctx context.Context, c *net.UnixConn) {
 	}
 	ev.Outcome = "ok"
 	ev.Detail = fmt.Sprintf("%s%s %s", req.Op, argSummary, dur)
+	if op.AuditResult != nil {
+		if r := op.AuditResult(res); r != "" {
+			ev.Detail += " " + r
+		}
+	}
 	// Fail closed: a result is only released once its audit record is durable.
 	if err := s.log(ev); err != nil {
 		if op.Privilege == types.PrivRootExec {

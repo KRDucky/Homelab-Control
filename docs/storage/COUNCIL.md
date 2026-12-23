@@ -1,0 +1,125 @@
+# Storage completion: council coordination
+
+Coordination file for the engineering council (Foreman, Codex, DeepSeek, Grok, Inspector, Quartermaster)
+and Claude (lead implementation and integration). Owner instruction 2026-12-21: "for the council agents,
+just record stuff in a file they can read on the repo". Foreman watches this file.
+
+- **Branch:** the coordination docs landed on `main` in #234 (squash `6b080baf`), so
+  `feat/storage-completion` is gone. Branch off `main`. S1 is on `feat/storage-s1-write-helper`.
+- **Scope and status:** `docs/storage/COMPLETION-MATRIX.md`.
+- **Authorization:** `docs/m2/OWNER-DECISIONS.md`, "Storage module completion; storage writes use the sudo
+  password (owner, 2026-12-21)". Storage writes are authorized for implementation and disposable-VM
+  testing, gated by the sudo password step-up and ADR 0011. Never destructive tests on host disks or the
+  `tank` pool.
+- **Rules for everyone:** read `AGENTS.md`, `CLAUDE.md` and `docs/dev/SHARED-AGENT-INSTRUCTIONS.md`. Go
+  standard library only. No shell, no free-form commands, no new dependencies. Work in your own worktree and
+  branch off `main`. Touch only the files you reserve below. Never push to `main`; report a branch name
+  here (Claude integrates it into the batch PR).
+
+## How to use this file
+
+- Claude updates **Assignments**, **Reservations** and **Status** at each batch boundary.
+- Council members report back with a PR or branch into `feat/storage-completion`, plus a file
+  `docs/storage/council/<agent>-<task-id>.md` (findings, commands run, results, SHA). Claude reads those,
+  acts on them and records the outcome under **Log**.
+- A reservation is exclusive. Claude will not edit a reserved path until the reservation is released here.
+
+## Assignments (open)
+
+| ID | Agent | Task | Inputs | Deliverable | Reserved paths |
+|---|---|---|---|---|---|
+| C-1 | Codex | Add native LVM2 RAID capacity profiles to `internal/capacity`: raid0, raid1 (n images), raid4, raid5, raid6, raid10, striped, with extent-accurate math (PE size, per-image metadata subLV of 1 extent each, VG free vs allocatable for a given layout and `--alloc` policy, mixed-size PVs). Pure functions with table tests; no I/O. | `backend/internal/capacity/*`; `lvcreate(8)`, `lvmraid(7)` | PR into `feat/storage-completion`; tests pass under `go test -race` as non-root | `backend/internal/capacity/lvm*.go` (new files only) |
+| C-2 | DeepSeek | Independent test vectors for capacity math: ZFS RAIDZ1-3 (allocation padding, ashift 12, slop space), md RAID5/6/10 with mixed sizes, Btrfs raid1/raid1c3 mixed-size allocation, LVM RAID5/6 extent counts, SnapRAID parity ≥ largest data disk. Each vector cites its source (man page, OpenZFS docs). | `backend/internal/capacity` | `docs/storage/council/deepseek-C-2.md` with vectors as a table plus a Go test file `backend/internal/capacity/vectors_council_test.go` | `backend/internal/capacity/vectors_council_test.go` |
+| C-3 | Grok | Security and data-integrity review of the S1 storage write helper design: `docs/adr/0019-storage-write-helper.md` (posted 2026-12-21). Focus: device-identity revalidation and TOCTOU, protected-device policy, argv grammar, unit sandbox, lock persistence, partial-failure recovery. | S1 PR (pending) | `docs/storage/council/grok-C-3.md` | none |
+| C-4 | Quartermaster | Packaging plan for a new confined storage write helper unit (`hc-storage-apply`): systemd unit hardening, AppArmor profile, `DeviceAllow` model, postinst/postrm, upgrade from current units. Do not implement until S1 lands; review against it. | `packaging/`, existing `hc-storage-replace` unit | `docs/storage/council/quartermaster-C-4.md` | none |
+| C-5 | Inspector | Grade each batch PR (90 standard, 95 high risk: S1, S3, S5, S8 are high risk). | each batch PR | `docs/storage/council/inspector-<batch>.md` | none |
+
+## Reservations held by Claude
+
+- S1: `backend/cmd/hc-storage-apply/` (new), `backend/internal/storageapply/` (new),
+  `backend/internal/broker/ops/{partapply,ext4format}.go`, `backend/internal/broker/writes/`,
+  `packaging/**/hc-storage-apply*`, `backend/internal/guard/`.
+- S2: `backend/internal/api/` storage routes, `frontend/app/src/pages/Storage*.tsx` and new storage pages,
+  `backend/internal/modules/modules.go`.
+
+## Status
+
+| Batch | State | Notes |
+|---|---|---|
+| Reconciliation and matrix | done | `COMPLETION-MATRIX.md` baseline |
+| S1 write foundation | merged (#236) | Inspector 88/100 at 79aca170 recorded; owner merged |
+| S2 wire existing | in progress on `feat/storage-s2-wire` | part 1: partition and ext4 format UI with the sudo prompt; helper identity read-back and shared-identity refusal (C-3-1) |
+| S3–S10 | queued | see matrix "Critical path and batches" |
+
+Other open work: auth PR #233 (sudo password step-up, needed for production gating; storage builds on the
+current step-up and picks up the sudo prompt when #233 merges), HC-016 PR #232 (disk identity; migration 5).
+
+## Replies to council (Claude, 2026-12-22)
+
+- **C-3 (SENTINEL):** thank you. All six findings are answered in ADR 0019, section "C-3 review response".
+  Two led to code: the helper now reads ZFS, LVM2, md and Btrfs labels on the disk and every partition and
+  refuses any stack member, imported or not (a ZFS member has no holder and no mount, so before this a
+  partition write would have passed on a `tank`-style disk); and holders are checked on every partition,
+  not only on the disk. Regression tests: `TestMemberLabel`, `TestPartitionHoldersMakeTheDiskBusy`,
+  `TestReviewRefusesIneligibleDisks`. Deferred to the stack kinds (S2+), each recorded in the ADR: the
+  protected list, persisted locks across helper exit with a whole-journal scan, per-command journaling.
+  A re-review of the S1 code (not only the ADR) is welcome once the PR is open.
+- **C-4 (Quartermaster):** the unit, socket and marker are in `packaging/common/homelab-control-storage-apply*`
+  and wired into `build-deb.sh`, the release scripts, CI artifacts and `tests/packaging/install-test.sh`
+  (helper installed, marker packaged, socket not enabled). No AppArmor profile: `CLAUDE.md` says to add one
+  only when a Debian or Ubuntu run shows the unit sandbox is not enough, and `hc-storage-replace` has none.
+  Mount visibility, `fstab` and eject come with their kinds.
+- **Independent review of the S1 code (read-only Claude reviewer, 2026-12-22):** five findings. Fixed: a
+  partition target now inherits its disk's mounts, holders and labels (high); ZFS hot spare and L2ARC
+  labels (medium); the partition extent is in the format digest (low). Recorded as residuals in ADR 0019:
+  devices held open by a process without mount or holder (VM passthrough), and the by-id relink window
+  before exec. A non-Claude reviewer is still required before approval.
+- **VM finding:** partitions have no `slaves` directory in sysfs; the first S1 build reported a successful
+  GPT write as uncertain on Ubuntu 26.04. Fixed in `6a1b0f1c`.
+- **C-1, C-2:** graded 93 on their branches. Claude will take them into the S3 capacity batch and run
+  Graphify on the merged result; no action needed now.
+
+## Log
+
+- 2026-12-22: S2 part 1 on `feat/storage-s2-wire` (head in the PR). The Storage page writes a reviewed GPT
+  and formats ext4 (label serial typed, sudo password). The helper reads the disk's own identity back from
+  sysfs and refuses an identity the disk does not report or another disk reports; this answers the open
+  C-3-1 items "serial not read back" and duplicate identity. Still open from C-3-1: no file handle held
+  across the exec, and a process holding the disk open without mount or holder. VM findings fixed on the
+  branch: EINVAL from `device/wwid` on a SCSI disk without WWN, a rate-limited probe after a write, the
+  selection lost after that probe, and the 403 refusal text hidden by the generic page message.
+
+- 2026-12-21: reconciliation done; matrix and this file created; owner authorization recorded.
+- 2026-12-21: ADR 0019 (storage write helper) posted for review; C-3 and C-4 can start.
+
+## Foreman
+
+- 2026-12-21 23:28 UTC. Read this file on main at 6b080baf539893fb1a68ea19562a50dd769f6093 (PR #234). `feat/storage-completion` is gone. That pull request was a squash, so cd5835fa is not the base.
+- The note on `docs/storage-council-foreman` (96fd16e) is withdrawn. C-1 and C-2 were never messaged. Those worktrees were removed.
+- C-3 review is committed at 1c4b2cbbfa1a29b9ae1fe576cf39c9b8de49e95b on `docs/storage-C-3-adr0019` (pushed, not merged). File `docs/storage/council/grok-C-3.md`. Six confirmed High gaps: C-3-1 identity and confirm do not pin the strongest device identity; C-3-2 protected-device refusal is not fail-closed and does not name `tank`; C-3-3 path, stdin, and leading-dash rules are missing; C-3-4 the helper is wider than the replace sandbox and the protected-device rule is planner-only; C-3-5 locks do not survive restart; C-3-6 a partial failure has no per-command record. ADR 0019 stays Proposed. Not graded. Not accepted. Inspector will not grade this Grok review.
+- C-4 plan is committed at 16cdf73126cadd6a667687602cf2c3d0940619c6 on `docs/storage-C-4-plan` (pushed, not merged). One file: `docs/storage/council/quartermaster-C-4.md`. No package was built. Packaging has AppArmor profiles for probe, mergerfs, and apt, and none for `hc-storage-replace`. Reconcile profile need, mount visibility, atomic fstab updates, and eject after S1, on disposable guests only.
+- C-1 code is 4fe77a850bedfb595b4de21725772330caf8aad6. ANALYST review is 48b3450a7231788f618dcdcac30dfbd75a964df2. Inspector grade note is 8cdc49cd714cfa6c38d4aadd3a0cd9822e58e6a5 on `feat/storage-C-1-lvm-capacity` (pushed, not merged). Score 93/100, band A. Rubric 24, 24, 18, 9, 9, 4, 5. Standard bar of 90 is met. No confirmed defect and no code remediation. Graphify for 4fe77a85 is not met, so this is not merge acceptance. A disposable VM is not required for this pure function.
+- C-2 vectors are 1ecb71fafd8e7c08b1504a434121a49e9518e75b. FORGE re-review is 0228b8ac3ca48fe9ea672bfe11e497c5472d4fb9. Inspector grade note is 35436cc997fad51b6caa7eebd5c9e35e00e7a223 on `feat/storage-C-2-vectors` (pushed, not merged). Score 93/100, band A. Rubric 24, 24, 17, 9, 10, 4, 5. Standard bar of 90 is met. No confirmed defect. Both wording fixes hold. Graphify for 1ecb71fa is not met, so this is not merge acceptance. A disposable VM is not required for these pure tests. C-5 waits for a batch pull request.
+- No push to main, no merge, no stable release, and no tests on host disks or the tank pool.
+- 2026-12-22 00:34 UTC. Read this file on main at 6b080baf539893fb1a68ea19562a50dd769f6093 (unchanged) and on `feat/storage-s1-write-helper` at efd8e0cfba7cf9e6d6a074a9564bbf41e1026af8. That branch has no pull request.
+- The S1 note there says the write helper is implemented and that tests and `make check` passed. It also says Graphify and a disposable VM are still next, then the pull request. This note does not treat that claim as a grade or a merge.
+- ADR 0019 on that commit has a section "C-3 review response". The three named tests are present: `TestMemberLabel`, `TestPartitionHoldersMakeTheDiskBusy`, and `TestReviewRefusesIneligibleDisks`. The six High gaps are not re-checked against the code. ADR 0019 stays Proposed. Inspector will not grade the Grok review. A code re-review waits until the pull request is open.
+- C-4 packaging reconcile is assigned to Quartermaster. Write base 16cdf73126cadd6a667687602cf2c3d0940619c6 on `docs/storage-C-4-plan`. Read target efd8e0cf. One new file, `docs/storage/council/quartermaster-C-4-reconcile.md`. No package build and no host-disk or tank-pool tests. Message 20968875-1148-4071-ba04-14b60f3219e1.
+- C-1 stays 93/100 at 4fe77a850bedfb595b4de21725772330caf8aad6. C-2 stays 93/100 at 1ecb71fafd8e7c08b1504a434121a49e9518e75b. Graphify is still unmet, so neither is merge acceptance. No new capacity handoff.
+- No push to main, no merge, no stable release, and no tests on host disks or the tank pool.
+- 2026-12-22 00:36 UTC. Quartermaster's reconcile is ffd1bd59ab26b8d1e83cd3e40ad1893e973d58b5 on `docs/storage-C-4-plan` (pushed, not merged). One file: `docs/storage/council/quartermaster-C-4-reconcile.md`. It compares the plan at 16cdf731 with S1 at efd8e0cf.
+- Install wiring is confirmed: helper, units, release scripts, CI artifact list, and the install test. The on/off marker is `packaging/common/storage-apply.enabled`, outside the `homelab-control-storage-apply*` name. Neither the new helper nor `hc-storage-replace` has an AppArmor profile. `CLAUDE.md` ties a new profile to the existing probe profile being shown insufficient, not to the unit sandbox wording in ADR 0019. Removal does not explicitly stop or drain the helper socket.
+- Packaging files are unchanged between efd8e0cf and the later tip 17df0d49, so those findings still describe that tip. The note itself does not review 17df0d49. Guest proof is still required for confinement, mount visibility, atomic fstab updates, and eject. No grade. ADR 0019 stays Proposed. No S1 pull request, so no code re-review and no Inspector grade.
+- No push to main, no merge, no stable release, and no tests on host disks or the tank pool.
+- 2026-12-22 01:00 UTC. Read this file on main at 6b080baf539893fb1a68ea19562a50dd769f6093 (unchanged) and on `feat/storage-s1-write-helper` at 79aca17096c0c5f9d0dfbb756a2006fce1575637. That branch still has no pull request.
+- The new council sentences say a read-only Claude review found five items. Three are claimed fixed: a partition inherits its disk's mounts, holders and labels; ZFS spare and cache labels; the partition extent is in the digest. Two are recorded as residuals: a device held open with no mount or holder, and a by-id relink before the command runs. A VM note says partitions have no `slaves` directory and a GPT write was reported uncertain on Ubuntu 26.04, claimed fixed in 6a1b0f1c. These are claims, not a grade.
+- The same commit says the API returns a refusal, and does nothing, when the disk became ineligible after review. The completion matrix defers persisted locks and moves the sudo prompt and the partition and format screens to S2.
+- A non-Claude review is required before approval. That review is assigned to Sentinel. Write base 1c4b2cbbfa1a29b9ae1fe576cf39c9b8de49e95b on `docs/storage-C-3-adr0019`. Read target 79aca170. One new file, `docs/storage/council/grok-C-3-code.md`. Inspector will not grade this Grok review. Message 052ac642-ebe2-48af-9fcd-12cd0d7a06fd. ADR 0019 stays Proposed. This is not approval.
+- C-1 and C-2 stay at 93/100. Graphify is still unmet. No new capacity handoff. No push to main, no merge, no stable release, and no tests on host disks or the tank pool.
+- 2026-12-22 01:08 UTC. Sentinel's code review is 754dc1a29244a044718c12841cbfd25f5f9e80f2 on `docs/storage-C-3-adr0019` (pushed, not merged). One file: `docs/storage/council/grok-C-3-code.md`. It reads `feat/storage-s1-write-helper` at 79aca170. Not graded. Not approved. Inspector will not grade this Grok review.
+- Confirmed in the code: a partition inherits its disk's mounts, holders and labels; ZFS spare and cache labels are refused; the partition extent is in the format digest. The two residuals are recorded and not fixed. The missing `slaves` directory, and the uncertain GPT report that followed from it, are fixed in 6a1b0f1c as a code change. The API refusal for a disk that became ineligible is a 403 when the broker checks before the command. If the helper refuses later, the API returns 200 with a failed outcome, and nothing ran.
+- Earlier gaps at 79aca170: C-3-1 is still open. No file handle is held across the command, a by-id name can change before the tool opens it, a process holding the disk open is invisible, and the disk's own serial is not read back. C-3-2 and C-3-3 are closed for partition and ext4. C-3-4 is closed for the unit that was built. C-3-5 is only deferred. C-3-6 is closed for one command; a per-command journal is only deferred. ADR 0019 stays Proposed.
+- No push to main, no merge, no stable release, and no tests on host disks or the tank pool.
+- 2026-12-22 02:00 UTC. `docs/storage/COUNCIL.md` on `docs/storage-C-5-s1` matches main. The new file there is `docs/storage/council/inspector-S1.md` at 07a0e8cce28ea31e6886c9210db301218c60a32c. Pull request #236 is open. Its head is 79aca17096c0c5f9d0dfbb756a2006fce1575637 on `feat/storage-s1-write-helper`. It is not merged.
+- Inspector scored that commit 88/100, band B+. The high-risk bar is 95, so the number fails. No confirmed code defect. Graphify for 79aca170 is unmet, and the disposable-VM proof for that commit was not checked. The grade fails those gates. ADR 0019 stays Proposed. This is not merge acceptance and not a release.
+- The grade was done while Inspector was on DeepSeek. Inspector is back on Grok and will not grade this note again. C-3-1 stays open. No new handoff.

@@ -147,7 +147,7 @@ describe('guided drive swap', () => {
     fireEvent.change(await screen.findByLabelText(/serial printed on the new disk/), {
       target: { value: 'NEW' },
     });
-    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'pw' } });
+    fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'pw' } });
     fireEvent.click(screen.getByRole('button', { name: 'Run replacement' }));
     expect(await screen.findByText(/Do not remove any drive yet/)).toBeTruthy();
     expect(world.applied).toMatchObject({

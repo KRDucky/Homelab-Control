@@ -1,0 +1,21 @@
+[Unit]
+Description=Homelab Control storage write helper socket (opt-in)
+# Opt-in marker shipped by the package; remove it to turn the helper off.
+ConditionPathExists=/etc/homelab-control/storage-apply.enabled
+
+[Socket]
+ListenStream=/run/homelab-control/storage-apply.sock
+Accept=yes
+# Reviews may answer while a write runs; the helper runs one write at a time.
+MaxConnections=4
+SocketMode=0600
+SocketUser=root
+SocketGroup=root
+DirectoryMode=0755
+RemoveOnStop=yes
+
+# The package does not enable the socket. An administrator enables it with
+#   systemctl enable --now homelab-control-storage-apply.socket
+# Each accepted connection starts one helper instance.
+[Install]
+WantedBy=sockets.target

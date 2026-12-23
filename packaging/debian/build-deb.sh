@@ -25,6 +25,7 @@ install -Dm0755 "$root/build/hc-net-probe" "$stage/usr/lib/homelab-control/hc-ne
 install -Dm0755 "$root/build/hc-docker-probe" "$stage/usr/lib/homelab-control/hc-docker-probe"
 install -Dm0755 "$root/build/hc-files-perms" "$stage/usr/lib/homelab-control/hc-files-perms"
 install -Dm0755 "$root/build/hc-storage-replace" "$stage/usr/lib/homelab-control/hc-storage-replace"
+install -Dm0755 "$root/build/hc-storage-apply" "$stage/usr/lib/homelab-control/hc-storage-apply"
 install -Dm0755 "$root/build/hc-docker-compose" "$stage/usr/lib/homelab-control/hc-docker-compose"
 install -Dm0755 "$root/build/hc-audit-retention" "$stage/usr/bin/hc-audit-retention"
 install -Dm0644 "$root/packaging/common/homelab-control-broker.service" "$stage/usr/lib/systemd/system/homelab-control-broker.service"
@@ -57,6 +58,9 @@ install -Dm0640 "$root/packaging/common/files-perms.enabled" "$stage/etc/homelab
 install -Dm0644 "$root/packaging/common/homelab-control-storage-replace@.service" "$stage/usr/lib/systemd/system/homelab-control-storage-replace@.service"
 install -Dm0644 "$root/packaging/common/homelab-control-storage-replace.socket" "$stage/usr/lib/systemd/system/homelab-control-storage-replace.socket"
 install -Dm0640 "$root/packaging/common/storage-replace.enabled" "$stage/etc/homelab-control/storage-replace.enabled"
+install -Dm0644 "$root/packaging/common/homelab-control-storage-apply@.service" "$stage/usr/lib/systemd/system/homelab-control-storage-apply@.service"
+install -Dm0644 "$root/packaging/common/homelab-control-storage-apply.socket" "$stage/usr/lib/systemd/system/homelab-control-storage-apply.socket"
+install -Dm0640 "$root/packaging/common/storage-apply.enabled" "$stage/etc/homelab-control/storage-apply.enabled"
 install -Dm0644 "$root/packaging/common/homelab-control-docker-compose@.service" "$stage/usr/lib/systemd/system/homelab-control-docker-compose@.service"
 install -Dm0644 "$root/packaging/common/homelab-control-docker-compose.socket" "$stage/usr/lib/systemd/system/homelab-control-docker-compose.socket"
 install -Dm0640 "$root/packaging/common/docker-compose.enabled" "$stage/etc/homelab-control/docker-compose.enabled"
@@ -72,7 +76,7 @@ install -Dm0644 "$root/README.md"  "$stage/usr/share/doc/homelab-control/README.
 # Debian Policy 12.5: machine-readable copyright file (generated, LA-12).
 install -Dm0644 "$root/packaging/debian/copyright" "$stage/usr/share/doc/homelab-control/copyright"
 mkdir -p "$stage/DEBIAN"
-printf '%s\n' /etc/homelab-control/hc-api.env /etc/homelab-control/audit-retention.conf /etc/homelab-control/mergerfs-apply.enabled /etc/homelab-control/apt-apply.enabled /etc/homelab-control/storage-probe.enabled /etc/homelab-control/net-probe.enabled /etc/homelab-control/docker-probe.enabled /etc/homelab-control/storage-replace.enabled /etc/homelab-control/docker-compose.enabled /etc/homelab-control/files-perms.enabled /etc/apparmor.d/usr.lib.homelab-control.hc-storage-probe /etc/apparmor.d/usr.lib.homelab-control.hc-mergerfs-apply /etc/apparmor.d/usr.lib.homelab-control.hc-apt-apply > "$stage/DEBIAN/conffiles"
+printf '%s\n' /etc/homelab-control/hc-api.env /etc/homelab-control/audit-retention.conf /etc/homelab-control/mergerfs-apply.enabled /etc/homelab-control/apt-apply.enabled /etc/homelab-control/storage-probe.enabled /etc/homelab-control/net-probe.enabled /etc/homelab-control/docker-probe.enabled /etc/homelab-control/storage-replace.enabled /etc/homelab-control/storage-apply.enabled /etc/homelab-control/docker-compose.enabled /etc/homelab-control/files-perms.enabled /etc/apparmor.d/usr.lib.homelab-control.hc-storage-probe /etc/apparmor.d/usr.lib.homelab-control.hc-mergerfs-apply /etc/apparmor.d/usr.lib.homelab-control.hc-apt-apply > "$stage/DEBIAN/conffiles"
 cat > "$stage/DEBIAN/control" <<CTRL
 Package: homelab-control
 Provides: homelab-control-api
@@ -83,7 +87,7 @@ Architecture: $arch
 Maintainer: Homelab Control developers <noreply@example.invalid>
 Section: admin
 Priority: optional
-Depends: adduser | systemd
+Depends: adduser | systemd, libpam-modules-bin
 Recommends: systemd, smartmontools
 Suggests: lvm2
 Homepage: https://github.com/KRDucky/Homelab-Control
@@ -117,6 +121,9 @@ if [ "$1" = configure ]; then
   if [ -e /etc/homelab-control/storage-replace.enabled ]; then
     chgrp homelab-control /etc/homelab-control/storage-replace.enabled
   fi
+  if [ -e /etc/homelab-control/storage-apply.enabled ]; then
+    chgrp homelab-control /etc/homelab-control/storage-apply.enabled
+  fi
   if [ -e /etc/homelab-control/docker-probe.enabled ]; then
     chgrp homelab-control /etc/homelab-control/docker-probe.enabled
   fi
@@ -144,10 +151,9 @@ if [ "$1" = configure ]; then
     systemctl enable homelab-control-audit-retention.timer >/dev/null 2>&1 || true
     if [ -d /run/systemd/system ]; then systemctl start homelab-control-audit-retention.timer || true; fi
   fi
-  echo "homelab-control installed but NOT enabled. Create an account with:"
-  echo "  sudo hlctl user add --file /etc/homelab-control/users.json --username admin"
-  echo "  sudo chown homelab-control:homelab-control /etc/homelab-control/users.json"
-  echo "then configure /etc/homelab-control/hc-api.env and run:"
+  echo "homelab-control installed but NOT enabled. Sign in with an account on this"
+  echo "host that is in the sudo group (uid 1000 or above, not root)."
+  echo "Configure /etc/homelab-control/hc-api.env, then run:"
   echo "  systemctl enable --now homelab-control-broker.socket homelab-control.service"
   echo "The mergerfs apply marker is installed. Its socket is not enabled and does not start at boot."
   echo "APT settings and mirror changes need: systemctl enable --now homelab-control-apt-apply.socket"
@@ -166,7 +172,8 @@ cat > "$stage/DEBIAN/postrm" <<'PRM'
 #!/bin/sh
 set -e
 if [ "$1" = purge ]; then
-  rm -f /etc/homelab-control/users.json
+  # users.json and oidc.json are from releases before ADR 0018 (no longer read).
+  rm -f /etc/homelab-control/users.json /etc/homelab-control/oidc.json
   rmdir /etc/homelab-control 2>/dev/null || true
   echo "State, audit data and audit archives kept in /var/lib/homelab-control, /var/log/homelab-control and /var/log/homelab-control-broker (remove manually if no longer needed)."
 fi

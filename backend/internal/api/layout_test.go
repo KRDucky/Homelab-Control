@@ -16,6 +16,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/state"
 	"homelab-control/backend/internal/storageinfo"
 )
@@ -83,7 +84,7 @@ func TestLayoutScopesCSRFAndOrigin(t *testing.T) {
 	if rr := h.do("POST", "/api/v1/storage/layout/chassis", chassisBody, writeHeaders(h)); rr.Code != http.StatusForbidden {
 		t.Fatal("storage.read wrote a layout:", rr.Code)
 	}
-	if strings.Contains(auth.DefaultScopes, auth.ScopeLayoutManage) || !auth.KnownScopes[auth.ScopeLayoutManage] {
+	if !auth.KnownScopes[auth.ScopeLayoutManage] {
 		t.Fatal("invalid layout scope policy")
 	}
 	// layout.manage alone may edit the grid but not read or assign identities.
@@ -363,9 +364,9 @@ func TestLayoutWritesRedactIdentitiesWithoutStorageRead(t *testing.T) {
 	}
 
 	// A second user with only layout.manage.
-	hash, _ := auth.HashPassword("manage-only-pass", auth.MinIterations)
-	h.users.Users = append(h.users.Users, auth.User{Username: "manageonly", PasswordHash: hash, Scopes: []string{auth.ScopeLayoutManage}})
-	h.srv.users = auth.NewStore(h.users)
+	hash := "manage-only-pass"
+	h.users.Users = append(h.users.Users, authtest.User{Username: "manageonly", Password: hash, Scopes: []string{auth.ScopeLayoutManage}})
+	h.srv.users = authtest.New(h.users)
 	if rr := h.login("manageonly", "manage-only-pass"); rr.Code != http.StatusOK {
 		t.Fatal(rr.Code, rr.Body.String())
 	}

@@ -58,7 +58,7 @@ with sync_playwright() as p:
     page.get_by_label("Username").fill("admin")
     page.get_by_label("Password").fill("definitely-wrong")
     page.get_by_role("button", name="Sign in").click()
-    expect(page.get_by_role("alert")).to_contain_text("don’t match an account")
+    expect(page.get_by_role("alert")).to_contain_text("don’t match an administrator account")
     check("wrong password shows a specific, non-revealing error", True)
     page.screenshot(path=f"{ART}/02-login-error.png")
 

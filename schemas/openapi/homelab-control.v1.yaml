@@ -68,6 +68,7 @@ components:
         csrf_token: { type: string }
         version: { type: string }
         step_up_until: { type: string, format: date-time, description: 'When the password re-entry of this session (D-3) lapses; absent when there is none' }
+        root_account: { type: boolean, description: 'True when the session signed in as root (only possible while the root account is enabled); the UI warns against it. Absent otherwise (ADR 0018)' }
     Meta:
       type: object
       required: [status, sources]
@@ -3134,7 +3135,7 @@ paths:
     post:
       parameters:
         - { $ref: '#/components/parameters/Origin' }
-      summary: Create a session
+      summary: 'Create a session for a system account (ADR 0018): uid 1000 or above with a login shell and membership of the sudo group; or root, only while the root account is enabled (it is locked on Ubuntu), flagged with root_account and warned against. The password is checked by the broker (unix_chkpwd); an administrator holds every scope.'
       security: []
       requestBody:
         required: true
@@ -3145,39 +3146,16 @@ paths:
               additionalProperties: false
               required: [username, password]
               properties:
-                username: { type: string }
-                password: { type: string, maxLength: 1024 }
+                username: { type: string, maxLength: 32 }
+                password: { type: string, maxLength: 511, description: 'At most 511 bytes in UTF-8 (the server counts bytes)' }
       responses:
         '200': { description: Session created; cookie set, content: { application/json: { schema: { $ref: '#/components/schemas/Session' } } } }
         '400': { description: Malformed body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '401': { description: Invalid credentials, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: 'invalid_credentials (also for an account that may not sign in, a broker rate limit or a failed check), or password_expired after the correct password of an expired account', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Origin rejected, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not JSON, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { description: Throttled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-  /auth/oidc:
-    get:
-      summary: Whether single sign-on (one administrator-configured OIDC provider) is enabled
-      security: []
-      responses:
-        '200': { description: OK, content: { application/json: { schema: { type: object, required: [enabled], properties: { enabled: { type: boolean } } } } } }
-  /auth/oidc/start:
-    get:
-      summary: 'Begin single sign-on: sets a browser-binding cookie (HttpOnly, SameSite=Lax) and redirects to the provider (authorization code + PKCE S256, state, nonce)'
-      security: []
-      responses:
-        '303': { description: 'Redirect to the provider, or to /?login=sso_failed when the provider is unavailable' }
-        '404': { description: Single sign-on is not configured, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-  /auth/oidc/callback:
-    get:
-      summary: 'Provider redirect target. Verifies the one-use state, browser binding, code exchange and ID token, then issues the ordinary session of the explicitly bound local account. Never grants a password step-up.'
-      security: []
-      parameters:
-        - { name: state, in: query, schema: { type: string, maxLength: 256 } }
-        - { name: code, in: query, schema: { type: string, maxLength: 4096 } }
-        - { name: error, in: query, schema: { type: string }, description: Provider error; not logged or reflected }
-      responses:
-        '303': { description: 'Redirect to / with the session cookie set, or to /?login=sso_failed (fixed targets; no caller-supplied return URL)' }
-        '404': { description: Single sign-on is not configured, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'auth_unavailable (the broker could not be reached or answer; not counted toward the lockout) or service_busy (2 checks already running); Retry-After is set', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /auth/logout:
     post:
       parameters:
@@ -3548,15 +3526,19 @@ paths:
     post:
       parameters:
         - { $ref: '#/components/parameters/Origin' }
-      summary: 'Re-enter the password of the signed-in user (D-3). Valid 5 minutes for this session only; failures count toward login throttling. The password never reaches the broker or the audit log.'
+      summary: 'The sudo password prompt (D-3, ADR 0018): re-enter the system password of the signed-in user, checked by the broker op auth.verify, which also requires the account to still be an administrator. Valid 5 minutes for this session only; failures count toward login throttling. The password never reaches a privileged write op or the audit log.'
       security: [{ session: [], csrf: [] }]
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, additionalProperties: false, required: [password], properties: { password: { type: string, maxLength: 1024 } } } } }
+        content: { application/json: { schema: { type: object, additionalProperties: false, required: [password], properties: { password: { type: string, maxLength: 511, description: 'At most 511 bytes in UTF-8 (the server counts bytes)' } } } } }
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, required: [step_up_until], properties: { step_up_until: { type: string, format: date-time } } } } } }
-        '403': { description: 'invalid_credentials, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '400': { description: Malformed body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'invalid_credentials, password_expired (correct but expired password), or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '413': { description: Body too large, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not JSON, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '429': { description: Throttled, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'auth_unavailable or service_busy, as for login; Retry-After is set', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /operations:
     get:
       summary: 'The 100 most recent privileged operations from the broker operation journal (op operations.journal.list), newest first, including interrupted ones'
@@ -4586,18 +4568,20 @@ paths:
         '403': { description: 'Missing ext4.format, policy refusal, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: Another format of this disk is in progress, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '503': { description: 'Broker, disk visibility, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, disk visibility, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /ext4/format/apply:
     post:
       parameters:
         - { $ref: '#/components/parameters/Origin' }
       summary: Format one reviewed disk with mkfs.ext4 -q (scope ext4.format, broker op ext4.format.apply).
       description: >
-        Runs the closed template mkfs.ext4 -q -- <one by-id path>. No -F.
-        Requires the plan token and a recent password re-entry. The disk is
-        checked again immediately before exec. A killed format is not retried.
-        ext4.read does not grant this. The main broker unit is unchanged
-        (PrivateDevices=yes). Origin and X-CSRF-Token are required.
+        Runs mkfs.ext4 -q -- <one by-id path> in the storage write helper
+        (homelab-control-storage-apply.socket, ADR 0019). No -F. Requires the
+        plan token and a recent password re-entry. The disk is checked again
+        immediately before mkfs and after it. A killed format is not retried.
+        ext4.read does not grant this. The main broker has no device access.
+        A disk that changed since the plan is 409 and nothing is run.
+        Origin and X-CSRF-Token are required.
       security: [{ session: [], csrf: [] }]
       x-required-scope: ext4.format
       requestBody:
@@ -4618,7 +4602,7 @@ paths:
         '200': { description: Outcome. Succeeded means mkfs.ext4 exited 0 and the device identity still matched., content: { application/json: { schema: { $ref: '#/components/schemas/Ext4FormatOutcome' } } } }
         '400': { description: Invalid JSON or malformed token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: No session, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'Missing ext4.format, step-up required, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing ext4.format, step-up required, or CSRF/Origin rejected, or the disk is no longer eligible (for example mounted since review); nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'Plan invalid, expired, already used, or the disk changed', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -5451,8 +5435,10 @@ paths:
       description: >
         Requires storage.partition. storage.read and ext4.format do not grant
         this. The body names one whole /dev/disk/by-id path, a persist identity
-        that matches that name, confirm ["partition"], and a layout. The broker
-        checks that the disk is a block device, unmounted, and without holders.
+        that matches that name, confirm ["partition"], and a layout. The storage
+        write helper (homelab-control-storage-apply.socket, ADR 0019) checks
+        that the disk is a block device, unmounted, without holders, and of
+        the stated size. 503 when the helper is not enabled.
         Origin and X-CSRF-Token are required. The audit record is the identity
         kind and the slice count.
       security: [{ session: [], csrf: [] }]
@@ -5470,13 +5456,19 @@ paths:
         '400': { description: Malformed body or a layout the GPT script rejects, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: 'Missing storage.partition, policy refusal, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Another write to this disk is in progress, or disk_bytes does not match the disk', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, disk visibility, or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/partition/apply:
     post:
       summary: Write one reviewed GPT layout with sfdisk (scope storage.partition). No filesystem is formatted.
       description: >
-        Requires the plan token and a recent password re-entry. The disk is
-        checked again immediately before sfdisk. A non-zero or killed sfdisk is
-        uncertain and is not retried. storage.read does not grant this.
+        Requires the plan token and a recent password re-entry. The storage
+        write helper checks the disk again immediately before sfdisk, and after
+        exit 0 reads the table back; it must equal the plan. A non-zero or
+        killed sfdisk, or a table that does not read back, is uncertain and is
+        not retried. A disk that changed since the plan is 409 and nothing is
+        run. storage.read does not grant this.
       security: [{ session: [], csrf: [] }]
       x-required-scope: storage.partition
       parameters:
@@ -5495,8 +5487,11 @@ paths:
         '200': { description: 'Partition result. succeeded means sfdisk exited 0, the device identity still matched, and sfdisk --json read back exactly the planned table.', content: { application/json: { schema: { $ref: '#/components/schemas/PartitionWriteOutcome' } } } }
         '400': { description: Malformed token or body, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'Missing storage.partition, step-up required, or CSRF/Origin rejected', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: The disk or layout changed since review, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.partition, step-up required, or CSRF/Origin rejected, or the disk is no longer eligible (for example mounted since review); nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Plan invalid, expired, already used, another write in progress, or the disk or layout changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Audit unavailable before exec, the broker journal is down, or the storage write helper is not enabled', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/replace/review:
     post:
       summary: Review running a drive replacement (scope storage.replace). Nothing is run.

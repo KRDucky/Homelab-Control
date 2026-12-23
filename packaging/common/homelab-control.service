@@ -9,7 +9,7 @@ Type=simple
 User=homelab-control
 Group=homelab-control
 EnvironmentFile=/etc/homelab-control/hc-api.env
-ExecStart=/usr/bin/hc-api -users-file /etc/homelab-control/users.json -state-db /var/lib/homelab-control/state.db $HC_API_ARGS
+ExecStart=/usr/bin/hc-api -state-db /var/lib/homelab-control/state.db $HC_API_ARGS
 Restart=on-failure
 RestartSec=2s
 

@@ -644,3 +644,44 @@ Recorded here:
 - The Storage page's former Serial/ID ↔ WWN display choice was removed at the owner's request (2026-12-21, "yes"
   to removing it): drives are always shown by serial; the WWN remains listed among the corroborating identifiers.
   A browser's old `hc.storage.drive-label.v1` value is ignored.
+
+## Authentication: system accounts only (2026-12-21)
+
+Owner, verbatim:
+- "For authentication stuff.... don't make new accounts just for the control UI. Rely on the accounts already
+  on the system. The only account creation should be for making new system users/groups and assigning groups to
+  them. Basic stuff. nothing fancy like how Cockpit and Webmin do it."
+- "no OIDC etc."
+- "build in a sudo password prompt to run the task", then the option "Full auth rework (Recommended)".
+- "to get this app finished (to a usable state, additional polishing can come after), we are going to tackle this
+  one module at a time. Complete one entire module, then the next etc."
+
+- "assume that sudo accounts are the default" and "ubuntu defaults to sudo not root": the administrator is an
+  ordinary account in the `sudo` group (the Ubuntu installer default; on Debian, when no root password is set at
+  install). The sudo password prompt asks for the signed-in user's own password.
+- "only if the root account is enabled (like on debian) can logging in as root work but is warned against if
+  someone does": root signs in only while its account is enabled (a locked root, Ubuntu's default, is refused by
+  the password check); the session is flagged, the UI warns and the audit log records it.
+
+Recorded as [ADR 0018](../adr/0018-system-account-login.md). The auth module comes in two pull requests:
+1. sign-in with sudo-capable system accounts, the sudo password prompt for disruptive changes, removal of the
+   app accounts (`users.json`, `hlctl user`) and of OIDC;
+2. basic creation of system users and groups and group membership, through plan → confirm → execute with the
+   sudo password prompt (each write keeps its own ADR 0011 review).
+
+## Storage module completion; storage writes use the sudo password (owner, 2026-12-21)
+
+- The owner issued the Storage Completion Directive (with Figma MCP and UXKIN amendments): finish the whole
+  Storage module (disks, HBA and bays, SMART, partitions, filesystems, ZFS, native LVM2 RAID6 with SSD
+  caching, mdadm, Btrfs, MergerFS, SnapRAID, mixed-capacity planning, replacement, expansion, migration,
+  external storage, file manager, regex and fuzzy bulk rename, backup and restore) to owner acceptance.
+- Authorization (owner, verbatim): **"storage writes will rely on the sudo from before"**. Storage write
+  operations are authorized for implementation and disposable-VM testing, and each is gated by the sudo
+  password step-up (ADR 0018), in place of a separate per-capability authorization gate. This lifts the
+  2026-11-21 "storage writes ... stay out" for storage.
+- Unchanged: ADR 0011 (broker-issued plan, explicit confirmation, step-up, journal, audit), typed broker
+  operations with closed argument grammars, stable identities, protected-device refusal, no shell and no
+  expert free-form commands. Destructive tests only on disposable VMs with virtual disks; never on host
+  disks or the `tank` pool. Production activation and stable release remain owner acceptance.
+- Council agents are not reachable from Claude sessions. The owner said: "for the council agents, just
+  record stuff in a file they can read on the repo" (`docs/storage/COUNCIL.md`).

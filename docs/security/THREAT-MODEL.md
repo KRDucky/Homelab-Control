@@ -5,11 +5,11 @@ milestone that adds a write path, the broker, plugins or remote access.
 
 ## Current scope defaults
 
-The milestone tables below cover individual changes. For the current grants, see
-[DefaultScopes](../../backend/internal/auth/users.go). A new local account created without
-`--scopes` can operate and configure services, read logs and unit contents, and use closed
-systemctl templates including host power actions. Explicitly restrict reader accounts.
-Existing accounts gain no scopes on upgrade.
+The milestone tables below cover individual changes. Since [ADR 0018](../adr/0018-system-account-login.md)
+(2026-12-21) only a system account in the `sudo` group can sign in, and it holds every scope in
+[KnownScopes](../../backend/internal/auth/users.go): the same reach as its sudo rights on the host.
+There are no reader accounts. Scopes remain the server-side check on every route. Rows below that
+say "not in DefaultScopes" describe the earlier per-account grants.
 
 ## Assets
 Host integrity (root), data on disks, admin credentials and sessions, future secrets (DNS tokens, ACME

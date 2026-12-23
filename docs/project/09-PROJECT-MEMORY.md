@@ -4,8 +4,9 @@
 
 ## Current state
 
-On 2026-12-21 at `38781a03`, [service grants](../../backend/internal/auth/users.go) include management permissions
-for new accounts by default. [M12-2](../m12/M12-2-COMPOSE-LIFECYCLE.md) is merged with partial
+Since ADR 0018 (owner 2026-12-21, branch `feat/auth-system-accounts`, not merged) sign-in uses sudo-capable
+system accounts, each holding every [scope](../../backend/internal/auth/users.go); app accounts and OIDC are
+removed. Before it, at `38781a03`, service grants included management permissions for new accounts by default. [M12-2](../m12/M12-2-COMPOSE-LIFECYCLE.md) is merged with partial
 evidence. The [theme](../../sdk/theme/) and [plugin](../../sdk/plugin/) kits exist in source.
 The dated notes below record earlier decisions and implementation stages.
 

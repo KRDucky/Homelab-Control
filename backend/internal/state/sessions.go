@@ -5,6 +5,7 @@
 package state
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -111,4 +112,36 @@ func (s *Sessions) Count() (int, error) {
 func (s *Sessions) DeleteOldest() error {
 	_, err := s.db.sql.Exec(`DELETE FROM sessions WHERE id_hash = (SELECT id_hash FROM sessions ORDER BY last_seen ASC LIMIT 1)`)
 	return err
+}
+
+// SystemAccountsMarker is the settings key recorded when sessions from the
+// earlier app-only accounts were ended (ADR 0018).
+const SystemAccountsMarker = "auth.system_accounts"
+
+// EndPreSystemAccountSessions deletes every persisted session once, the first
+// time a build with system-account sign-in (ADR 0018) opens the database. A
+// session of an old app-only account must not continue as the system account
+// that happens to share its name. It returns how many sessions were ended.
+func (d *DB) EndPreSystemAccountSessions(ctx context.Context) (int64, error) {
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM settings WHERE key = ?`, SystemAccountsMarker).Scan(&n); err != nil {
+		return 0, err
+	}
+	if n > 0 {
+		return 0, nil
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM sessions`)
+	if err != nil {
+		return 0, err
+	}
+	ended, _ := res.RowsAffected()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO settings(key, value) VALUES(?, '1')`, SystemAccountsMarker); err != nil {
+		return 0, err
+	}
+	return ended, tx.Commit()
 }

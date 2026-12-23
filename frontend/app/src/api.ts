@@ -14,6 +14,8 @@ export interface SessionInfo {
   version: string;
   /** When this session's password re-entry (D-3) lapses. */
   step_up_until?: string;
+  /** True when signed in as root (only while the root account is enabled; ADR 0018). */
+  root_account?: boolean;
 }
 
 export interface Meta {
@@ -130,14 +132,6 @@ export function login(username: string, password: string): Promise<SessionInfo> 
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
   });
-}
-
-/** Whether single sign-on is configured. Start is a plain navigation to
- * OIDC_START_PATH (a fetch or form POST cannot follow the provider redirect). */
-export const OIDC_START_PATH = '/api/v1/auth/oidc/start';
-
-export function getOIDCStatus(): Promise<{ enabled: boolean }> {
-  return request<{ enabled: boolean }>('/api/v1/auth/oidc');
 }
 
 export function logout(csrf: string): Promise<undefined> {
@@ -723,6 +717,73 @@ export function dryRunPartitionPlan(
   body: { disk_bytes: number; parts: { start_bytes: number; size_bytes: number; filesystem: string }[] },
 ): Promise<PartitionPlanReport> {
   return postJSON<PartitionPlanReport>('/api/v1/storage/plan/dry-run', csrf, body);
+}
+
+// S2: partition table write and ext4 format through hc-storage-apply (ADR 0019).
+export interface StorageWriteTarget {
+  /** One /dev/disk/by-id path; a whole disk for a partition table write. */
+  by_id: string;
+  identity_kind: 'wwn' | 'nvme-uuid' | 'serial';
+  identity_value: string;
+}
+
+export interface StorageWritePlan {
+  action: string;
+  risk: string;
+  step_up_required: boolean;
+  confirmation_required: boolean;
+  token: string;
+  expires_at: string;
+  identity_kind: string;
+  slice_count?: number;
+  effect: string;
+  consequences: string[];
+  warnings: string[] | null;
+}
+
+export interface StorageWriteOutcome {
+  operation_id: string;
+  action: string;
+  outcome: 'succeeded' | 'failed' | 'uncertain';
+  message: string;
+  recovery?: string[];
+}
+
+type PartitionWriteBody = StorageWriteTarget & {
+  disk_bytes: number;
+  parts: { start_bytes: number; size_bytes: number; filesystem: string }[];
+};
+
+/** Review a GPT write. storage.partition. Nothing is written. */
+export function planPartitionWrite(csrf: string, body: PartitionWriteBody): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/storage/partition/plan', csrf, {
+    ...body,
+    confirm: ['partition'],
+  });
+}
+
+/** Write a reviewed GPT. storage.partition and a fresh step-up. */
+export function applyPartitionWrite(
+  csrf: string,
+  body: PartitionWriteBody & { token: string },
+): Promise<StorageWriteOutcome> {
+  return postJSON<StorageWriteOutcome>('/api/v1/storage/partition/apply', csrf, {
+    ...body,
+    confirm: ['partition'],
+  });
+}
+
+/** Review formatting a disk or partition as ext4. ext4.format. Nothing is formatted. */
+export function planExt4Format(csrf: string, body: StorageWriteTarget): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/ext4/format/plan', csrf, { ...body, confirm: ['format'] });
+}
+
+/** Format a reviewed target as ext4. ext4.format and a fresh step-up. */
+export function applyExt4Format(
+  csrf: string,
+  body: StorageWriteTarget & { token: string },
+): Promise<StorageWriteOutcome> {
+  return postJSON<StorageWriteOutcome>('/api/v1/ext4/format/apply', csrf, { ...body, confirm: ['format'] });
 }
 
 // M9: guided drive replacement plan. Read-only; nothing is run.

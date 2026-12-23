@@ -14,6 +14,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/broker/proto"
 	"homelab-control/backend/internal/brokerclient"
 )
@@ -225,7 +226,7 @@ func TestScopeRemovalAppliesToLiveSessions(t *testing.T) {
 			h.users.Users[i].Scopes = []string{auth.ScopeServicesRead}
 		}
 	}
-	h.srv.users = auth.NewStore(h.users)
+	h.srv.users = authtest.New(h.users)
 	if rr := h.post("/api/v1/services/units/nginx.service/plan", `{"action":"start"}`); rr.Code != http.StatusForbidden {
 		t.Fatalf("revoked scope still works: %d", rr.Code)
 	}

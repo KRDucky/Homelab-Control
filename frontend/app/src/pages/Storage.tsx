@@ -9,6 +9,8 @@ import { formatBytes } from '../format';
 import { Section } from '../ui';
 import { DriveBays } from './DriveBays';
 import { PartitionPlan } from './PartitionPlan';
+import { Ext4Format } from './StorageWrite';
+import { carrySelection, retryRateLimited } from '../storageWrite';
 import { DriveSwap } from './DriveSwap';
 import { ReplacePlan } from './ReplacePlan';
 import { explain, useData } from '../useData';
@@ -19,6 +21,10 @@ import {
   type StorageNode,
   type StorageSMART,
 } from '../storageModel';
+
+/** After a write, retry a rate-limited probe this often, this many times (the broker allows one per 30 s). */
+const PROBE_RETRY_MS = 10_000;
+const PROBE_RETRIES = 5;
 
 export function Storage({
   csrf,
@@ -46,13 +52,25 @@ export function Storage({
   // location badges. No extra request.
   const [layout, setLayout] = useState<DriveLayout | undefined>(undefined);
 
-  async function probe() {
+  /**
+   * keepSelection: after a write, so the selected disk and its outcome stay on screen.
+   * waitForLimit: after a write the broker may still hold its 30 s probe interval (it
+   * keeps disks from being woken often); wait and try again instead of showing stale data.
+   */
+  async function probe(keepSelection = false, waitForLimit = 0) {
     setProbing(true);
     setProbeMessage('');
     try {
-      const result = await probeStorage(csrf);
+      const result = await retryRateLimited(
+        () => probeStorage(csrf),
+        waitForLimit,
+        () => new Promise((resolve) => setTimeout(resolve, PROBE_RETRY_MS)),
+        () => setProbeMessage('The disks changed. Waiting for the storage probe to run again…'),
+      );
       setProbed(result);
-      setSelected(null);
+      // A selection belongs to one snapshot. After a write, carry it to the new one
+      // when the node is still there (block node ids are kernel device numbers).
+      setSelected((s) => (keepSelection ? carrySelection(s, result) : null));
       setProbeMessage(
         result.graph.status === 'partial'
           ? 'Probe complete; some devices were skipped or failed and are shown as partial.'
@@ -67,6 +85,8 @@ export function Storage({
   }
 
   const data = probed ?? apiData;
+  // A write changes what the probe sees; without storage.probe the page can only reload.
+  const afterWrite = () => (canProbe ? void probe(true, PROBE_RETRIES) : reload());
 
   if (!data) {
     return (
@@ -494,8 +514,22 @@ export function Storage({
               edges={edges}
               csrf={csrf}
               onUnauthorized={onUnauthorized}
+              canPartition={scopes.includes('storage.partition')}
+              onWritten={afterWrite}
             />
           )}
+          {scopes.includes('ext4.format') &&
+            (current.kind === 'block' || current.kind === 'disk' || current.kind === 'partition') && (
+              <Ext4Format
+                key={`ext4-${current.id}`}
+                node={current}
+                nodes={nodes}
+                edges={edges}
+                csrf={csrf}
+                onUnauthorized={onUnauthorized}
+                onWritten={afterWrite}
+              />
+            )}
           {current.kind === 'block' && (
             <DriveSwap
               key={`swap-${current.id}`}

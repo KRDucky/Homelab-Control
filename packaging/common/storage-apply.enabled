@@ -1,0 +1,4 @@
+# Packaged marker for homelab-control-storage-apply.socket (storage writes:
+# GPT partition tables and ext4 formats, ADR 0019). The package does not
+# enable the socket. Remove this file to make ConditionPathExists fail and
+# keep the helper from starting.

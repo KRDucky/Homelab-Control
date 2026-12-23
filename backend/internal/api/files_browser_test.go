@@ -19,6 +19,7 @@ import (
 
 	"homelab-control/backend/internal/audit"
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/filesinfo"
 	"homelab-control/backend/internal/hostinfo"
 	"homelab-control/backend/internal/state"
@@ -117,13 +118,10 @@ func TestFilesBrowserFixture(t *testing.T) {
 		t.Fatal(e)
 	}
 	password := hex.EncodeToString(nonce)
-	hash, e := auth.HashPassword(password, auth.MinIterations)
-	if e != nil {
-		t.Fatal(e)
-	}
-	users := &auth.UsersFile{Version: 1, Users: []auth.User{
-		{Username: "files", PasswordHash: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeFilesRead}},
-		{Username: "limited", PasswordHash: hash, Scopes: []string{auth.ScopeSystemRead}},
+	hash := password
+	users := &authtest.Users{Users: []authtest.User{
+		{Username: "files", Password: hash, Scopes: []string{auth.ScopeSystemRead, auth.ScopeFilesRead}},
+		{Username: "limited", Password: hash, Scopes: []string{auth.ScopeSystemRead}},
 	}}
 	stub := filepath.Join(runtimeDir, "hostinfo-stub")
 	for _, d := range []string{"proc", "sys", "etc"} {
@@ -136,7 +134,7 @@ func TestFilesBrowserFixture(t *testing.T) {
 		Sys:  filepath.Join(stub, "sys"),
 		Etc:  filepath.Join(stub, "etc"),
 	}}
-	server := New(Config{}, auth.NewStore(users), al, collector, os.DirFS(uiPath)).
+	server := New(Config{}, authtest.New(users), al, collector, os.DirFS(uiPath)).
 		WithSessionStore(db.Sessions()).
 		WithFiles(set)
 	listener, e := net.Listen("tcp", "127.0.0.1:0")

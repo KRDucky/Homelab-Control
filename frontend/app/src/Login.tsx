@@ -2,25 +2,14 @@
 //
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useEffect, useState, type FormEvent } from 'react';
-import { ApiError, OIDC_START_PATH, getOIDCStatus, login, type SessionInfo } from './api';
+import { useState, type FormEvent } from 'react';
+import { ApiError, login, type SessionInfo } from './api';
 
 export function Login({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(() =>
-    new URLSearchParams(window.location.search).get('login') === 'sso_failed'
-      ? 'Single sign-on didn’t complete. Try again, or sign in with your local account.'
-      : null,
-  );
+  const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sso, setSso] = useState(false);
-
-  useEffect(() => {
-    getOIDCStatus()
-      .then((s) => setSso(s.enabled))
-      .catch(() => setSso(false));
-  }, []);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -33,8 +22,14 @@ export function Login({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 429) {
         setError('Too many failed attempts. Wait 15 minutes, then try again.');
+      } else if (err instanceof ApiError && err.code === 'password_expired') {
+        setError(
+          'Your password or account has expired, or the password must be changed. Fix it on the server (passwd, or chage for the account), then sign in.',
+        );
+      } else if (err instanceof ApiError && err.status === 503) {
+        setError('The password could not be checked right now. Try again in a few seconds.');
       } else if (err instanceof ApiError && err.status === 401) {
-        setError('That username and password don’t match an account on this server.');
+        setError('That username and password don’t match an administrator account on this server.');
       } else {
         setError('The server didn’t respond. Check that hc-api is running.');
       }
@@ -47,7 +42,9 @@ export function Login({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
     <main className="login">
       <form className="login-plate" onSubmit={submit} aria-describedby={error ? 'login-error' : undefined}>
         <h1 className="brand-mark">Homelab Control</h1>
-        <p className="login-lede">Sign in to manage this server.</p>
+        <p className="login-lede">
+          Sign in with your account on this server. It must be allowed to use sudo.
+        </p>
         <label htmlFor="username">Username</label>
         <input
           id="username"
@@ -77,11 +74,6 @@ export function Login({ onLogin }: { onLogin: (s: SessionInfo) => void }) {
         <button type="submit" disabled={busy}>
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
-        {sso && (
-          <a className="login-sso" href={OIDC_START_PATH}>
-            Sign in with single sign-on
-          </a>
-        )}
       </form>
     </main>
   );

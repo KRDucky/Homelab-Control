@@ -78,6 +78,9 @@ Adding or replacing a font repeats this review and the policy checks in the same
 
 ## Amendment 3 (2026-11-05): OpenID Connect login libraries (proposed, for supervisor/owner review)
 
+**Withdrawn 2026-12-21:** OIDC is removed (ADR 0018, owner: "no OIDC etc."), and with it these three
+modules: they are no longer in `go.mod`, the allowlist, the SBOM or the notices. Kept as history.
+
 **Decision (proposed):** `hc-api` uses `github.com/coreos/go-oidc/v3` for discovery and ID token verification,
 `golang.org/x/oauth2` for the authorization-code exchange with PKCE, and `github.com/go-jose/go-jose/v4` (a go-oidc
 dependency) for JWS/JWK, rather than hand-written JWT handling. Owner direction 2026-11-05: OIDC login in the working

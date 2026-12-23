@@ -1,0 +1,217 @@
+# ADR 0019: Storage write helper (`hc-storage-apply`)
+
+- **Status:** Proposed (2026-12-21). Implementation authorized: owner 2026-12-21, "storage writes will
+  rely on the sudo from before" (`docs/m2/OWNER-DECISIONS.md`). Acceptance, production activation and
+  stable release remain owner decisions.
+- **Builds on:** ADR 0001 and 0008 (broker), ADR 0011 (write framework), ADR 0018 (sudo password step-up,
+  PR #233), ADR 0008 Amendment 21 (`hc-storage-replace`, the pattern reused here).
+- **Implemented (S1):** kinds `partition.gpt` and `fs.mkfs.ext4`; `backend/internal/storageapply`,
+  `backend/cmd/hc-storage-apply`, `packaging/common/homelab-control-storage-apply*`.
+
+## Context
+
+The Storage Completion Directive asks for partitioning, filesystems, mounts, LVM2 (RAID, cache, thin),
+ZFS, mdadm and Btrfs creation and maintenance, expansion, migration, SMART self-tests and external-drive
+eject. Today:
+
+- `storage.partition.apply` and `ext4.format.apply` run `sfdisk` and `mkfs.ext4` as root templates **in
+  the main broker**, which is `PrivateDevices=yes`. In an installed build they cannot reach a disk. Only
+  static and unit tests cover them.
+- `hc-storage-replace` (M9-2) and `hc-mergerfs-apply` are the working pattern: a socket-activated, opt-in
+  helper unit with its own device policy, one request per connection, a fresh re-plan from the storage
+  tools on every call, a review digest, a typed label serial, a closed argv grammar and stop-on-first-
+  failure.
+- Write locks are held in broker memory and do not survive a restart. The operation journal does.
+
+Adding one helper per technology would multiply near-identical units, AppArmor profiles, guard tests and
+packaging. Putting device access in the main broker would widen its sandbox for every op.
+
+## Decision
+
+### 1. One storage write helper
+
+A new socket-activated helper `hc-storage-apply` (`homelab-control-storage-apply.socket` and
+`homelab-control-storage-apply@.service`) runs every storage write except drive replacement and MergerFS,
+which keep their working helpers. The unit starts with the least access the first kinds need, and each
+later kind widens it only as its amendment is reviewed:
+
+- `PrivateDevices=no`, `DevicePolicy=closed`, `DeviceAllow` read-write for `block-sd`, `block-blkext` and
+  `block-virtblk` (whole disks and partitions), and read-only for `block-device-mapper`. md, zvol and
+  device-mapper nodes are refused as targets. Later kinds add `block-md`, `/dev/zfs` and
+  `/dev/mapper/control` when they need them.
+- `CAP_SYS_ADMIN` only (sfdisk re-reading the table). No network (`PrivateNetwork=yes`).
+- `ProtectSystem=strict`: the only writable path is the runtime directory that holds the write lock.
+  Later kinds add their own paths (`/etc/fstab` managed lines, `/etc/lvm`, `/etc/zfs`, `/etc/mdadm`).
+- `@mount` stays denied until the mount kinds land.
+- Opt-in through `/etc/homelab-control/storage-apply.enabled`, as for the other helpers. No `[Install]`.
+- No AppArmor profile, like `hc-storage-replace` (owner 2026-11-20: add a profile only when a Debian or
+  Ubuntu run shows that the unit sandbox is not enough).
+
+### 2. Protocol
+
+`storageapply.Request{version, mode: review|apply, kind, device, <kind params>, digest}`. `device` is one
+by-id path and its persist identity; each kind adds one typed params struct (for `partition.gpt`, the disk
+size and the slices). Unknown fields are refused. There is no argv or option string from the caller.
+
+On **every** request the helper:
+
+1. reads fresh evidence: `lsblk` signatures and the technology report through `storageprobe`, and the
+   storage graph through `storageinfo`;
+2. re-plans the action with a pure planner (`internal/storageapply/<kind>.go`), which returns the checks,
+   the commands from that kind's closed grammar, and the expected post-state;
+3. computes `digest = sha256(version, action, device evidence, commands)`.
+
+`review` returns the facts and the digest. `apply` re-plans, and runs only when the plan passes and the
+digest equals the reviewed one. It runs the commands in order and stops at the first non-zero exit, a
+timeout or an error. It then reads the device again and, where the kind has one, reads the result back
+and compares it with the plan. A command that ran and was not confirmed is reported as `uncertain`, never
+retried.
+
+The first two kinds, `partition.gpt` and `fs.mkfs.ext4`, keep the API they had in the broker: the request
+names the persist identity, the broker checks that the by-id name agrees with it, and the confirmation is
+the word `partition` or `format`. Kinds that act on a disk of an existing pool or array type-confirm the
+label serial (owner 2026-11-07), as drive replacement does.
+
+### 3. Closed grammars
+
+Each kind has a validator `ValidArgv(kind, argv)` that the helper checks before every exec, whatever the
+planner returned. Binaries resolve only through `storageprobe.SecureToolPath` (root-owned, not writable).
+The environment is fixed. Output is capped. There is no `--force`, `-f`, `--yes`, `-y` or `--test` unless
+a kind's grammar names it with a reason. Device arguments are whole-disk or partition by-id paths, or
+`/dev/mapper`, `/dev/md` and pool/VG/LV names validated by each tool's own name rules. There are never
+kernel names.
+
+Initial kinds, in delivery order (each a reviewed amendment to this ADR as it lands):
+
+| Kind | Tools | Destructive |
+|---|---|---|
+| `partition.gpt` (moved from the broker) | sfdisk | yes |
+| `fs.mkfs` (ext4 moved; then xfs, btrfs, f2fs, exfat, vfat, ntfs by capability) | mkfs.* | yes |
+| `fs.mount`, `fs.unmount`, `fs.fstab` | mount, umount, findmnt | no |
+| `lvm.pv`, `lvm.vg`, `lvm.lv` (linear, striped, raid0/1/4/5/6/10, thin), `lvm.cache`, `lvm.writecache`, `lvm.extend`, `lvm.scrub`, `lvm.repair`, `lvm.pvmove`, `lvm.convert` | pvcreate, vgcreate, vgextend, lvcreate, lvconvert, lvextend, lvchange, pvmove, vgcfgbackup | create on blank disks yes; others per kind |
+| `zfs.pool`, `zfs.dataset`, `zfs.snapshot`, `zfs.scrub`, `zfs.add`, `zfs.expand` | zpool, zfs | per kind |
+| `md.create`, `md.grow`, `md.check`, `md.spare` | mdadm | per kind |
+| `btrfs.mkfs`, `btrfs.device`, `btrfs.balance`, `btrfs.scrub`, `btrfs.subvolume` | mkfs.btrfs, btrfs | per kind |
+| `smart.selftest` | smartctl -t short/long, -X | no |
+| `device.eject` | umount, cryptsetup close, sysfs `delete` | no |
+
+### 4. Protected devices
+
+The helper refuses, as a check that cannot be acknowledged away, a target where the device itself or any
+of its partitions:
+
+- is mounted or is swap, which covers `/`, `/boot`, `/boot/efi`, `/usr`, `/var` and the Homelab Control
+  state directory;
+- has holders or slaves (device-mapper, md, LVM), on the disk or on any partition;
+- carries a storage stack label, read by the helper from the device, whether or not the stack is
+  running: a ZFS vdev label (any of the four), an LVM2 physical volume label, an md superblock (0.90, 1.0,
+  1.1, 1.2) or a Btrfs superblock. A ZFS pool member has no holder and no mount, so this check is what
+  keeps a partition or format kind off the disks of a pool such as `tank`. An exported or destroyed pool
+  refuses too. ZFS hot spares and cache devices are found by `is_spare` and `is_l2cache`. An unreadable
+  device refuses.
+
+A partition target also inherits its disk's state: the disk's own mounts, holders and labels refuse the
+partition (a whole-disk md member with metadata at the end, or a disk held by multipath, still shows
+partitions that have none of their own). Its sibling partitions do not.
+
+The disk must also report the reviewed identity itself, read from sysfs by the helper: its `wwid`
+(`naa.`, `eui.` or `uuid.`, at `/sys/block/<disk>/wwid` or `device/wwid`), the virtio-blk `serial`, or
+the SCSI unit serial in VPD page 0x80 (`device/vpd_pg80`, also present for ATA disks behind libata). A
+disk that does not report it refuses. So does an identity that another whole disk also reports (two
+multipath paths to one disk, or a cloned serial); loop, RAM, device-mapper, md, optical and network
+block devices are not counted. An NVMe controller serial is shared by its namespaces and is not used.
+A missing attribute is no identity; any other read failure refuses.
+
+Accepted residuals, stated so a later kind does not assume otherwise:
+
+- A device that a process holds open without a mount or holder (a disk passed raw to a running VM, or a
+  mount in another mount namespace) is not seen. Reading `/proc/*/fd` of other users' processes needs
+  `CAP_SYS_PTRACE`, which the helper does not get.
+- sfdisk and mkfs open the by-id path themselves, so a udev relink in the short window between the
+  fresh review and the exec could send the write elsewhere. Disks that share an identity, the usual
+  cause of such a relink, are refused (above). The rdev is checked again after the command and a change
+  is reported as `uncertain`.
+
+Kinds that act on a stack (S2 and later) need a narrower rule: they may touch the stack they target, and
+nothing else. Their amendment adds a protected list (`/etc/homelab-control/storage-protected`, readable by
+the helper, unreadable means refuse) that names production pools, so a stack kind can never be aimed at
+one. The first two kinds do not need it: they refuse every stack member.
+
+The storagecap phase machine (identity strongest, rdev unchanged since plan, unmounted, no holders,
+duplicate refusal) runs on the helper's fresh facts, and the stack label check runs after it.
+
+### 5. Configuration ownership
+
+The helper writes only lines it owns: an fstab line carries a `# homelab-control:<id>` marker, and only
+marked lines are changed or removed. Unmanaged lines are never rewritten. `mdadm.conf` and LVM metadata
+are updated only through the tools themselves (`mdadm --detail --scan` append with a marker,
+`vgcfgbackup`).
+
+### 6. Broker side
+
+The ops are `storage.apply.plan` (PrivNone) and `storage.apply.apply` (PrivNone, write, risk per kind).
+Both reach the helper over its socket, like `storage.replace.*`.
+
+- Plan calls review and returns the plan and digest, bound into the ADR 0011 plan token.
+- Apply requires the token, the ADR 0018 sudo password step-up and, for destructive kinds, the typed
+  serial.
+- Scopes: the existing `storage.partition` and `ext4.format` for the first two kinds. New kinds use
+  `storage.configure` for non-destructive kinds and `storage.destroy` for destructive kinds.
+  Administrators hold all scopes (ADR 0018).
+- **Locks.** The broker takes `storage-apply:<identity>` for the whole apply. The helper takes a host-wide
+  write lock (`flock` in its runtime directory) for the check before the command, the command and the
+  read-back, so one storage write runs at a time on the host whichever by-id alias names the disk. That
+  lock belongs to the helper process, which runs in its own unit: if the broker restarts during a write,
+  the lock is still held and a second write is refused. At start-up the broker records an intent without
+  an outcome as interrupted (ADR 0011), and it is never retried. Later kinds add a per-stack lock (pool,
+  VG, array).
+
+The broker root templates `RootSfdiskGPT`, `RootSfdiskJSON` and `RootMkfsExt4` are removed: the broker can
+no longer run sfdisk or mkfs. The API routes, the scopes (`storage.partition`, `ext4.format`) and the
+request and response shapes are unchanged. The ops now have no broker privilege (`PrivNone`), like
+`storage.replace.*`.
+
+An apply asks the helper for a fresh review before it writes the journal intent: a disk that changed
+since the plan is a conflict (HTTP 409) and nothing is journaled. Then the helper reviews once more
+immediately before the command.
+
+### 7. Long operations
+
+Commands that start kernel work and return (`mdadm --grow`, `lvconvert`, `zpool scrub`, `btrfs balance`
+in the background, `smartctl -t`) report success when the tool returns. Progress is read by the existing
+read-only status ops. The helper never holds a request open for hours.
+
+## Consequences
+
+- One helper, one unit and one guard test (`TestStorageApplyHelperConfined`) cover all new storage writes. Each new
+  kind is a planner, a grammar, tests and VM evidence, reviewed as an amendment.
+- The helper starts with less device access than `hc-storage-replace` (no md, no `/dev/zfs`, no raw I/O
+  capability). It is opt-in, holds no network, and runs only typed, re-planned, grammar-checked commands.
+- A partition can now be formatted: the broker's inspector looked for `/sys/block/<partition>`, which does
+  not exist, and refused every partition target.
+- The broker's inspector checked holders on the whole disk only. A partition in use as an LVM physical
+  volume or md member has its holder on the partition, so the disk passed. The helper checks every
+  partition.
+- Destructive tests run only on disposable VMs with virtual disks.
+
+## Alternatives rejected
+
+- **Device access in the main broker:** widens the sandbox of every op.
+- **One helper per technology:** duplicate units and profiles with no added isolation, since the tools
+  need the same device classes.
+- **A generic "run storage command" op:** forbidden (no arbitrary shell; ADR 0001).
+
+## C-3 review response (2026-12-22)
+
+SENTINEL's C-3 review (`docs/storage/council/grok-C-3.md` on `docs/storage-C-3-adr0019`) found six gaps in
+the Proposed text. Against the S1 implementation:
+
+| Finding | Response |
+|---|---|
+| C-3-1 identity, TOCTOU | The digest is SHA-256 over kind, identity kind and value, by-id path, rdev and, for a partition, its start and size, plus sector size, disk size and the exact sfdisk script for `partition.gpt`; argv is fixed by kind and by-id path. Apply reviews again inside the host write lock immediately before the command, and inspects again after it. Residual: no file descriptor is held across the exec, because sfdisk and mkfs open the device exclusively themselves. S2: the helper reads the disk's own identity back from sysfs and refuses one the disk does not report or another disk also reports (section 4). The UI asks for the serial on the disk label before a write. Multi-disk kinds confirm each disk's label serial. |
+| C-3-2 protected devices | Section 4: stack labels are read from the device, so `tank`-style pool members refuse without a list; partitions are walked for mounts, swap, holders and labels. The protected list is required for stack kinds and comes with them. |
+| C-3-3 argv grammar | Exactly three argv forms; the only operand is a by-id path under `/dev/disk/by-id/` (so never a leading dash), after `--`. Stdin exists only for the GPT write and is the planner's script, which is in the digest. No caller path or option. |
+| C-3-4 sandbox | The unit is narrower than `hc-storage-replace` (section 1). `TestStorageApplyHelperConfined` pins it. |
+| C-3-5 locks | The host write lock belongs to the helper process and survives a broker restart while a write runs. sfdisk and mkfs finish when they exit; no kernel work continues. Persisted locks across helper exit, and a whole-journal recovery scan, are required for long-running kinds (section 7) and come with them. |
+| C-3-6 partial failure | Each S1 kind is one command plus a read-only read-back. Any failure is `uncertain`, never retried, never undone. Kinds with more than one command journal each command before it runs (S2 requirement). |
+

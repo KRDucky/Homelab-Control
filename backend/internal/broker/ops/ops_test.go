@@ -42,7 +42,9 @@ func TestRegistryIsClosed(t *testing.T) {
 		write string // "" | "plan" | "apply"
 	}
 	snapshot := map[string]want{
-		"broker.info":             {PrivNone, "", ""},
+		"broker.info": {PrivNone, "", ""},
+		// ADR 0018: login and sudo-password step-up; no scope (pre-session).
+		"auth.verify":             {PrivRootExec, "", ""},
 		"hardware.dmi.identity":   {PrivRootRead, "hardware.read", ""},
 		"services.systemd.list":   {PrivUnprivilegedExec, "services.read", ""},
 		"services.unit.logs":      {PrivUnprivilegedExec, "services.logs", ""},
@@ -113,11 +115,12 @@ func TestRegistryIsClosed(t *testing.T) {
 		"files.permissions.check": {PrivNone, "files.read", ""},
 		"files.permissions.plan":  {PrivNone, "files.write", "plan"},
 		"files.permissions.apply": {PrivNone, "files.write", "apply"},
-		// ext4 format: destructive, not granted by ext4.read.
-		"ext4.format.plan":        {PrivRootRead, "ext4.format", "plan"},
-		"ext4.format.apply":       {PrivRootExec, "ext4.format", "apply"},
-		"storage.partition.plan":  {PrivRootRead, "storage.partition", "plan"},
-		"storage.partition.apply": {PrivRootExec, "storage.partition", "apply"},
+		// ext4 format: destructive, not granted by ext4.read. ADR 0019: no
+		// broker privilege; hc-storage-apply does the device work.
+		"ext4.format.plan":        {PrivNone, "ext4.format", "plan"},
+		"ext4.format.apply":       {PrivNone, "ext4.format", "apply"},
+		"storage.partition.plan":  {PrivNone, "storage.partition", "plan"},
+		"storage.partition.apply": {PrivNone, "storage.partition", "apply"},
 		// M9-2: no broker privilege; hc-storage-replace does the device work.
 		"storage.replace.plan":  {PrivNone, "storage.replace", "plan"},
 		"storage.replace.apply": {PrivNone, "storage.replace", "apply"},
@@ -137,7 +140,7 @@ func TestRegistryIsClosed(t *testing.T) {
 		phase := ""
 		if op.Write != nil {
 			phase = op.Write.Phase
-			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "ext4-format:<identity>+ext4-format-dev:<rdev>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-partition:<identity>+ext4-format-dev:<rdev>", "storage.replace": "storage-replace:<technology>:<target>",
+			wantLock := map[string]string{"services.unit": "service:<unit id>", "services.enablement": "service:<unit id>+unit-files", "host.settings": "host-settings", "services.systemctl": "systemd-manager", "mergerfs.pool": "mergerfs-array", "mergerfs.maintain": "mergerfs-array", "ext4.format": "storage-apply:<identity>", "packages.aptconfig": "apt-files", "packages.mirror": "apt-files", "storage.partition": "storage-apply:<identity>", "storage.replace": "storage-replace:<technology>:<target>",
 				"docker.onboarding": "docker-onboarding", "files.permissions": "files-permissions",
 				"docker.project.lifecycle": "docker-project:<endpoint>/<project>", "docker.project.destroy": "docker-project:<endpoint>/<project>",
 				"docker.project.adopt": "docker-project:<endpoint>/<project>", "docker.project.edit": "docker-project:<endpoint>/<project>"}[strings.TrimSuffix(strings.TrimSuffix(name, ".plan"), ".apply")]
@@ -155,13 +158,17 @@ func TestRegistryIsClosed(t *testing.T) {
 			}
 		}
 	}
-	// Only services.unit.apply may hold root templates, and exactly these.
+	// Root-exec ops and root templates come together: write ops declare them
+	// in Write.Templates, auth.verify (not a write) in RootTemplates.
 	for name, op := range reg {
 		root := op.Privilege == PrivRootExec
-		hasTpl := op.Write != nil && len(op.Write.Templates) > 0
-		if root != hasTpl {
+		hasTpl := (op.Write != nil && len(op.Write.Templates) > 0) || len(op.RootTemplates) > 0
+		if root != hasTpl || (op.Write != nil && len(op.RootTemplates) > 0) {
 			t.Errorf("%s: root-exec privilege and templates disagree", name)
 		}
+	}
+	if got := reg["auth.verify"].RootTemplates; len(got) != 2 || got[0] != "unix_chkpwd.verify" || got[1] != "unix_chkpwd.expiry" {
+		t.Errorf("auth.verify templates: %v", got)
 	}
 	got := reg["services.unit.apply"].Write.Templates
 	if len(got) != 4 || got[0] != "systemctl.start" || got[1] != "systemctl.stop" || got[2] != "systemctl.restart" || got[3] != "systemctl.show" {
@@ -201,19 +208,16 @@ func TestRegistryIsClosed(t *testing.T) {
 	if reg["host.settings.plan"].Scope != "host.settings.apply" || reg["host.settings.apply"].Scope != "host.settings.apply" {
 		t.Error("host.settings plan/apply must require host.settings.apply, never host.settings.preview")
 	}
-	got = reg["ext4.format.apply"].Write.Templates
-	if fmt.Sprint(got) != "[mkfs.ext4]" {
-		t.Errorf("ext4 format apply templates: %v", got)
+	for _, name := range []string{"ext4.format.apply", "storage.partition.apply"} {
+		if len(reg[name].Write.Templates) != 0 {
+			t.Errorf("%s holds root templates; storage writes run in hc-storage-apply (ADR 0019)", name)
+		}
 	}
 	if fmt.Sprint(reg["ext4.format.plan"].Write.Risks) != "[destructive]" || fmt.Sprint(reg["ext4.format.apply"].Write.Risks) != "[destructive]" {
 		t.Error("ext4 format must be classified destructive (step-up)")
 	}
 	if reg["ext4.format.plan"].Scope != "ext4.format" || reg["ext4.format.apply"].Scope != "ext4.format" {
 		t.Error("ext4 format must require ext4.format, never ext4.read")
-	}
-	got = reg["storage.partition.apply"].Write.Templates
-	if fmt.Sprint(got) != "[sfdisk.gpt]" {
-		t.Errorf("partition apply templates: %v", got)
 	}
 	if reg["storage.partition.plan"].Scope != "storage.partition" || reg["storage.partition.apply"].Scope != "storage.partition" {
 		t.Error("partition must require storage.partition, never storage.read")
@@ -363,6 +367,7 @@ func TestShowPropertiesMatchRunner(t *testing.T) {
 func TestAdmissionClasses(t *testing.T) {
 	want := map[string]AdmissionClass{
 		"broker.info":                    AdmissionInfo,
+		"auth.verify":                    AdmissionAuth,
 		"hardware.dmi.identity":          AdmissionSystemRead,
 		"services.systemd.list":          AdmissionServicesRead,
 		"services.unit.logs":             AdmissionServicesRead,

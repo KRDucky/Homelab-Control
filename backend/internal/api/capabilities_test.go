@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"homelab-control/backend/internal/auth"
+	"homelab-control/backend/internal/auth/authtest"
 	"homelab-control/backend/internal/broker/proto"
 	"homelab-control/backend/internal/brokerclient"
 	"homelab-control/backend/internal/hwinfo"
@@ -67,9 +68,9 @@ func newFake() *fakeBroker {
 
 func harnessWith(t *testing.T, fb *fakeBroker, scopes []string) *harness {
 	h := newHarness(t)
-	h1, _ := auth.HashPassword("full-password-1234", auth.MinIterations)
-	h.users.Users = append(h.users.Users, auth.User{Username: "full", PasswordHash: h1, Scopes: scopes})
-	h.srv.users = auth.NewStore(h.users)
+	h1 := "full-password-1234"
+	h.users.Users = append(h.users.Users, authtest.User{Username: "full", Password: h1, Scopes: scopes})
+	h.srv.users = authtest.New(h.users)
 	root, _ := filepath.Abs("../hwinfo/testdata/host")
 	h.srv.WithHardware(&hwinfo.Collector{Roots: hwinfo.Roots{Root: root}})
 	if fb != nil {

@@ -10,14 +10,14 @@ import (
 	"testing"
 
 	"homelab-control/backend/internal/broker/proto"
-	"homelab-control/backend/internal/broker/runner"
 	. "homelab-control/backend/internal/broker/types"
+	"homelab-control/backend/internal/storageapply"
 )
 
 // HC-016 F-1: every spelling of one disk's WWN is one target, so a plan made
 // in one spelling applies with another and the journal names the disk once.
 func TestExt4FormatWWNSpellingsAreOneTarget(t *testing.T) {
-	e := newExt4Env(t)
+	e := newApplyEnv(t)
 	p := ext4Plan(t, e)
 	for _, v := range []string{"0x5000CCA252C8D2A1", "5000cca252c8d2a1", "NAA.5000CCA252C8D2A1"} {
 		if _, err := ext4FormatPlan(context.Background(), e.env, ext4Raw(ext4TestByID, "wwn", v)); err != nil {
@@ -25,15 +25,15 @@ func TestExt4FormatWWNSpellingsAreOneTarget(t *testing.T) {
 		}
 	}
 	got, err := ext4FormatApply(context.Background(), e.env, ext4ApplyRaw(ext4TestByID, "wwn", "0x5000CCA252C8D2A1", p.Token))
-	if err != nil || got.(Ext4FormatOutcome).Outcome != OutcomeSucceeded {
-		t.Fatalf("apply in another spelling: %v %+v", err, got)
+	if err != nil || got.(Ext4FormatOutcome).Outcome != OutcomeSucceeded || e.host.ran() != 1 {
+		t.Fatalf("apply in another spelling: %v %+v runs %d", err, got, e.host.ran())
 	}
 }
 
 // HC-016 F-2: placeholder and locally assigned designators are never a
-// persist identity, as in the inventory.
+// persist identity, as in the inventory. They are refused before the helper.
 func TestExt4FormatRefusesPlaceholderDesignators(t *testing.T) {
-	e := newExt4Env(t)
+	e := newApplyEnv(t)
 	for _, c := range []struct{ byID, kind, value string }{
 		{"/dev/disk/by-id/wwn-0x0000000000000000", "wwn", "0x0000000000000000"},
 		{"/dev/disk/by-id/wwn-0x0000000000000000", "wwn", "naa.0000000000000000"},
@@ -51,24 +51,28 @@ func TestExt4FormatRefusesPlaceholderDesignators(t *testing.T) {
 			t.Fatalf("%s %s accepted: %v", c.kind, c.value, err)
 		}
 	}
-	if len(e.argv) != 0 || e.env.Writes.Outstanding() != 0 {
-		t.Fatal("a refused identity issued a token or ran mkfs")
+	if e.calls != 0 || e.host.ran() != 0 || e.env.Writes.Outstanding() != 0 {
+		t.Fatal("a refused identity reached the helper, issued a token or ran mkfs")
 	}
 }
 
 // HC-016 F-3: the inventory's own spellings are accepted when they agree with
 // the by-id path, and an EUI by-id path needs an EUI identity.
 func TestExt4FormatAcceptsInventorySpellings(t *testing.T) {
-	e := newExt4Env(t)
-	for _, c := range []struct{ byID, kind, value string }{
-		{"/dev/disk/by-id/wwn-0x6000c29f0e1c2d3a4b5c6d7e8f901234", "wwn", "naa.6000c29f0e1c2d3a4b5c6d7e8f901234"},
-		{"/dev/disk/by-id/nvme-eui.0025388b71b2c3d4", "wwn", "eui.0025388b71b2c3d4"},
-		{"/dev/disk/by-id/nvme-uuid.12345678-1234-1234-1234-123456789abc", "nvme-uuid", "uuid.12345678-1234-1234-1234-123456789abc"},
+	for _, c := range []struct{ byID, kind, value, key string }{
+		{"/dev/disk/by-id/wwn-0x6000c29f0e1c2d3a4b5c6d7e8f901234", "wwn", "naa.6000c29f0e1c2d3a4b5c6d7e8f901234", "wwn:6000c29f0e1c2d3a4b5c6d7e8f901234"},
+		{"/dev/disk/by-id/nvme-eui.0025388b71b2c3d4", "wwn", "eui.0025388b71b2c3d4", "wwn:0025388b71b2c3d4"},
+		{"/dev/disk/by-id/nvme-uuid.12345678-1234-1234-1234-123456789abc", "nvme-uuid", "uuid.12345678-1234-1234-1234-123456789abc", "nvme-uuid:12345678-1234-1234-1234-123456789abc"},
 	} {
+		e := newApplyEnv(t)
+		e.host.fact = func(int) storageapply.DeviceFact {
+			return storageapply.DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{c.key}}
+		}
 		if _, err := ext4FormatPlan(context.Background(), e.env, ext4Raw(c.byID, c.kind, c.value)); err != nil {
 			t.Fatalf("%s %s refused: %v", c.kind, c.value, err)
 		}
 	}
+	e := newApplyEnv(t)
 	if _, err := ext4FormatPlan(context.Background(), e.env, ext4Raw("/dev/disk/by-id/nvme-eui.5000cca252c8d2a1", "wwn", "naa.5000cca252c8d2a1")); code(err) != proto.CodeBadRequest {
 		t.Fatalf("an NVMe EUI path accepted an NAA identity: %v", err)
 	}
@@ -77,10 +81,10 @@ func TestExt4FormatAcceptsInventorySpellings(t *testing.T) {
 // HC-016: partition.apply shares the identity rules: a plan made in one
 // spelling applies with another, and placeholder designators are refused.
 func TestPartitionIdentitySpellings(t *testing.T) {
-	env := newPartEnv(t)
+	e := newApplyEnv(t)
 	raw := func(byID, value string) json.RawMessage {
 		b, _ := json.Marshal(partApplyArgs{ByID: byID, IdentityKind: "wwn", IdentityValue: value,
-			Confirm: []string{"partition"}, DiskBytes: 8 << 20, Parts: partSlice()})
+			Confirm: []string{"partition"}, DiskBytes: testDiskBytes, Parts: partSlice()})
 		return b
 	}
 	for _, c := range []struct{ byID, value string }{
@@ -88,11 +92,11 @@ func TestPartitionIdentitySpellings(t *testing.T) {
 		{"/dev/disk/by-id/wwn-0x3000cca252c8d2a1", "0x3000cca252c8d2a1"},
 		{ext4TestByID, "eui.5000cca252c8d2a1"},
 	} {
-		if _, err := partApplyPlan(context.Background(), env, raw(c.byID, c.value)); code(err) != proto.CodeBadRequest {
+		if _, err := partApplyPlan(context.Background(), e.env, raw(c.byID, c.value)); code(err) != proto.CodeBadRequest {
 			t.Fatalf("%s accepted: %v", c.value, err)
 		}
 	}
-	plan, err := partApplyPlan(context.Background(), env, raw(ext4TestByID, "0x5000CCA252C8D2A1"))
+	plan, err := partApplyPlan(context.Background(), e.env, raw(ext4TestByID, "0x5000CCA252C8D2A1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,20 +105,12 @@ func TestPartitionIdentitySpellings(t *testing.T) {
 	}
 	// Codex review of #232, finding 5: apply the plan with another spelling
 	// of the same identity; sfdisk runs once on the planned disk.
-	runs := 0
-	env.PartSfdisk = func(_ context.Context, argv []string, _ []byte) (runner.Result, error) {
-		runs++
-		if argv[len(argv)-1] != ext4TestByID {
-			t.Errorf("argv %v", argv)
-		}
-		return runner.Result{ExitCode: 0}, nil
-	}
 	applyRaw, _ := json.Marshal(partApplyApplyArgs{
 		ByID: ext4TestByID, IdentityKind: "wwn", IdentityValue: "naa.5000cca252c8d2a1",
-		Confirm: []string{"partition"}, DiskBytes: 8 << 20, Parts: partSlice(), Token: plan.(PartitionWritePlan).Token,
+		Confirm: []string{"partition"}, DiskBytes: testDiskBytes, Parts: partSlice(), Token: plan.(PartitionWritePlan).Token,
 	})
-	got, err := partApplyApply(context.Background(), env, applyRaw)
-	if err != nil || got.(PartitionWriteOutcome).Outcome != OutcomeSucceeded || runs != 1 {
-		t.Fatalf("cross-spelling apply: %+v %v runs=%d", got, err, runs)
+	got, err := partApplyApply(context.Background(), e.env, applyRaw)
+	if err != nil || got.(PartitionWriteOutcome).Outcome != OutcomeSucceeded || e.host.ran() != 1 || e.host.writes[0][len(e.host.writes[0])-1] != ext4TestByID {
+		t.Fatalf("cross-spelling apply: %+v %v writes=%v", got, err, e.host.writes)
 	}
 }

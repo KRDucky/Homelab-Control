@@ -33,7 +33,6 @@ ORIGIN = "https://127.0.0.1:9180"
 SID = os.environ.get("HC_SID", "")
 PW = os.environ.get("HC_PW", "")
 ETC = "/etc/systemd/system"
-USERS = "/etc/homelab-control/users.json"
 MODULES = "/etc/homelab-control/modules.json"
 SECRET_FRAGMENT = "fixture-token-xyz-M23"   # test fixture values, never real secrets
 SECRET_DROPIN = "fixture-secret-abc-M23"
@@ -359,26 +358,14 @@ def main():
     atexit.register(cleanup, before)
     print(f"== M2-3 enablement (SSH unit {SSH}, is-enabled {before['ssh_enabled']})")
 
-    # 0. services.configure is never implied; grant it explicitly.
-    st, sess = call("GET", "/api/v1/auth/session")
-    scopes = set(sess.get("scopes") or [])
-    st, e = eplan("hc-test-en-a.service", "enable", sess.get("csrf_token"))
-    check("plan without services.configure: 403 forbidden", (403, "forbidden"), (st, e.get("error")))
-    grant = ",".join(sorted(scopes | {"services.read", "services.logs", "services.files", "services.operate", "services.configure", "audit.read"}))
-    subprocess.run(["hlctl", "user", "scopes", "--file", USERS, "--username", "admin", "--scopes", grant], check=True, capture_output=True)
-    # A second account with services.operate but not services.configure.
-    subprocess.run(["hlctl", "user", "add", "--file", USERS, "--username", "operator", "--scopes",
-                    "services.read,services.operate"], input=PW + "\n", text=True, check=True, capture_output=True)
-    subprocess.run(["chown", "homelab-control:homelab-control", USERS], check=True)
-    restart_api()
+    # 0. ADR 0018: the signed-in system administrator holds every scope
+    # (scope denials are covered by the Go API tests). A fresh session: the
+    # shared HC_SID may already have entered the sudo password in an earlier
+    # script, and the first checks below need a session without it.
     SID = login()
     st, sess = call("GET", "/api/v1/auth/session")
     csrf = sess.get("csrf_token")
     check("session has services.configure", True, "services.configure" in (sess.get("scopes") or []))
-    op_sid = login("operator")
-    st, op_sess = call("GET", "/api/v1/auth/session", sid=op_sid)
-    st, e = eplan("hc-test-en-a.service", "enable", op_sess.get("csrf_token"), op_sid)
-    check("services.operate alone cannot plan enablement: 403", (403, "forbidden"), (st, e.get("error")))
     configured = False
     for _ in range(30):
         st, svc = call("GET", "/api/v1/services")
@@ -841,21 +828,6 @@ def main():
     check("contents: 200 with redactions", (200, True), (st, c.get("redactions", 0) >= 2))
     check("contents: root-only drop-in reported unreadable", True, f"{ETC}/{sec}.d/secret.conf" in (c.get("unreadable") or []))
     check("contents: no fixture secret", (False, False), (SECRET_FRAGMENT in texts, SECRET_DROPIN in texts))
-    # services.files is separate: the operator account (services.read,
-    # services.operate) is refused, and so is a session with every scope but it.
-    st, e = call("GET", f"/api/v1/services/units/{sec}/contents", csrf=op_sess.get("csrf_token"), sid=op_sid)
-    check("contents without services.files (operator): 403", (403, "forbidden"), (st, e.get("error")))
-    subprocess.run(["hlctl", "user", "add", "--file", USERS, "--username", "nofiles", "--scopes",
-                    "system.read,services.read,services.logs,services.operate,services.configure,audit.read"],
-                   input=PW + "\n", text=True, check=True, capture_output=True)
-    subprocess.run(["chown", "homelab-control:homelab-control", USERS], check=True)
-    restart_api()
-    SID = login()
-    nf_sid = login("nofiles")
-    st, e = call("GET", f"/api/v1/services/units/{sec}/contents", csrf=call("GET", "/api/v1/auth/session", sid=nf_sid)[1].get("csrf_token"), sid=nf_sid)
-    check("contents with every scope but services.files: 403", (403, "forbidden"), (st, e.get("error")))
-    st, _ = call("GET", "/api/v1/services/units/homelab-control.service/logs?lines=5", csrf=call("GET", "/api/v1/auth/session", sid=nf_sid)[1].get("csrf_token"), sid=nf_sid)
-    check("its service logs (services.logs) still readable: 200", 200, st)
     st, sess = call("GET", "/api/v1/auth/session")
     csrf = sess.get("csrf_token")
     st, d = call("GET", f"/api/v1/services/units/{u}")

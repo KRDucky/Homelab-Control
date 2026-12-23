@@ -5,9 +5,13 @@
 package guard
 
 import (
+	"os"
+	"strings"
 	"testing"
+	"time"
 
 	"homelab-control/backend/internal/broker/ops"
+	"homelab-control/backend/internal/storageapply"
 	"homelab-control/backend/internal/storagetools"
 )
 
@@ -26,4 +30,40 @@ func TestStorageHelperOpsOutlastTheHelper(t *testing.T) {
 			t.Errorf("%s: broker timeout %v does not exceed the helper budget %v", name, op.Timeout, budget)
 		}
 	}
+}
+
+// TestStorageApplyOpsOutlastTheHelper: the storage write ops must wait longer
+// than the helper's command and read-back budget, and systemd must not stop
+// the helper instance before its longest command can end.
+func TestStorageApplyOpsOutlastTheHelper(t *testing.T) {
+	reg := ops.Registry()
+	for name, budget := range map[string]time.Duration{
+		"ext4.format.apply":       storageapply.MkfsTimeout,
+		"storage.partition.apply": storageapply.PartitionTimeout + storageapply.ReadBackTimeout,
+	} {
+		op, ok := reg[name]
+		if !ok {
+			t.Fatalf("%s is not registered", name)
+		}
+		if op.Timeout <= budget+time.Minute {
+			t.Errorf("%s: broker timeout %v leaves under a minute over the helper budget %v", name, op.Timeout, budget)
+		}
+	}
+	unit, err := os.ReadFile("../../../packaging/common/homelab-control-storage-apply@.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range strings.Split(string(unit), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "TimeoutStartSec="); ok {
+			d, err := time.ParseDuration(strings.ReplaceAll(v, "min", "m"))
+			if err != nil {
+				t.Fatalf("TimeoutStartSec=%s: %v", v, err)
+			}
+			if d <= storageapply.MkfsTimeout+storageapply.ReadBackTimeout {
+				t.Errorf("unit TimeoutStartSec %v does not outlast the longest command", d)
+			}
+			return
+		}
+	}
+	t.Error("the storage write unit has no TimeoutStartSec")
 }
