@@ -140,6 +140,12 @@ by-id path once and keeps that file open through the command and the GPT read-ba
   repeated up to three times, 300 ms apart, so a udev probe right after a table change does not refuse;
 - sfdisk and mkfs.ext4 get that open file as their fd 3 and the path `/dev/fd/3`, never the by-id path,
   so a link that changes after the check cannot send the write to another disk.
+- with the file still open, the whole review runs once more and its digest must equal the reviewed one,
+  or the write is refused (`conflict`). A device number cannot pass to another disk while the device is
+  held open, so this ties the pinned file to the reviewed identity, its uniqueness, the partition extent
+  and the geometry; the pin's own check covers only the device number (independent review, #239).
+- the directories the scan reads are listed in batches of 256 and refused as soon as a limit is passed,
+  so a very large fd table is not held in memory first.
 
 This needs `CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH` in the unit, which the first version of this ADR
 withheld. `/proc/<pid>/fd` is mode 0500 and owned by the process's user, so listing it needs

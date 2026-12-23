@@ -57,7 +57,6 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	if dev == nil {
 		return -1, nil, errors.New("refused: no pinned device")
 	}
-	args := append(slices.Clone(argv[1:len(argv)-1]), pinnedDevice)
 	if len(stdin) > 0 && !storageapply.ReadsStdin(argv) {
 		return -1, nil, errors.New("refused: this command takes no input")
 	}
@@ -67,10 +66,7 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.ExtraFiles = []*os.File{dev}
-	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
-	cmd.Stdin = bytes.NewReader(stdin)
+	cmd := command(ctx, bin, argv, stdin, dev)
 	stdout, stderr := &capped{n: maxStdout}, &capped{n: maxStderr}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err = cmd.Run()
@@ -84,4 +80,16 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 		return -1, nil, err
 	}
 	return 0, stdout.buf.Bytes(), nil
+}
+
+// command builds the child: argv with its device path replaced by the pinned
+// device, which is the child's fd 3 and the only file it inherits, a fixed
+// environment and the given stdin.
+func command(ctx context.Context, bin string, argv []string, stdin []byte, dev *os.File) *exec.Cmd {
+	args := append(slices.Clone(argv[1:len(argv)-1]), pinnedDevice)
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.ExtraFiles = []*os.File{dev}
+	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
+	cmd.Stdin = bytes.NewReader(stdin)
+	return cmd
 }
