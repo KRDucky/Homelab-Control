@@ -397,6 +397,17 @@ and route keep their names to leave reviewed callers alone. Scope and risk are u
 - **Audit.** The API audit names only `ext4`, `xfs`, `btrfs` (or none, meaning ext4) and the identity kinds
   `wwn`, `nvme-uuid` and `serial`; anything else is recorded as `invalid args`.
 
+#### Round 2 (Codex, 2026-12-23)
+
+- The UUID scan fails closed (see the mount kinds' round 2): a device whose size cannot be read, or that
+  has neither a readable superblock nor a udev record, refuses. A device the sandbox cannot open is judged
+  by udev's probe record alone.
+- A duplicate UUID found before `systemctl start` only undoes the table and the directory; no `stop`
+  runs, so a filesystem someone mounted at the path meanwhile stays mounted. The regression asserts the
+  exact commands run (two reloads, no start, no stop) with a foreign mount appearing during the scan.
+- OpenAPI describes mounts of ext4, XFS and Btrfs, the duplicate-UUID conflict, and the empty
+  `filesystem` default of a format.
+
 ## LVM RAID volume groups (S3, 2026-12-22)
 
 Kind `lvm.raid.create`, broker ops `storage.lvm.create.*`, scope `storage.lvm` (implied by nothing). Risk is

@@ -4653,7 +4653,7 @@ paths:
                 identity_kind: { type: string, enum: [wwn, nvme-uuid, serial] }
                 identity_value: { type: string, maxLength: 128 }
                 confirm: { type: array, items: { type: string }, minItems: 1, maxItems: 1 }
-                filesystem: { type: string, enum: [ext4, xfs, btrfs], description: 'Filesystem to make (S4). Absent or empty means ext4. btrfs is a single-device filesystem.' }
+                filesystem: { type: string, enum: ['', ext4, xfs, btrfs], description: 'Filesystem to make (S4). Absent or empty means ext4. btrfs is a single-device filesystem.' }
       responses:
         '200': { description: Plan token. The disk was not formatted., content: { application/json: { schema: { $ref: '#/components/schemas/Ext4FormatPlan' } } } }
         '400': { description: Invalid JSON or identity, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -4690,7 +4690,7 @@ paths:
                 identity_kind: { type: string, enum: [wwn, nvme-uuid, serial] }
                 identity_value: { type: string, maxLength: 128 }
                 confirm: { type: array, items: { type: string }, minItems: 1, maxItems: 1 }
-                filesystem: { type: string, enum: [ext4, xfs, btrfs], description: 'Filesystem to make (S4). Absent or empty means ext4. btrfs is a single-device filesystem.' }
+                filesystem: { type: string, enum: ['', ext4, xfs, btrfs], description: 'Filesystem to make (S4). Absent or empty means ext4. btrfs is a single-device filesystem.' }
                 token: { type: string, description: Single-use plan token from POST /ext4/format/plan }
       responses:
         '200': { description: Outcome. Succeeded means mkfs.ext4 exited 0 and the device identity still matched., content: { application/json: { schema: { $ref: '#/components/schemas/Ext4FormatOutcome' } } } }
@@ -5588,14 +5588,16 @@ paths:
         '503': { description: 'Audit unavailable before exec, the broker journal is down, or the storage write helper is not enabled', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/mount/plan:
     post:
-      summary: Review a persistent ext4 mount under /mnt or /srv (scope storage.mount). Nothing is mounted.
+      summary: Review a persistent ext4, XFS or Btrfs mount under /mnt or /srv (scope storage.mount). Nothing is mounted.
       description: >
         Requires storage.mount (partition and format scopes do not grant it).
-        The storage write helper (ADR 0019, kind fs.mount.ext4) reads the ext4
-        superblock UUID itself, checks that the disk is unmounted and carries no
-        storage label, that the mount point is missing or an empty directory and
-        not a mount point, and that /etc/fstab has no line for that path, that
-        filesystem or that disk. The plan shows the exact fstab line
+        The storage write helper (ADR 0019, kind fs.mount.ext4, which covers
+        ext4, XFS and Btrfs) reads the filesystem's own superblock for its type
+        and UUID, checks that the disk is unmounted and carries no storage
+        label, that no other block device carries the same filesystem UUID,
+        that the mount point is missing or an empty directory and not a mount
+        point, and that /etc/fstab has no line for that path, that filesystem
+        or that disk. The plan shows the exact fstab line
         (UUID=, nofail, x-systemd.device-timeout=10s, x-homelab-control).
         The audit record is the path.
       security: [{ session: [], csrf: [] }]
@@ -5612,8 +5614,8 @@ paths:
         '200': { description: 'Review token. Nothing is changed.', content: { application/json: { schema: { $ref: '#/components/schemas/StorageMountPlan' } } } }
         '400': { description: Malformed body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example not ext4, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: 'Already in /etc/fstab, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example no ext4, XFS or Btrfs filesystem, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Already in /etc/fstab, another block device carries the same filesystem UUID, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Broker, storage write helper, systemctl or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/mount/apply:
@@ -5643,8 +5645,8 @@ paths:
         '200': { description: 'Result. For a mount, succeeded means the reviewed disk was read back at the path; for an unmount, that nothing is mounted there and the managed line is gone. failed means the change was rolled back or not made; uncertain is not retried.', content: { application/json: { schema: { $ref: '#/components/schemas/StorageMountOutcome' } } } }
         '400': { description: Malformed body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example not ext4, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '409': { description: 'Already in /etc/fstab, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example no ext4, XFS or Btrfs filesystem, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'Already in /etc/fstab, another block device carries the same filesystem UUID, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Broker, storage write helper, systemctl or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -5731,7 +5733,7 @@ paths:
         '200': { description: 'Review token. Nothing is changed.', content: { application/json: { schema: { $ref: '#/components/schemas/StorageMountPlan' } } } }
         '400': { description: Malformed body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example not ext4, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example no ext4, XFS or Btrfs filesystem, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'Already in /etc/fstab, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Broker, storage write helper, systemctl or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
@@ -5761,7 +5763,7 @@ paths:
         '200': { description: 'Result. For a mount, succeeded means the reviewed disk was read back at the path; for an unmount, that nothing is mounted there and the managed line is gone. failed means the change was rolled back or not made; uncertain is not retried.', content: { application/json: { schema: { $ref: '#/components/schemas/StorageMountOutcome' } } } }
         '400': { description: Malformed body or token, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
-        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example not ext4, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.mount, step-up required, policy refusal (for example no ext4, XFS or Btrfs filesystem, a storage label, a mount point that is not empty, or an fstab line Homelab Control did not write), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '409': { description: 'Already in /etc/fstab, another write in progress, plan invalid or used, or the disk, the mount point or /etc/fstab changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
