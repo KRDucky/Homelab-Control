@@ -22,14 +22,14 @@ import (
 type memMounts struct {
 	fstab   string
 	blank   bool // no filesystem signature at all (a new disk)
-	mounted map[string]string
+	mounted map[string]storageapply.MountState
 	dirs    map[string]bool
 	calls   []string
 }
 
 func newMemMounts() *memMounts {
 	return &memMounts{fstab: "UUID=0a1b2c3d-0000-4000-8000-000000000001 / ext4 errors=remount-ro 0 1\n",
-		mounted: map[string]string{}, dirs: map[string]bool{}}
+		mounted: map[string]storageapply.MountState{}, dirs: map[string]bool{}}
 }
 
 func (m *memMounts) Superblock(_ string, off int64) ([]byte, error) {
@@ -42,21 +42,35 @@ func (m *memMounts) Superblock(_ string, off int64) ([]byte, error) {
 	return sb, nil
 }
 func (m *memMounts) ReadFstab() (string, error)        { return m.fstab, nil }
-func (m *memMounts) WriteFstab(t string) error         { m.fstab = t; return nil }
+func (m *memMounts) WriteFstab(_, t string) error      { m.fstab = t; return nil }
 func (m *memMounts) MountPoint(p string) (bool, error) { return !m.dirs[p], nil }
 func (m *memMounts) MakeDir(p string) error            { m.dirs[p] = true; return nil }
 func (m *memMounts) RemoveDir(p string) error          { delete(m.dirs, p); return nil }
-func (m *memMounts) MountedAt(p string) (string, bool, error) {
+func (m *memMounts) MountedAt(p string) (storageapply.MountState, bool, error) {
 	r, ok := m.mounted[p]
 	return r, ok, nil
 }
-func (m *memMounts) SpecRdev(string) (string, bool) { return "", false }
+
+// SpecRdev: the test filesystem's UUID and the managed line lead to the
+// test disk.
+func (m *memMounts) SpecRdev(spec string) (string, bool) {
+	if strings.EqualFold(spec, "UUID=3f1c2a9e-4401-4b7a-8c3d-001122334455") {
+		return readyFact().Rdev, true
+	}
+	return "", false
+}
 
 func (m *memMounts) systemctl(argv []string) int {
 	m.calls = append(m.calls, strings.Join(argv[1:], " "))
 	switch argv[1] {
 	case "start":
-		m.mounted["/mnt/data"] = readyFact().Rdev
+		st := storageapply.MountState{Rdev: readyFact().Rdev}
+		for _, l := range strings.Split(m.fstab, "\n") {
+			if f := strings.Fields(l); len(f) >= 4 && f[1] == "/mnt/data" {
+				st.FSType, st.ReadOnly = f[2], strings.Contains(","+f[3]+",", ",ro,")
+			}
+		}
+		m.mounted["/mnt/data"] = st
 	case "stop":
 		delete(m.mounted, "/mnt/data")
 	}
@@ -96,7 +110,7 @@ func TestMountAndUnmountThroughTheHelper(t *testing.T) {
 	if out := got.(StorageMountOutcome); out.Outcome != OutcomeSucceeded || out.Action != "mount" {
 		t.Fatalf("apply: %+v", out)
 	}
-	if !strings.Contains(m.fstab, plan.FstabLine+"\n") || m.mounted["/mnt/data"] == "" {
+	if !strings.Contains(m.fstab, plan.FstabLine+"\n") || m.mounted["/mnt/data"].Rdev == "" {
 		t.Fatalf("fstab %q mounted %v", m.fstab, m.mounted)
 	}
 	if e.host.ran() != 0 {
@@ -164,7 +178,7 @@ func TestUnmountNeedsStepUp(t *testing.T) {
 	m := newMemMounts()
 	e.host.MountFS = m
 	m.fstab += storageapply.ManagedLine("ext4", "3f1c2a9e-4401-4b7a-8c3d-001122334455", "/mnt/data", false) + "\n"
-	m.mounted["/mnt/data"] = readyFact().Rdev
+	m.mounted["/mnt/data"] = storageapply.MountState{Rdev: readyFact().Rdev, FSType: "ext4"}
 	got, err := storageUnmountPlan(context.Background(), e.env, unmountRaw("/mnt/data", ""))
 	if err != nil {
 		t.Fatal(err)

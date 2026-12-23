@@ -7,6 +7,7 @@ package storageapply
 import (
 	"context"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,21 +22,31 @@ type mountHost struct {
 	fstab     string
 	writes    int
 	dirs      map[string]bool // existing empty directories
-	mounted   map[string]string
+	mounted   map[string]MountState
 	sb        []byte
 	sbs       map[int64][]byte
 	specs     map[string]string // fstab source → rdev
 	startFail bool
 	wrongDev  bool
+	wrongRW   bool // systemd mounts read-write whatever the line says
 	busy      bool
 	calls     [][]string
+	// Failure injection.
+	stopErr        bool // systemctl stop does not return (the unmount still happens unless busy)
+	mountsErr      bool // mountinfo cannot be read after systemctl runs
+	reloadFails    int  // daemon-reload fails from this call on (0: never)
+	reloads        int
+	removeDirFails bool
+	onStart        func(h *mountHost) // runs when the unit starts
+	reloadHook     func()             // runs on each daemon-reload
 }
 
 func newMountHost() *mountHost {
 	u := []byte{0x3f, 0x1c, 0x2a, 0x9e, 0x44, 0x01, 0x4b, 0x7a, 0x8c, 0x3d, 0x00, 0x11, 0x22, 0x33, 0x44, 0x55}
 	return &mountHost{
 		FakeHost: &FakeHost{}, fstab: "UUID=0a1b2c3d-0000-4000-8000-000000000001 / ext4 errors=remount-ro 0 1\n",
-		dirs: map[string]bool{}, mounted: map[string]string{}, sb: superblock(ext4Magic, u), specs: map[string]string{},
+		dirs: map[string]bool{}, mounted: map[string]MountState{}, sb: superblock(ext4Magic, u),
+		specs: map[string]string{"UUID=" + testFSUUID: "254:0"},
 	}
 }
 
@@ -54,20 +65,47 @@ func (h *mountHost) Superblock(_ string, off int64) ([]byte, error) {
 	return make([]byte, superblockSize), nil
 }
 func (h *mountHost) ReadFstab() (string, error) { return h.fstab, nil }
-func (h *mountHost) WriteFstab(t string) error  { h.fstab = t; h.writes++; return nil }
+func (h *mountHost) WriteFstab(expected, t string) error {
+	if h.fstab != expected {
+		return errFstabChanged
+	}
+	h.fstab = t
+	h.writes++
+	return nil
+}
 func (h *mountHost) MountPoint(p string) (bool, error) {
 	if _, ok := h.mounted[p]; ok {
 		return false, refuse(CodePolicy, p+" is already a mount point")
 	}
 	return !h.dirs[p], nil
 }
-func (h *mountHost) MakeDir(p string) error   { h.dirs[p] = true; return nil }
-func (h *mountHost) RemoveDir(p string) error { delete(h.dirs, p); return nil }
-func (h *mountHost) MountedAt(p string) (string, bool, error) {
+func (h *mountHost) MakeDir(p string) error { h.dirs[p] = true; return nil }
+func (h *mountHost) RemoveDir(p string) error {
+	if h.removeDirFails {
+		return os.ErrPermission
+	}
+	delete(h.dirs, p)
+	return nil
+}
+func (h *mountHost) MountedAt(p string) (MountState, bool, error) {
+	if h.mountsErr && len(h.calls) > 0 {
+		return MountState{}, false, unreadable("mounts")
+	}
 	r, ok := h.mounted[p]
 	return r, ok, nil
 }
 func (h *mountHost) SpecRdev(s string) (string, bool) { r, ok := h.specs[s]; return r, ok }
+
+// lineMount reports the type of the fstab line for path and whether it
+// asks for ro.
+func (h *mountHost) lineMount(path string) (string, bool) {
+	for _, l := range strings.Split(h.fstab, "\n") {
+		if f := strings.Fields(l); len(f) >= 4 && f[1] == path {
+			return f[2], slices.Contains(strings.Split(f[3], ","), "ro")
+		}
+	}
+	return "", false
+}
 
 func (h *mountHost) Run(ctx context.Context, argv []string, stdin []byte, t time.Duration, dev *os.File) (int, []byte, error) {
 	if argv[0] != "systemctl" {
@@ -79,18 +117,33 @@ func (h *mountHost) Run(ctx context.Context, argv []string, stdin []byte, t time
 	h.calls = append(h.calls, argv)
 	path := map[string]string{"mnt-data.mount": "/mnt/data"}[argv[len(argv)-1]]
 	switch argv[1] {
+	case "daemon-reload":
+		h.reloads++
+		if h.reloadHook != nil {
+			h.reloadHook()
+		}
+		if h.reloadFails > 0 && h.reloads >= h.reloadFails {
+			return 1, nil, nil
+		}
 	case "start":
+		if h.onStart != nil {
+			h.onStart(h)
+		}
 		if h.startFail {
 			return 1, nil, nil
 		}
+		fstype, ro := h.lineMount(path)
+		st := MountState{Rdev: "254:0", FSType: fstype, ReadOnly: ro && !h.wrongRW}
 		if h.wrongDev {
-			h.mounted[path] = "8:99"
-		} else {
-			h.mounted[path] = "254:0"
+			st.Rdev = "8:99"
 		}
+		h.mounted[path] = st
 	case "stop":
 		if !h.busy {
 			delete(h.mounted, path)
+		}
+		if h.stopErr {
+			return -1, nil, ErrTimeout
 		}
 	}
 	return 0, nil, nil
@@ -128,7 +181,7 @@ func TestMountAddsOneLineAndMounts(t *testing.T) {
 	if out.Outcome != OutcomeSucceeded {
 		t.Fatalf("apply: %+v", out)
 	}
-	if h.fstab != before+ManagedLine("ext4", testFSUUID, "/mnt/data", false)+"\n" || !h.dirs["/mnt/data"] || h.mounted["/mnt/data"] != "254:0" {
+	if h.fstab != before+ManagedLine("ext4", testFSUUID, "/mnt/data", false)+"\n" || !h.dirs["/mnt/data"] || h.mounted["/mnt/data"].Rdev != "254:0" {
 		t.Errorf("fstab %q dirs %v mounted %v", h.fstab, h.dirs, h.mounted)
 	}
 	want := []string{"systemctl daemon-reload", "systemctl start -- mnt-data.mount"}
@@ -174,7 +227,11 @@ func TestMountRefusals(t *testing.T) {
 		"identity not reported": {func(h *mountHost, _ *Request) {
 			h.Facts = func(int) DeviceFact { f := ready(); f.Identities = nil; return f }
 		}, CodePolicy},
-		"mount point in use":         {func(h *mountHost, _ *Request) { h.mounted["/mnt/data"] = "8:1" }, CodePolicy},
+		"mount point in use": {func(h *mountHost, _ *Request) { h.mounted["/mnt/data"] = MountState{Rdev: "8:1"} }, CodePolicy},
+		// Codex review of #240, finding 1: a UUID that leads to another
+		// device (a cloned filesystem) or to none.
+		"UUID leads elsewhere":       {func(h *mountHost, _ *Request) { h.specs["UUID="+testFSUUID] = "8:99" }, CodeConflict},
+		"UUID leads nowhere":         {func(h *mountHost, _ *Request) { delete(h.specs, "UUID="+testFSUUID) }, CodeConflict},
 		"path outside /mnt and /srv": {func(_ *mountHost, r *Request) { r.Mount.Path = "/etc/x" }, CodeBadRequest},
 		"unreadable fstab line":      {func(h *mountHost, _ *Request) { h.fstab += "lonely\n" }, CodePolicy},
 		"no systemctl":               {func(h *mountHost, _ *Request) { h.Missing = true }, CodeUnavailable},
@@ -193,17 +250,39 @@ func TestMountRefusals(t *testing.T) {
 }
 
 // A mount that does not come up is rolled back: the old table, no new
-// directory, and the result says so.
+// directory, and the result says so. Something wrong that was mounted is
+// uncertain even when the rollback succeeds (Codex review of #240, findings
+// 1 and 7).
 func TestMountRollsBack(t *testing.T) {
-	for name, set := range map[string]func(*mountHost){
-		"start fails":  func(h *mountHost) { h.startFail = true },
-		"wrong device": func(h *mountHost) { h.wrongDev = true },
+	for name, c := range map[string]struct {
+		set     func(*mountHost, *Request)
+		outcome string
+	}{
+		"start fails":  {func(h *mountHost, _ *Request) { h.startFail = true }, OutcomeFailed},
+		"wrong device": {func(h *mountHost, _ *Request) { h.wrongDev = true }, OutcomeUncertain},
+		"read-write despite ro": {func(h *mountHost, r *Request) {
+			h.wrongRW = true
+			r.Mount.ReadOnly = true
+		}, OutcomeUncertain},
+		"UUID moves before the start": {func(h *mountHost, _ *Request) {
+			h.reloadHook = func() { h.specs["UUID="+testFSUUID] = "8:99" }
+		}, OutcomeFailed},
+		"identity changes after the mount": {func(h *mountHost, _ *Request) {
+			h.Facts = func(n int) DeviceFact {
+				f := ready()
+				if n >= 3 { // review, apply review, then after the mount
+					f.Identities = nil
+				}
+				return f
+			}
+		}, OutcomeUncertain},
 	} {
 		h := newMountHost()
-		set(h)
+		req := mountReq()
+		c.set(h, &req)
 		before := h.fstab
-		out := mountThenApply(t, h, mountReq())
-		if out.Outcome != OutcomeFailed || !strings.Contains(out.Message, "/etc/fstab was restored") {
+		out := mountThenApply(t, h, req)
+		if out.Outcome != c.outcome || !strings.Contains(out.Message, "/etc/fstab was restored") {
 			t.Errorf("%s: %+v", name, out)
 		}
 		if h.fstab != before || h.dirs["/mnt/data"] {
@@ -287,6 +366,100 @@ func TestSystemctlGrammar(t *testing.T) {
 	} {
 		if ValidArgv(a) {
 			t.Errorf("accepted %v", a)
+		}
+	}
+}
+
+// mountedHost has /mnt/data mounted and listed, ready for an unmount.
+func mountedHost(t *testing.T) *mountHost {
+	t.Helper()
+	h := newMountHost()
+	if out := mountThenApply(t, h, mountReq()); out.Outcome != OutcomeSucceeded {
+		t.Fatal(out)
+	}
+	h.calls = nil
+	return h
+}
+
+// Codex review of #240, finding 4: an unmount never stops a filesystem other
+// than the one its line names, at review or after one appeared since.
+func TestUnmountRefusesAForeignMount(t *testing.T) {
+	h := mountedHost(t)
+	h.mounted["/mnt/data"] = MountState{Rdev: "8:50", FSType: "ext4"}
+	if r := Review(h, unmountReq()); r.Code != CodeConflict {
+		t.Fatalf("foreign mount: %+v", r)
+	}
+	h = mountedHost(t)
+	r := Review(h, unmountReq())
+	h.mounted["/mnt/data"] = MountState{Rdev: "8:50", FSType: "ext4"}
+	req := unmountReq()
+	req.Mode, req.Digest = ModeApply, r.Digest
+	if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.calls) != 0 {
+		t.Fatalf("replaced after review: %+v calls=%v", out, h.calls)
+	}
+}
+
+// Codex review of #240, finding 6: a systemctl error is checked against the
+// mounts; only "still mounted" is a failure, the rest is uncertain.
+func TestUnmountReconcilesSystemctlErrors(t *testing.T) {
+	for name, c := range map[string]struct {
+		set     func(*mountHost)
+		outcome string
+		words   string
+	}{
+		"stop times out but unmounts": {func(h *mountHost) { h.stopErr = true }, OutcomeUncertain, "is no longer mounted"},
+		"stop times out, still mounted": {func(h *mountHost) {
+			h.stopErr = true
+			h.busy = true
+		}, OutcomeFailed, "is still mounted"},
+		"mounts unreadable after stop": {func(h *mountHost) { h.mountsErr = true }, OutcomeUncertain, "could not be read"},
+		"reload fails":                 {func(h *mountHost) { h.reloadFails = h.reloads + 1 }, OutcomeUncertain, "daemon-reload"},
+	} {
+		h := mountedHost(t)
+		c.set(h)
+		before := h.fstab
+		out := mountThenApply(t, h, unmountReq())
+		if out.Outcome != c.outcome || !strings.Contains(out.Message, c.words) {
+			t.Errorf("%s: %+v", name, out)
+		}
+		if name != "reload fails" && h.fstab != before {
+			t.Errorf("%s: fstab changed", name)
+		}
+	}
+}
+
+// Codex review of #240, findings 3 and 6: an edit to /etc/fstab during the
+// mount is never overwritten, and a rollback step that fails is uncertain.
+func TestMountRollbackNeverHidesAFailure(t *testing.T) {
+	for name, c := range map[string]struct {
+		set   func(*mountHost)
+		words string
+	}{
+		"fstab edited during the start": {func(h *mountHost) {
+			h.startFail = true
+			h.onStart = func(h *mountHost) { h.fstab += "# admin edit\n" }
+		}, "changed by someone else"},
+		"reload fails in the rollback": {func(h *mountHost) {
+			h.startFail = true
+			h.reloadFails = 2
+		}, "daemon-reload"},
+		"directory not removed": {func(h *mountHost) {
+			h.startFail = true
+			h.removeDirFails = true
+		}, "could not be removed"},
+		"mounts unreadable": {func(h *mountHost) {
+			h.wrongDev = true
+			h.mountsErr = true
+		}, "could not be confirmed unmounted"},
+	} {
+		h := newMountHost()
+		c.set(h)
+		out := mountThenApply(t, h, mountReq())
+		if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, c.words) {
+			t.Errorf("%s: %+v", name, out)
+		}
+		if name == "fstab edited during the start" && !strings.Contains(h.fstab, "# admin edit") {
+			t.Errorf("%s: the edit was lost:\n%s", name, h.fstab)
 		}
 	}
 }

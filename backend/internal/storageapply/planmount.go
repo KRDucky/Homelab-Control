@@ -27,6 +27,9 @@ type mountPlan struct {
 	line          string // added or removed
 	create        bool   // the mount point does not exist yet
 	rdev          string // the device that must appear at path (mount)
+	fs, uuid      string // the filesystem type and UUID the line names (mount)
+	readOnly      bool
+	byID, key     string // the reviewed disk and identity, checked again after the mount
 }
 
 func fstabDigest(text string) string {
@@ -67,7 +70,19 @@ func reviewMount(host Host, req Request) (plan, error) {
 		}
 		m.after, m.line = after, strings.TrimSpace(removed)
 		p.facts.FstabLine = m.line
-		p.digest = digest([]string{req.Kind, path, fstabDigest(fstab), m.line})
+		// Whatever is mounted at path must be the filesystem of the managed
+		// line: never stop a filesystem mounted there by hand over it.
+		state, mounted, err := host.MountedAt(path)
+		if err != nil {
+			return plan{}, err
+		}
+		if mounted {
+			f := strings.Fields(m.line) // source, path, type, options...
+			if r, ok := host.SpecRdev(f[0]); !ok || r != state.Rdev || state.FSType != f[2] {
+				return plan{}, refuse(CodeConflict, "the filesystem mounted at "+path+" is not the one its /etc/fstab line names; unmount it by hand")
+			}
+		}
+		p.digest = digest([]string{req.Kind, path, fstabDigest(fstab), m.line, strconv.FormatBool(mounted), state.Rdev})
 		return p, nil
 	}
 
@@ -114,11 +129,16 @@ func reviewMount(host Host, req Request) (plan, error) {
 			return plan{}, refuse(CodeConflict, "this disk is already in /etc/fstab (line "+strconv.Itoa(e.Line)+")")
 		}
 	}
+	// systemd mounts the device the UUID link names. It must name the
+	// reviewed device: a clone with the same UUID could be mounted instead.
+	if r, ok := host.SpecRdev("UUID=" + uuid); !ok || r != fact.Rdev {
+		return plan{}, refuse(CodeConflict, "the filesystem UUID "+uuid+" does not lead to this disk (another disk may hold a copy of the filesystem), so the mount cannot be tied to it")
+	}
 	create, err := host.MountPoint(path)
 	if err != nil {
 		return plan{}, err
 	}
-	m.create, m.rdev = create, fact.Rdev
+	m.create, m.rdev, m.fs, m.uuid, m.readOnly, m.byID, m.key = create, fact.Rdev, fs, uuid, req.Mount.ReadOnly, req.Device.ByID, key
 	m.line = ManagedLine(fs, uuid, path, req.Mount.ReadOnly)
 	m.after = AppendLine(fstab, m.line)
 	p.facts.Rdev, p.facts.FSType, p.facts.FSUUID, p.facts.FstabLine = fact.Rdev, fs, uuid, m.line
@@ -144,8 +164,10 @@ func systemctl(ctx context.Context, host Host, args ...string) (bool, string) {
 }
 
 // applyMount changes the mount after a fresh review gave the reviewed digest.
-// A mount that does not come up is rolled back: the line is removed and a
-// directory the helper made is removed. Nothing is retried.
+// A mount that does not come up, or comes up wrong, is rolled back: the line
+// is removed and a directory the helper made is removed. Nothing is retried.
+// Failed means nothing changed; every case the helper cannot confirm is
+// uncertain.
 func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 	m := p.mount
 	started := time.Now().UTC()
@@ -156,19 +178,7 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		return out
 	}
 	if req.Kind == KindUnmount {
-		if ok, why := systemctl(ctx, host, "stop", "--", m.unit); !ok {
-			return finish(OutcomeFailed, "systemctl stop "+m.unit+" "+why+"; /etc/fstab was not changed")
-		}
-		if _, mounted, err := host.MountedAt(m.path); err != nil || mounted {
-			return finish(OutcomeFailed, m.path+" is still mounted (a program may be using it); /etc/fstab was not changed")
-		}
-		if err := host.WriteFstab(m.after); err != nil {
-			return finish(OutcomeUncertain, m.path+" was unmounted, but its /etc/fstab line could not be removed, so it mounts again at boot")
-		}
-		if ok, why := systemctl(ctx, host, "daemon-reload"); !ok {
-			return finish(OutcomeUncertain, m.path+" was unmounted and its /etc/fstab line removed, but systemctl daemon-reload "+why)
-		}
-		return finish(OutcomeSucceeded, m.path+" was unmounted and its /etc/fstab line removed (copy in "+FstabBackup+"). The directory was kept.")
+		return applyUnmount(ctx, host, m, finish)
 	}
 
 	if m.create {
@@ -176,35 +186,115 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 			return finish(OutcomeFailed, "the mount point "+m.path+" could not be created; nothing was changed")
 		}
 	}
-	rollback := func(why string) Result {
-		_, _ = systemctl(ctx, host, "stop", "--", m.unit)
+	removeDir := func() string {
+		if m.create {
+			if err := host.RemoveDir(m.path); err != nil {
+				return "; the directory " + m.path + " it made could not be removed"
+			}
+		}
+		return ""
+	}
+	// rollback undoes the line and the directory. A wrong mount stays
+	// uncertain even when everything is undone: something was mounted.
+	rollback := func(why string, wrong bool) Result {
+		var left []string
+		if ok, how := systemctl(ctx, host, "stop", "--", m.unit); !ok {
+			left = append(left, "systemctl stop "+how)
+		}
 		if _, mounted, err := host.MountedAt(m.path); err != nil || mounted {
 			return finish(OutcomeUncertain, why+"; then "+m.path+" could not be confirmed unmounted, and the /etc/fstab line was left in place")
 		}
-		if err := host.WriteFstab(m.before); err != nil {
+		switch err := host.WriteFstab(m.after, m.before); {
+		case errors.Is(err, errFstabChanged):
+			return finish(OutcomeUncertain, why+"; then /etc/fstab had been changed by someone else, so its new line was left in place")
+		case err != nil:
 			return finish(OutcomeUncertain, why+"; then /etc/fstab could not be restored (copy in "+FstabBackup+")")
 		}
-		_, _ = systemctl(ctx, host, "daemon-reload")
-		if m.create {
-			_ = host.RemoveDir(m.path)
+		if ok, how := systemctl(ctx, host, "daemon-reload"); !ok {
+			left = append(left, "systemctl daemon-reload "+how)
+		}
+		if d := removeDir(); d != "" {
+			left = append(left, strings.TrimPrefix(d, "; "))
+		}
+		if len(left) > 0 || wrong {
+			msg := why + "; /etc/fstab was restored"
+			if len(left) > 0 {
+				msg += ", but " + strings.Join(left, ", and ")
+			}
+			return finish(OutcomeUncertain, msg)
 		}
 		return finish(OutcomeFailed, why+"; /etc/fstab was restored")
 	}
-	if err := host.WriteFstab(m.after); err != nil {
-		if m.create {
-			_ = host.RemoveDir(m.path)
+	if err := host.WriteFstab(m.before, m.after); err != nil {
+		why := "/etc/fstab could not be written; nothing was mounted"
+		if errors.Is(err, errFstabChanged) {
+			why = "/etc/fstab was changed by someone else since the review; nothing was mounted"
 		}
-		return finish(OutcomeFailed, "/etc/fstab could not be written; nothing was mounted")
+		if left := removeDir(); left != "" {
+			return finish(OutcomeUncertain, why+left)
+		}
+		return finish(OutcomeFailed, why)
 	}
 	if ok, why := systemctl(ctx, host, "daemon-reload"); !ok {
-		return rollback("systemctl daemon-reload " + why)
+		return rollback("systemctl daemon-reload "+why, false)
+	}
+	// Last checks before systemd mounts: the mount point is still a plain
+	// empty directory under trusted parents, and the UUID still leads to the
+	// reviewed device.
+	if _, err := host.MountPoint(m.path); err != nil {
+		return rollback(m.path+" changed before the mount", false)
+	}
+	if r, ok := host.SpecRdev("UUID=" + m.uuid); !ok || r != m.rdev {
+		return rollback("the filesystem UUID no longer leads to the reviewed disk", false)
 	}
 	if ok, why := systemctl(ctx, host, "start", "--", m.unit); !ok {
-		return rollback("systemctl start " + m.unit + " " + why)
+		return rollback("systemctl start "+m.unit+" "+why, false)
 	}
-	rdev, mounted, err := host.MountedAt(m.path)
-	if err != nil || !mounted || rdev != m.rdev {
-		return rollback(fmt.Sprintf("%s did not show the reviewed disk after the mount", m.path))
+	state, mounted, err := host.MountedAt(m.path)
+	switch {
+	case err != nil || !mounted:
+		return rollback(m.path+" did not show a mount after systemctl start", false)
+	case state.Rdev != m.rdev:
+		return rollback(m.path+" showed another device than the reviewed disk after the mount", true)
+	case state.FSType != m.fs || state.ReadOnly != m.readOnly:
+		return rollback(fmt.Sprintf("%s was mounted as %s (read-only %v), not as the reviewed %s (read-only %v)", m.path, state.FSType, state.ReadOnly, m.fs, m.readOnly), true)
+	}
+	if fact, err := host.Inspect(m.byID); err != nil || fact.Rdev != m.rdev || !slices.Contains(fact.Identities, m.key) {
+		return rollback("the disk no longer reports the reviewed identity after the mount", true)
+	} else if _, shared := fact.Shared[m.key]; shared {
+		return rollback("another disk reports the reviewed identity after the mount", true)
 	}
 	return finish(OutcomeSucceeded, m.path+" is mounted and listed in /etc/fstab (copy of the old table in "+FstabBackup+"). It mounts again at boot; a missing disk does not stop the boot.")
+}
+
+// applyUnmount stops the mount unit, then removes the line. A systemctl
+// failure is checked against mountinfo: still mounted is a failure with
+// nothing changed; anything the helper cannot confirm is uncertain.
+func applyUnmount(ctx context.Context, host Host, m *mountPlan, finish func(string, string) Result) Result {
+	if ok, why := systemctl(ctx, host, "stop", "--", m.unit); !ok {
+		switch _, mounted, err := host.MountedAt(m.path); {
+		case err != nil:
+			return finish(OutcomeUncertain, "systemctl stop "+m.unit+" "+why+", and the mounts could not be read; /etc/fstab was not changed")
+		case mounted:
+			return finish(OutcomeFailed, "systemctl stop "+m.unit+" "+why+"; "+m.path+" is still mounted and /etc/fstab was not changed")
+		default:
+			return finish(OutcomeUncertain, "systemctl stop "+m.unit+" "+why+", but "+m.path+" is no longer mounted. /etc/fstab was not changed, so it mounts again at boot")
+		}
+	}
+	switch _, mounted, err := host.MountedAt(m.path); {
+	case err != nil:
+		return finish(OutcomeUncertain, "after systemctl stop the mounts could not be read; /etc/fstab was not changed")
+	case mounted:
+		return finish(OutcomeFailed, m.path+" is still mounted (a program may be using it); /etc/fstab was not changed")
+	}
+	switch err := host.WriteFstab(m.before, m.after); {
+	case errors.Is(err, errFstabChanged):
+		return finish(OutcomeUncertain, m.path+" was unmounted, but /etc/fstab had been changed by someone else, so its line was not removed and it mounts again at boot")
+	case err != nil:
+		return finish(OutcomeUncertain, m.path+" was unmounted, but its /etc/fstab line could not be removed, so it mounts again at boot")
+	}
+	if ok, why := systemctl(ctx, host, "daemon-reload"); !ok {
+		return finish(OutcomeUncertain, m.path+" was unmounted and its /etc/fstab line removed, but systemctl daemon-reload "+why)
+	}
+	return finish(OutcomeSucceeded, m.path+" was unmounted and its /etc/fstab line removed (copy in "+FstabBackup+"). The directory was kept.")
 }

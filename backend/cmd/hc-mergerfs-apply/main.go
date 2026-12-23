@@ -417,14 +417,22 @@ func persist(root string, spec mergerfsapply.Spec) error {
 	if err != nil {
 		return err
 	}
-	if err := backupAndWrite(fstab, under(root, mergerfsapply.FstabBackup), []byte(merged)); err != nil {
+	// /etc/fstab is shared with hc-storage-apply: replace it only if it still
+	// holds what was read, under the lock both helpers take.
+	if err := os.MkdirAll(dirOf(fstab), 0o755); err != nil {
+		return err
+	}
+	if err := safefile.Replace(fstab, under(root, mergerfsapply.FstabBackup), old, []byte(merged), maxFileBytes); err != nil {
+		if errors.Is(err, safefile.ErrChanged) {
+			return errors.New("/etc/fstab was changed by someone else while it was being updated; it was not written")
+		}
 		return err
 	}
 	if err := backupAndWrite(snap, under(root, mergerfsapply.SnapraidBak), []byte(conf)); err != nil {
 		if old == nil {
 			_ = os.Remove(fstab)
 		} else {
-			_ = backupAndWrite(fstab, under(root, mergerfsapply.FstabBackup), old)
+			_ = safefile.Replace(fstab, "", []byte(merged), old, maxFileBytes)
 		}
 		return err
 	}
