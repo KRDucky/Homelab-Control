@@ -226,7 +226,16 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 		return refused(fmt.Errorf("the disk was not eligible at the moment of the write: %w", err))
 	}
 	if p.digest != req.Digest {
-		return refused(refuse(CodeConflict, "the disk, the layout or /etc/fstab changed since it was reviewed"))
+		message := "the disk changed since it was reviewed"
+		switch req.Kind {
+		case KindPartitionGPT:
+			message = "the disk or partition layout changed since review"
+		case KindMountExt4:
+			message = "the disk, mount settings or /etc/fstab changed since review"
+		case KindUnmount:
+			message = "the mount or /etc/fstab changed since review"
+		}
+		return refused(refuse(CodeConflict, message))
 	}
 	if p.mount != nil {
 		return applyMount(ctx, host, req, p)

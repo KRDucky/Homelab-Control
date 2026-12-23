@@ -233,7 +233,6 @@ func (d Disks) MakeDir(path string) (string, error) {
 		}
 		return "", err
 	}
-	}
 	return dirID(fi), nil
 }
 
