@@ -327,7 +327,7 @@ func checkLV(host Host, l *lvmPlan) (string, error) {
 	return "", fmt.Errorf("%s was not found in %s", l.lv, l.vg)
 }
 
-func applyLVM(ctx context.Context, host Host, p plan) Result {
+func applyLVM(ctx context.Context, host Host, req Request, p plan) Result {
 	l := p.lvm
 	started := time.Now().UTC()
 	out := Result{Version: ProtocolVersion, Facts: p.facts, Digest: p.digest, StartedAt: &started}
@@ -354,6 +354,12 @@ func applyLVM(ctx context.Context, host Host, p plan) Result {
 			return refused(err)
 		}
 		pins = append(pins, f)
+	}
+	// The pins checked only device numbers. With every disk held open, the
+	// numbers cannot pass to other disks, so a fresh review that still
+	// matches ties each pinned disk to its reviewed identity and size.
+	if again, err := reviewLVM(host, req); err != nil || again.digest != p.digest {
+		return refused(refuse(CodeConflict, "a disk changed while the disks were being pinned; nothing was written"))
 	}
 	done := []string{}
 	run := func(argv []string, timeout time.Duration) error {

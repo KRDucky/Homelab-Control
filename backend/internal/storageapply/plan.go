@@ -236,13 +236,20 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 		return applyMount(ctx, host, req, p)
 	}
 	if p.lvm != nil {
-		return applyLVM(ctx, host, p)
+		return applyLVM(ctx, host, req, p)
 	}
 	dev, err := host.Pin(req.Device.ByID, p.facts.Rdev, p.related)
 	if err != nil {
 		return refused(err)
 	}
 	defer dev.Close()
+	// The pin checked only the device number. Review once more while the
+	// device is held open: its number cannot pass to another disk while it is
+	// open, so a fresh review that still matches ties the pinned file to the
+	// reviewed identity, uniqueness, extent and geometry.
+	if again, err := review(host, req); err != nil || again.digest != p.digest {
+		return refused(refuse(CodeConflict, "the disk changed while it was being pinned; nothing was written"))
+	}
 	started := time.Now().UTC()
 	exit, _, runErr := host.Run(ctx, p.argv, p.stdin, p.timeout, dev)
 	after, afterErr := host.Inspect(req.Device.ByID)
