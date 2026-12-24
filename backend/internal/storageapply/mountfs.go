@@ -71,6 +71,9 @@ var errDirLeft = errors.New("the mount point was created but could not be set up
 
 var errFstabChanged = refuse(CodeConflict, "/etc/fstab was changed by someone else since it was reviewed")
 
+// errFstabUnsynced: the new table is in place; only its flush failed.
+var errFstabUnsynced = errors.New("/etc/fstab was replaced, but the change could not be flushed to disk")
+
 // trustedOwner owns every directory the mount point lies in. A test sets it
 // to its own uid.
 var trustedOwner = uint32(0)
@@ -122,6 +125,8 @@ func (d Disks) replaceFstab(want []byte, text, backup string) error {
 		return errFstabChanged
 	case errors.Is(err, safefile.ErrBusy):
 		return refuse(CodeUnavailable, "another program held the /etc/fstab lock too long")
+	case errors.Is(err, safefile.ErrUnsynced):
+		return errFstabUnsynced
 	}
 	return err
 }

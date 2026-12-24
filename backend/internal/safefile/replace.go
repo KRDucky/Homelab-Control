@@ -7,6 +7,7 @@ package safefile
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -20,6 +21,21 @@ var ErrChanged = errors.New("the file changed since it was read")
 // ErrBusy is returned when another writer held the directory lock past
 // LockTimeout. Nothing was written.
 var ErrBusy = errors.New("another program held the file's lock too long")
+
+// ErrUnsynced is returned by Replace and Remove when the change was made but
+// its directory could not be flushed: path is as asked now, and a power loss
+// may bring the old content back.
+var ErrUnsynced = errors.New("the file was changed, but the change could not be flushed to disk")
+
+// syncDir flushes a rename in dir to disk. A test seam.
+var syncDir = func(dir string) error {
+	f, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
 
 // beforeCheck runs between the temporary file's sync and the final content
 // check. A test seam.
@@ -84,7 +100,13 @@ func Remove(path string, expected []byte, max int64) error {
 	if err := matches(path, expected, max); err != nil {
 		return err
 	}
-	return os.Remove(path)
+	if err := os.Remove(path); err != nil {
+		return err
+	}
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("%w: %v", ErrUnsynced, err)
+	}
+	return nil
 }
 
 // Replace replaces path with data only if it still holds expected (nil
@@ -133,7 +155,8 @@ func Replace(path, backup string, expected, data []byte, max int64) error {
 		}
 		if backup != "" {
 			if err := writeUnique(backup, current, 0o600, -1, -1, nil); err != nil {
-				return err
+				// %v: ErrUnsynced here would claim that path was replaced.
+				return fmt.Errorf("the backup could not be written: %v", err)
 			}
 		}
 	}
@@ -183,10 +206,8 @@ func writeUnique(path string, data []byte, mode os.FileMode, uid, gid int, check
 		_ = os.Remove(tmp)
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
+	if err := syncDir(filepath.Dir(path)); err != nil {
+		return fmt.Errorf("%w: %v", ErrUnsynced, err)
 	}
-	defer dir.Close()
-	return dir.Sync()
+	return nil
 }

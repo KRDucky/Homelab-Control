@@ -175,3 +175,26 @@ func TestRemoveIsConditional(t *testing.T) {
 		t.Fatal("not removed")
 	}
 }
+
+// A failed directory flush after the rename says the file was replaced; one
+// while writing the backup does not, because path is then untouched.
+func TestReplaceReportsAFailedFlush(t *testing.T) {
+	real := syncDir
+	t.Cleanup(func() { syncDir = real })
+	syncDir = func(string) error { return syscall.EIO }
+	path := filepath.Join(t.TempDir(), "fstab")
+	if err := os.WriteFile(path, []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := Replace(path, path+".bak", []byte("a\n"), []byte("b\n"), 1<<20)
+	if b, _ := os.ReadFile(path); err == nil || errors.Is(err, ErrUnsynced) || string(b) != "a\n" {
+		t.Errorf("backup flush: %v %q", err, b)
+	}
+	err = Replace(path, "", []byte("a\n"), []byte("b\n"), 1<<20)
+	if b, _ := os.ReadFile(path); !errors.Is(err, ErrUnsynced) || string(b) != "b\n" {
+		t.Errorf("file flush: %v %q", err, b)
+	}
+	if err := Remove(path, []byte("b\n"), 1<<20); !errors.Is(err, ErrUnsynced) {
+		t.Errorf("remove flush: %v", err)
+	}
+}
