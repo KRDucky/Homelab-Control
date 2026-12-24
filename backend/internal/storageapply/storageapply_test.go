@@ -33,6 +33,8 @@ const (
 // Inspect call (1-based).
 type FakeHost struct {
 	NoMountFS
+	// SBs are the superblocks Superblock serves, by offset (zeros elsewhere).
+	SBs      map[int64][]byte
 	mu       sync.Mutex
 	Facts    func(n int) DeviceFact
 	inspects int
@@ -86,11 +88,14 @@ func (h *FakeHost) Pin(byID, rdev string, related []string) (*os.File, error) {
 }
 
 func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
-	id := kind
+	id, pkg := kind, "x"
 	if MountKind(kind) {
 		id = "systemctl"
 	}
-	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: id, Package: "x", Installed: !h.Missing}}}
+	if t := MkfsTool(kind); t != "" {
+		id, pkg = t, "pkg-of-"+t
+	}
+	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: id, Package: pkg, Installed: !h.Missing}}}
 }
 
 func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration, dev *os.File) (int, []byte, error) {
@@ -183,6 +188,8 @@ func TestValidArgv(t *testing.T) {
 		{"mkfs.ext4", "-q", "--", testByID},
 		{"mkfs.ext4", "-q", "--", testByID + "-part1"},
 		{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/virtio-mmvtestdisk01"},
+		{"mkfs.xfs", "-q", "--", testByID},
+		{"mkfs.btrfs", "-q", "--", testByID + "-part1"},
 	}
 	for _, a := range ok {
 		if !ValidArgv(a) {
@@ -199,7 +206,10 @@ func TestValidArgv(t *testing.T) {
 		{"mkfs.ext4", "-q", "--", "/dev/disk/by-path/pci-0000:00:1f.2-ata-1"},
 		{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/dm-name-vg-lv"},
 		{"mkfs.ext4", "-q", "--", testByID, testByID},
-		{"mkfs.xfs", "-q", "--", testByID},
+		{"mkfs.vfat", "-q", "--", testByID},
+		{"mkfs.xfs", "-f", "--", testByID},
+		{"mkfs.btrfs", "-q", "-f", "--", testByID},
+		{"mkfs.xfs", "-q", "--", "/dev/vda"},
 		{"wipefs", "-a", testByID},
 		{"sh", "-c", "true"},
 		{},
@@ -280,7 +290,7 @@ func TestReviewRefusesIneligibleDisks(t *testing.T) {
 			t.Errorf("%s: %+v", name, r)
 		}
 	}
-	if r := Review(&FakeHost{Missing: true}, mkfsReq()); r.Code != CodePolicy {
+	if r := Review(&FakeHost{Missing: true}, mkfsReq()); r.Code != CodeUnavailable || r.Digest != "" {
 		t.Errorf("tool missing: %+v", r)
 	}
 	member := &FakeHost{Facts: func(int) DeviceFact {
@@ -305,7 +315,7 @@ func TestReviewRefusesIneligibleDisks(t *testing.T) {
 		t.Errorf("weak identity: %+v", r)
 	}
 	req = mkfsReq()
-	req.Kind = "fs.mkfs.xfs"
+	req.Kind = "fs.mkfs.vfat"
 	if r := Review(&FakeHost{}, req); r.Code != CodeBadRequest {
 		t.Errorf("unknown kind: %+v", r)
 	}
@@ -404,7 +414,7 @@ func TestPartitionSymlinkIsBusy(t *testing.T) {
 	if !parts["8:1"] || !parts["8:2"] || parts["8:0"] {
 		t.Fatalf("%#v", parts)
 	}
-	if !mountBusy("36 35 8:1 / /mnt rw - ext4 /dev/vda1 rw\n", "8:0", parts) {
+	if !mountBusy("36 35 8:1 / /mnt rw - ext4 /dev/vda1 rw\n", "8:0", parts, nil) {
 		t.Fatal("mounted symlink partition not busy")
 	}
 	if busy, err := d.swapBusy("Filename Type\n8:2 partition\n", "8:0", parts); err != nil || !busy {
@@ -414,9 +424,9 @@ func TestPartitionSymlinkIsBusy(t *testing.T) {
 
 func TestMountBusy(t *testing.T) {
 	parts := map[string]bool{"254:1": true}
-	if !mountBusy("36 35 254:0 / /mnt rw - ext4 /dev/vda rw\n", "254:0", nil) ||
-		!mountBusy("36 35 254:1 / /mnt rw - ext4 /dev/vda1 rw\n", "254:0", parts) ||
-		mountBusy("36 35 8:0 / / rw - ext4 /dev/sda rw\n", "254:0", parts) {
+	if !mountBusy("36 35 254:0 / /mnt rw - ext4 /dev/vda rw\n", "254:0", nil, nil) ||
+		!mountBusy("36 35 254:1 / /mnt rw - ext4 /dev/vda1 rw\n", "254:0", parts, nil) ||
+		mountBusy("36 35 8:0 / / rw - ext4 /dev/sda rw\n", "254:0", parts, nil) {
 		t.Fatal("mountBusy")
 	}
 }
@@ -533,19 +543,21 @@ func TestMemberLabel(t *testing.T) {
 		img  []byte
 		want string
 	}{
-		"blank":            {make([]byte, size), ""},
-		"zfs label 0":      {put(zfsNVOffset+100, []byte("pool_guid")), "ZFS pool"},
-		"zfs label 1":      {put(zfsLabelSize+zfsNVOffset+9, []byte("pool_guid")), "ZFS pool"},
-		"zfs label 3 only": {put(size-zfsLabelSize+zfsNVOffset+77, []byte("pool_guid")), "ZFS pool"},
-		"zfs hot spare":    {put(zfsNVOffset+40, []byte("is_spare")), "ZFS pool"},
-		"zfs l2arc":        {put(zfsLabelSize+zfsNVOffset+40, []byte("is_l2cache")), "ZFS pool"},
-		"lvm sector 1":     {put(512, lvm), "LVM physical volume"},
-		"md 1.2":           {put(4096, le(mdMagic)), "md array"},
-		"md 1.0":           {put(((size/512-16)&^7)*512, le(mdMagic)), "md array"},
-		"md 0.90":          {put(size-64<<10, le(mdMagic)), "md array"},
-		"btrfs":            {put(64<<10+64, []byte("_BHRfS_M")), "Btrfs"},
-		"ext4 is not one":  {put(1024+0x38, []byte{0x53, 0xef}), ""},
-		"name outside nv":  {put(zfsLabelSize-8, []byte("pool_guid")), ""},
+		"blank":             {make([]byte, size), ""},
+		"zfs label 0":       {put(zfsNVOffset+100, []byte("pool_guid")), "ZFS pool"},
+		"zfs label 1":       {put(zfsLabelSize+zfsNVOffset+9, []byte("pool_guid")), "ZFS pool"},
+		"zfs label 3 only":  {put(size-zfsLabelSize+zfsNVOffset+77, []byte("pool_guid")), "ZFS pool"},
+		"zfs hot spare":     {put(zfsNVOffset+40, []byte("is_spare")), "ZFS pool"},
+		"zfs l2arc":         {put(zfsLabelSize+zfsNVOffset+40, []byte("is_l2cache")), "ZFS pool"},
+		"lvm sector 1":      {put(512, lvm), "LVM physical volume"},
+		"md 1.2":            {put(4096, le(mdMagic)), "md array"},
+		"md 1.0":            {put(((size/512-16)&^7)*512, le(mdMagic)), "md array"},
+		"md 0.90":           {put(size-64<<10, le(mdMagic)), "md array"},
+		"btrfs two devices": {btrfsDevices(put(64<<10+64, []byte("_BHRfS_M")), 2), "multi-device Btrfs"},
+		"btrfs no count":    {put(64<<10+64, []byte("_BHRfS_M")), "multi-device Btrfs"},
+		"btrfs one device":  {btrfsDevices(put(64<<10+64, []byte("_BHRfS_M")), 1), ""},
+		"ext4 is not one":   {put(1024+0x38, []byte{0x53, 0xef}), ""},
+		"name outside nv":   {put(zfsLabelSize-8, []byte("pool_guid")), ""},
 	} {
 		got, err := memberLabel(bytes.NewReader(c.img), size)
 		if err != nil || got != c.want {
@@ -679,6 +691,162 @@ func TestHoldersDirectoryRequired(t *testing.T) {
 	}
 }
 
+// Each format kind plans exactly its own tool's one argv form, on the pinned
+// path, with the format confirmation.
+func TestReviewPlansEachFormatKind(t *testing.T) {
+	for kind, tool := range map[string]string{KindMkfsExt4: "mkfs.ext4", KindMkfsXFS: "mkfs.xfs", KindMkfsBtrfs: "mkfs.btrfs"} {
+		req := mkfsReq()
+		req.Kind = kind
+		p, err := review(&FakeHost{}, req)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		if want := []string{tool, "-q", "--", req.Device.ByID}; !slices.Equal(p.argv, want) || p.tool != tool {
+			t.Errorf("%s: argv %q tool %q", kind, p.argv, p.tool)
+		}
+		if MkfsTool(kind) != tool {
+			t.Errorf("MkfsTool(%s) = %q", kind, MkfsTool(kind))
+		}
+	}
+	if MkfsTool(KindMountExt4) != "" || MkfsTool(KindLVMRAIDCreate) != "" {
+		t.Error("MkfsTool names a tool for a kind that formats nothing")
+	}
+}
+
+// Superblock serves SBs by offset and zeros elsewhere (a blank disk).
+func (h *FakeHost) Superblock(_ string, off int64) ([]byte, error) {
+	if b, ok := h.SBs[off]; ok {
+		return b, nil
+	}
+	return make([]byte, superblockSize), nil
+}
+
+// XFS and Btrfs formats are refused at review on a disk that holds any
+// filesystem these tools would refuse to overwrite; nothing runs.
+func TestXFSAndBtrfsRefuseAnExistingFilesystem(t *testing.T) {
+	existing := map[string]map[int64][]byte{
+		"ext4":  {superblockOffset: superblock(ext4Magic, fsTestUUID)},
+		"xfs":   {xfsSuperblockOffset: xfsSuperblock(fsTestUUID)},
+		"btrfs": {btrfsSuperblockOffset: btrfsSuperblock(fsTestUUID)},
+	}
+	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
+		for fs, sbs := range existing {
+			h := &FakeHost{SBs: sbs}
+			req := mkfsReq()
+			req.Kind = kind
+			if r := Review(h, req); r.Code != CodePolicy || !strings.Contains(r.Refused, "holds a "+fs+" filesystem") || !strings.Contains(r.Refused, MkfsTool(kind)) {
+				t.Errorf("%s over %s: %+v", kind, fs, r)
+			}
+		}
+	}
+	// ext4 keeps overwriting, as reviewed before (the page warns).
+	h := &FakeHost{SBs: map[int64][]byte{xfsSuperblockOffset: xfsSuperblock(fsTestUUID)}}
+	if r := Review(h, mkfsReq()); r.Refused != "" {
+		t.Errorf("ext4 over xfs: %+v", r)
+	}
+}
+
+// pinHook runs onPin after the pin, before the review held under it.
+type pinHook struct {
+	*FakeHost
+	onPin func()
+}
+
+func (h pinHook) Pin(byID, rdev string, related []string) (*os.File, error) {
+	f, err := h.FakeHost.Pin(byID, rdev, related)
+	if err == nil && h.onPin != nil {
+		h.onPin()
+	}
+	return f, err
+}
+
+// Codex review of #242, finding 4: the check holds at apply. A blank disk is
+// reviewed (a real digest); a filesystem then appears before the apply, or
+// while the disk is pinned. The apply is refused and nothing runs.
+func TestXFSAndBtrfsApplyRefusesAFilesystemThatAppeared(t *testing.T) {
+	existing := map[string]map[int64][]byte{
+		"ext4":  {superblockOffset: superblock(ext4Magic, fsTestUUID)},
+		"xfs":   {xfsSuperblockOffset: xfsSuperblock(fsTestUUID)},
+		"btrfs": {btrfsSuperblockOffset: btrfsSuperblock(fsTestUUID)},
+	}
+	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
+		for fs, sbs := range existing {
+			for _, when := range []string{"before apply", "under the pin"} {
+				fh := &FakeHost{}
+				h := pinHook{FakeHost: fh}
+				req := mkfsReq()
+				req.Kind = kind
+				r := Review(h, req)
+				if r.Refused != "" || r.Digest == "" {
+					t.Fatalf("%s blank review: %+v", kind, r)
+				}
+				if when == "before apply" {
+					fh.SBs = sbs
+				} else {
+					h.onPin = func() { fh.SBs = sbs }
+				}
+				req.Mode, req.Digest = ModeApply, r.Digest
+				out := Apply(context.Background(), h, req)
+				if out.Refused == "" || len(fh.Runs) != 0 {
+					t.Errorf("%s over %s %s: %+v runs %v", kind, fs, when, out, fh.Runs)
+				}
+				if when == "before apply" && (out.Code != CodePolicy || !strings.Contains(out.Refused, "holds a "+fs+" filesystem")) {
+					t.Errorf("%s over %s before apply: %+v", kind, fs, out)
+				}
+			}
+		}
+	}
+}
+
+// btrfsDevices writes a Btrfs superblock's device count into img.
+func btrfsDevices(img []byte, n uint64) []byte {
+	binary.LittleEndian.PutUint64(img[64<<10+0x88:], n)
+	return img
+}
+
+// A missing mkfs tool is refused at review with the package that provides it,
+// before the disk is looked at.
+func TestMissingMkfsToolNamesItsPackage(t *testing.T) {
+	for _, kind := range []string{KindMkfsExt4, KindMkfsXFS, KindMkfsBtrfs} {
+		h := &FakeHost{Missing: true}
+		req := mkfsReq()
+		req.Kind = kind
+		if r := Review(h, req); r.Code != CodeUnavailable || !strings.Contains(r.Refused, "Install the pkg-of-"+MkfsTool(kind)+" package") {
+			t.Errorf("%s: %+v", kind, r)
+		}
+	}
+}
+
+// Btrfs reports an anonymous device number in mountinfo field 3; the disk is
+// still found busy through the mount source.
+func TestMountBusyFindsBtrfsBySource(t *testing.T) {
+	src := func(p string) string { return map[string]string{"/dev/vdc": "254:32", "/dev/vdc1": "254:33"}[p] }
+	line := "40 30 0:52 / /srv/b ro,relatime shared:1 - btrfs /dev/vdc ro,space_cache=v2\n"
+	if !mountBusy(line, "254:32", nil, src) {
+		t.Error("whole-disk btrfs not busy")
+	}
+	if !mountBusy("40 30 0:53 / /srv/c rw - btrfs /dev/vdc1 rw\n", "254:32", map[string]bool{"254:33": true}, src) {
+		t.Error("btrfs partition not busy")
+	}
+	if mountBusy(line, "254:48", nil, src) || mountBusy(line, "254:32", nil, nil) {
+		t.Error("wrong disk or no resolver reported busy")
+	}
+	if got := mountSource(strings.Fields(line), src); got != "254:32" {
+		t.Errorf("source %q", got)
+	}
+	// Codex review of #242, finding 2: an XFS or ext4 line keeps its device
+	// number; its source path is not followed, even when it leads to the disk.
+	for _, l := range []string{
+		"40 30 8:17 / /srv/x rw - xfs /dev/vdc rw\n",
+		"40 30 8:17 / /srv/x rw - ext4 /dev/vdc rw\n",
+		"40 30 8:17 / /srv/x rw - btrfs /dev/vdc rw\n", // not anonymous
+	} {
+		if mountBusy(l, "254:32", nil, src) || mountSource(strings.Fields(l), src) != "" {
+			t.Errorf("followed the source of %q", l)
+		}
+	}
+}
+
 // Council S2-pin finding 2: exit 0 with the same device number is a success
 // only while the disk still reports the reviewed identity and no other disk
 // reports it. Otherwise the result is uncertain, for GPT and ext4 alike.
@@ -717,6 +885,24 @@ func TestApplyIsUncertainWhenTheIdentityChanged(t *testing.T) {
 		h := &FakeHost{}
 		if res := reviewThenApply(t, h, req); res.Outcome != OutcomeSucceeded {
 			t.Fatalf("unchanged %s: %+v", req.Kind, res)
+		}
+	}
+}
+
+// The S2-pin identity rule covers the XFS and Btrfs formats too.
+func TestXFSAndBtrfsAreUncertainWhenTheIdentityChanged(t *testing.T) {
+	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
+		req := mkfsReq()
+		req.Kind = kind
+		h := &FakeHost{Facts: func(n int) DeviceFact {
+			if n >= 4 { // review, apply review, pinned review, then after the write
+				return DeviceFact{BlockDevice: true, Rdev: "254:0"}
+			}
+			return ready()
+		}}
+		res := reviewThenApply(t, h, req)
+		if res.Outcome != OutcomeUncertain || len(h.Runs) != 1 || !strings.Contains(res.Message, "no longer reports the reviewed identity") {
+			t.Fatalf("%s: %+v runs=%d", kind, res, len(h.Runs))
 		}
 	}
 }

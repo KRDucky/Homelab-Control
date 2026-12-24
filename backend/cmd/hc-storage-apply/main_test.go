@@ -29,6 +29,9 @@ func (noHost) Inspect(string) (storageapply.DeviceFact, error) {
 }
 func (noHost) Geometry(string) (uint64, uint64, error) { return 512, 8 << 20, nil }
 func (noHost) Tooling(kind string) storagecap.Tooling {
+	if t := storageapply.MkfsTool(kind); t != "" {
+		kind = t
+	}
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Installed: true}}}
 }
 func (h *noHost) Pin(string, string, []string) (*os.File, error) { return os.Open(os.DevNull) }

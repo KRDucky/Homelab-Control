@@ -24,6 +24,7 @@ type mountHost struct {
 	dirs      map[string]bool // existing empty directories
 	mounted   map[string]MountState
 	sb        []byte
+	sbs       map[int64][]byte
 	specs     map[string]string // fstab source → rdev
 	startFail bool
 	wrongDev  bool
@@ -37,12 +38,12 @@ type mountHost struct {
 	reloads        int
 	removeDirFails bool
 	onStart        func(h *mountHost) // runs when the unit starts
-	reloadHook     func()             // runs on each daemon-reload
-	startTimeout   bool               // systemctl start runs past its time (after mounting)
-	makeDirErr     error
-	stopFail       bool     // systemctl stop exits 1
-	holders        []string // devices UUIDHolders reports besides 254:0
+	holders        []string           // devices holding the filesystem UUID (nil: the test disk only)
 	holdersErr     error
+	reloadHook     func() // runs on each daemon-reload
+	startTimeout   bool   // systemctl start runs past its time (after mounting)
+	makeDirErr     error
+	stopFail       bool               // systemctl stop exits 1
 	restores       int                // RestoreFstab calls (they keep the backup)
 	onScan         func(h *mountHost) // runs during UUIDHolders
 }
@@ -56,8 +57,21 @@ func newMountHost() *mountHost {
 	}
 }
 
-func (h *mountHost) Superblock(string) ([]byte, error) { return h.sb, nil }
-func (h *mountHost) ReadFstab() (string, error)        { return h.fstab, nil }
+// Superblock serves h.sb at the ext4 offset, or h.sbs when a test sets other
+// offsets, and zeros elsewhere.
+func (h *mountHost) Superblock(_ string, off int64) ([]byte, error) {
+	if h.sbs != nil {
+		if b, ok := h.sbs[off]; ok {
+			return b, nil
+		}
+		return make([]byte, superblockSize), nil
+	}
+	if off == superblockOffset {
+		return h.sb, nil
+	}
+	return make([]byte, superblockSize), nil
+}
+func (h *mountHost) ReadFstab() (string, error) { return h.fstab, nil }
 func (h *mountHost) WriteFstab(expected, t string) error {
 	if h.fstab != expected {
 		return errFstabChanged
@@ -73,15 +87,6 @@ func (h *mountHost) RestoreFstab(expected, t string) error {
 	h.fstab = t
 	h.restores++
 	return nil
-}
-func (h *mountHost) UUIDHolders(string) ([]string, error) {
-	if h.onScan != nil {
-		h.onScan(h)
-	}
-	if h.holdersErr != nil {
-		return nil, h.holdersErr
-	}
-	return append([]string{"254:0"}, h.holders...), nil
 }
 func (h *mountHost) MountPoint(p string) (bool, error) {
 	if _, ok := h.mounted[p]; ok {
@@ -112,14 +117,25 @@ func (h *mountHost) MountedAt(p string) (MountState, bool, error) {
 }
 func (h *mountHost) SpecRdev(s string) (string, bool) { r, ok := h.specs[s]; return r, ok }
 
-// lineReadOnly reports whether the fstab line for path asks for ro.
-func (h *mountHost) lineReadOnly(path string) bool {
+func (h *mountHost) UUIDHolders(string) ([]string, error) {
+	if h.onScan != nil {
+		h.onScan(h)
+	}
+	if h.holders == nil {
+		return []string{"254:0"}, h.holdersErr
+	}
+	return h.holders, h.holdersErr
+}
+
+// lineMount reports the type of the fstab line for path and whether it
+// asks for ro.
+func (h *mountHost) lineMount(path string) (string, bool) {
 	for _, l := range strings.Split(h.fstab, "\n") {
 		if f := strings.Fields(l); len(f) >= 4 && f[1] == path {
-			return slices.Contains(strings.Split(f[3], ","), "ro")
+			return f[2], slices.Contains(strings.Split(f[3], ","), "ro")
 		}
 	}
-	return false
+	return "", false
 }
 
 func (h *mountHost) Run(ctx context.Context, argv []string, stdin []byte, t time.Duration, dev *os.File) (int, []byte, error) {
@@ -147,7 +163,8 @@ func (h *mountHost) Run(ctx context.Context, argv []string, stdin []byte, t time
 		if h.startFail {
 			return 1, nil, nil
 		}
-		st := MountState{ID: "301", Rdev: "254:0", Root: "/", FSType: "ext4", ReadOnly: h.lineReadOnly(path) && !h.wrongRW}
+		fstype, ro := h.lineMount(path)
+		st := MountState{ID: "301", Rdev: "254:0", Root: "/", FSType: fstype, ReadOnly: ro && !h.wrongRW}
 		if h.wrongDev {
 			st.Rdev = "8:99"
 		}
@@ -192,7 +209,7 @@ func TestMountAddsOneLineAndMounts(t *testing.T) {
 	before := h.fstab
 	r := Review(h, mountReq())
 	if r.Refused != "" || r.Facts.FSUUID != testFSUUID || r.Facts.MountUnit != "mnt-data.mount" ||
-		r.Facts.FstabLine != ManagedLine(testFSUUID, "/mnt/data", false) {
+		r.Facts.FstabLine != ManagedLine("ext4", testFSUUID, "/mnt/data", false) {
 		t.Fatalf("review: %+v", r)
 	}
 	req := mountReq()
@@ -201,7 +218,7 @@ func TestMountAddsOneLineAndMounts(t *testing.T) {
 	if out.Outcome != OutcomeSucceeded {
 		t.Fatalf("apply: %+v", out)
 	}
-	if h.fstab != before+ManagedLine(testFSUUID, "/mnt/data", false)+"\n" || !h.dirs["/mnt/data"] || h.mounted["/mnt/data"].Rdev != "254:0" {
+	if h.fstab != before+ManagedLine("ext4", testFSUUID, "/mnt/data", false)+"\n" || !h.dirs["/mnt/data"] || h.mounted["/mnt/data"].Rdev != "254:0" {
 		t.Errorf("fstab %q dirs %v mounted %v", h.fstab, h.dirs, h.mounted)
 	}
 	want := []string{"systemctl daemon-reload", "systemctl start -- mnt-data.mount"}
@@ -289,6 +306,9 @@ func TestMountRollsBack(t *testing.T) {
 		}, OutcomeUncertain},
 		"UUID moves before the start": {func(h *mountHost, _ *Request) {
 			h.reloadHook = func() { h.specs["UUID="+testFSUUID] = "8:99" }
+		}, OutcomeFailed},
+		"clone appears before the start": {func(h *mountHost, _ *Request) {
+			h.reloadHook = func() { h.holders = []string{"254:0", "8:99"} }
 		}, OutcomeFailed},
 		"identity changes after the mount": {func(h *mountHost, _ *Request) {
 			h.Facts = func(n int) DeviceFact {
@@ -498,6 +518,28 @@ func TestMountRollbackNeverHidesAFailure(t *testing.T) {
 	}
 }
 
+// Codex review of #242, finding 1: a filesystem UUID another block device
+// also carries (a cloned disk) is refused at review; udev could link the
+// copy at boot. An unreadable scan refuses too.
+func TestMountRefusesADuplicateUUID(t *testing.T) {
+	for name, c := range map[string]struct {
+		holders []string
+		err     error
+		code    string
+	}{
+		"clone":           {[]string{"8:99", "254:0"}, nil, CodeConflict},
+		"only elsewhere":  {[]string{"8:99"}, nil, CodeConflict},
+		"none":            {[]string{}, nil, CodeConflict},
+		"scan unreadable": {nil, refuse(CodeUnavailable, "/dev/sdz could not be read"), CodeUnavailable},
+	} {
+		h := newMountHost()
+		h.holders, h.holdersErr = c.holders, c.err
+		if r := Review(h, mountReq()); r.Code != c.code || h.writes != 0 {
+			t.Errorf("%s: %+v writes %d", name, r, h.writes)
+		}
+	}
+}
+
 // Codex review of #240 round 2 (and #242 round 2, finding 2): a refusal
 // before systemctl start never stops a mount. A filesystem someone mounts
 // at the path meanwhile stays mounted; the commands run are exactly the
@@ -512,7 +554,7 @@ func TestMountPreStartRefusalNeverStops(t *testing.T) {
 		// An administrator mounts at the path while the helper scans the
 		// devices, and the scan finds a clone.
 		"clone appears": {func(h *mountHost) {
-			h.holders = []string{"8:99"}
+			h.holders = []string{"254:0", "8:99"}
 			h.onScan = func(h *mountHost) { h.mounted["/mnt/data"] = foreign }
 		}, "same filesystem UUID"},
 		"mounted over by hand": {func(h *mountHost) { h.mounted["/mnt/data"] = foreign }, "is already a mount point"},
@@ -546,21 +588,6 @@ func TestMountPreStartRefusalNeverStops(t *testing.T) {
 	}
 }
 
-// Codex review of #242 round 2, finding 1 (ported to ext4): review refuses
-// a second device with the UUID, and a scan that cannot finish.
-func TestMountRefusesADuplicateUUID(t *testing.T) {
-	h := newMountHost()
-	h.holders = []string{"8:99"}
-	if r := Review(h, mountReq()); r.Code != CodeConflict || !strings.Contains(r.Refused, "same filesystem UUID") {
-		t.Errorf("clone: %+v", r)
-	}
-	h = newMountHost()
-	h.holdersErr = refuse(CodeUnavailable, "/dev/md0 could not be checked")
-	if r := Review(h, mountReq()); r.Code != CodeUnavailable {
-		t.Errorf("scan failed: %+v", r)
-	}
-}
-
 // Codex review of #240 round 2: a mount point MakeDir created but could
 // not set up or remove is reported, never "nothing was changed".
 func TestMountReportsAMountPointLeftBehind(t *testing.T) {
@@ -584,7 +611,7 @@ func TestMountJournalsEachStep(t *testing.T) {
 	if out := mountThenApply(t, h, mountReq()); out.Outcome != OutcomeSucceeded {
 		t.Fatalf("%+v", out)
 	}
-	want := []string{"mkdir /mnt/data", "write /etc/fstab: add " + ManagedLine(testFSUUID, "/mnt/data", false),
+	want := []string{"mkdir /mnt/data", "write /etc/fstab: add " + ManagedLine("ext4", testFSUUID, "/mnt/data", false),
 		"systemctl daemon-reload", "systemctl start -- mnt-data.mount"}
 	if !slices.Equal(steps, want) {
 		t.Errorf("journal:\n%q\nwant\n%q", steps, want)

@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -346,13 +347,18 @@ func TestRootExecConfined(t *testing.T) {
 // runs in hc-storage-apply; the broker runner has no mkfs template.
 var ext4FormatTemplateFiles = map[string]bool{
 	"internal/storageapply/grammar.go":  true, // mkfs.ext4 -q -- <by-id>, the closed grammar
-	"internal/storageapply/plan.go":     true, // names the tool in outcome messages
+	"internal/api/xfs.go":               true, // comment: the read-only page has no mkfs.xfs
+	"internal/api/f2fs.go":              true, // comment: the read-only page has no mkfs.f2fs
 	"internal/storageapply/protocol.go": true, // documents the kind
+	"internal/storageapply/fsdetect.go": true, // why XFS/Btrfs formats refuse an existing filesystem
 	"cmd/hc-storage-apply/main.go":      true, // tooling probe
 	"cmd/hc-storage-apply/run.go":       true, // trusted binary paths
 	"internal/broker/ops/ext4format.go": true, // describes the op; runs nothing
 	"internal/broker/ops/ops.go":        true, // op descriptions; runs nothing
 }
+
+// mkfsNameRE matches every format tool the helper may run.
+var mkfsNameRE = regexp.MustCompile(`mkfs\.(ext[234]|xfs|btrfs|vfat|exfat|ntfs|f2fs)\b`)
 
 // TestUnusedStorageRootTemplateConfined is T1 (PR #74 security review),
 // updated when ext4.format became the caller and again when the format moved
@@ -382,8 +388,8 @@ func TestUnusedStorageRootTemplateConfined(t *testing.T) {
 			return err
 		}
 		s := string(b)
-		if strings.Contains(s, "RootMkfsExt4") || strings.Contains(s, "mkfs.ext4") {
-			t.Errorf("%s mentions mkfs.ext4; only hc-storage-apply may run it (ADR 0019)", rel)
+		if strings.Contains(s, "RootMkfsExt4") || mkfsNameRE.MatchString(s) {
+			t.Errorf("%s mentions a mkfs tool; only hc-storage-apply may run one (ADR 0019)", rel)
 		}
 		return nil
 	})
@@ -392,7 +398,7 @@ func TestUnusedStorageRootTemplateConfined(t *testing.T) {
 	}
 	for f := range ext4FormatTemplateFiles {
 		b, err := os.ReadFile(filepath.Join(root, f))
-		if err != nil || (!strings.Contains(string(b), "RootMkfsExt4") && !strings.Contains(string(b), "mkfs.ext4")) {
+		if err != nil || (!strings.Contains(string(b), "RootMkfsExt4") && !mkfsNameRE.Match(b)) {
 			t.Errorf("%s is an ext4 format template file but does not name the template", f)
 		}
 	}

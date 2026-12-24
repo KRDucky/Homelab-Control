@@ -16,6 +16,7 @@ import (
 )
 
 type ext4FormatRequest struct {
+	Filesystem    string   `json:"filesystem"`
 	ByID          string   `json:"by_id"`
 	IdentityKind  string   `json:"identity_kind"`
 	IdentityValue string   `json:"identity_value"`
@@ -25,15 +26,27 @@ type ext4FormatRequest struct {
 
 func (req ext4FormatRequest) args() map[string]any {
 	return map[string]any{
-		"by_id": req.ByID, "identity_kind": req.IdentityKind, "identity_value": req.IdentityValue, "confirm": req.Confirm,
+		"filesystem": req.Filesystem, "by_id": req.ByID, "identity_kind": req.IdentityKind, "identity_value": req.IdentityValue, "confirm": req.Confirm,
 	}
 }
 
+// auditFilesystems and auditIdentityKinds are the closed sets the audit
+// names; any other caller text is recorded as "invalid args" (the broker
+// refuses it).
+var (
+	auditFilesystems   = map[string]bool{"": true, "ext4": true, "xfs": true, "btrfs": true}
+	auditIdentityKinds = map[string]bool{"wwn": true, "nvme-uuid": true, "serial": true}
+)
+
 func ext4FormatAudit(req ext4FormatRequest) string {
-	if req.IdentityKind == "" {
+	if !auditIdentityKinds[req.IdentityKind] || !auditFilesystems[req.Filesystem] {
 		return "invalid args"
 	}
-	return "kind=" + req.IdentityKind
+	fs := req.Filesystem
+	if fs == "" {
+		fs = "ext4"
+	}
+	return "kind=" + req.IdentityKind + " fs=" + fs
 }
 
 func (s *Server) handleExt4FormatPlan(w http.ResponseWriter, r *http.Request, sess *auth.Session, _ string) {

@@ -465,7 +465,7 @@ func Registry() map[string]Op {
 			Handle:      ext4FormatPlan, AuditArgs: ext4FormatAuditArgs,
 			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
 		{Name: "ext4.format.apply", Scope: "ext4.format", Privilege: PrivNone, Timeout: 10 * time.Minute, Admission: AdmissionControlApply,
-			Description: "Format one reviewed by-id disk with mkfs.ext4 -q through hc-storage-apply. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec. No -F",
+			Description: "Format one reviewed by-id disk with mkfs.ext4, mkfs.xfs or mkfs.btrfs -q through hc-storage-apply. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec. No -F",
 			Handle:      ext4FormatApply, AuditArgs: ext4FormatAuditArgs,
 			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
 		{Name: "storage.partition.plan", Scope: "storage.partition", Privilege: PrivNone, Timeout: 30 * time.Second, Admission: AdmissionControlPlan,

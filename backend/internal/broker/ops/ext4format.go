@@ -41,7 +41,36 @@ var ext4Write = storageWrite{
 	budget: storageapply.MkfsTimeout + storageapply.PinBudget() + time.Minute,
 }
 
+// formatFilesystems are the filesystems ext4.format can make (S4). The op
+// keeps its name; an empty filesystem is ext4, as before the field existed.
+// Each has its own helper kind, so a token reviewed for one cannot apply
+// another: the helper's digest names the kind.
+var formatFilesystems = map[string]struct {
+	write storageWrite
+	label string
+}{
+	storageapply.FSExt4:  {ext4Write, "ext4"},
+	storageapply.FSXFS:   {withKind(ext4Write, storageapply.KindMkfsXFS), "XFS"},
+	storageapply.FSBtrfs: {withKind(ext4Write, storageapply.KindMkfsBtrfs), "Btrfs (one device)"},
+}
+
+func withKind(w storageWrite, kind string) storageWrite {
+	w.kind = kind
+	return w
+}
+
+func formatFilesystem(fs string) (string, error) {
+	if fs == "" {
+		fs = storageapply.FSExt4
+	}
+	if _, ok := formatFilesystems[fs]; !ok {
+		return "", &proto.Error{Code: proto.CodeBadRequest, Message: "filesystem must be ext4, xfs or btrfs"}
+	}
+	return fs, nil
+}
+
 type ext4FormatArgs struct {
+	Filesystem    string   `json:"filesystem,omitempty"`
 	ByID          string   `json:"by_id"`
 	IdentityKind  string   `json:"identity_kind"`
 	IdentityValue string   `json:"identity_value"`
@@ -49,6 +78,7 @@ type ext4FormatArgs struct {
 }
 
 type ext4FormatApplyArgs struct {
+	Filesystem    string   `json:"filesystem,omitempty"`
 	ByID          string   `json:"by_id"`
 	IdentityKind  string   `json:"identity_kind"`
 	IdentityValue string   `json:"identity_value"`
@@ -70,7 +100,11 @@ func ext4FormatAuditArgs(raw json.RawMessage) string {
 	if err != nil {
 		return "invalid args"
 	}
-	return "kind=" + string(kind)
+	fs, err := formatFilesystem(a.Filesystem)
+	if err != nil {
+		return "invalid args"
+	}
+	return "kind=" + string(kind) + " fs=" + fs
 }
 
 // canonicalExt4Identity validates the persist identity with the shared
@@ -170,21 +204,27 @@ func ext4Device(a ext4FormatArgs) (storageapply.Request, string, error) {
 func ext4FormatPlan(ctx context.Context, env *Env, raw json.RawMessage) (any, error) {
 	var a ext4FormatArgs
 	if err := proto.DecodeArgs(raw, &a); err != nil {
-		return nil, &proto.Error{Code: proto.CodeBadRequest, Message: "arguments must be by_id, identity_kind, identity_value, and confirm"}
+		return nil, &proto.Error{Code: proto.CodeBadRequest, Message: "arguments must be filesystem, by_id, identity_kind, identity_value, and confirm"}
+	}
+	fs, err := formatFilesystem(a.Filesystem)
+	if err != nil {
+		return nil, err
 	}
 	req, target, err := ext4Device(a)
 	if err != nil {
 		return nil, err
 	}
-	res, tok, b, err := ext4Write.plan(ctx, env, req, target)
+	f := formatFilesystems[fs]
+	res, tok, b, err := f.write.plan(ctx, env, req, target)
 	if err != nil {
 		return nil, err
 	}
+	tool := storageapply.MkfsTool(f.write.kind)
 	return Ext4FormatPlan{
 		Action: ext4FormatAction, Risk: RiskDestructive, StepUpRequired: true, ConfirmationRequired: true,
-		Token: tok, ExpiresAt: b.Expires, IdentityKind: req.Device.IdentityKind, Rdev: res.Facts.Rdev,
-		Effect:       "Format this disk as ext4. Existing contents are destroyed.",
-		Consequences: []string{"There is no undo.", "The disk is checked again immediately before mkfs.ext4 runs.", "A format that is killed is not retried."},
+		Token: tok, ExpiresAt: b.Expires, IdentityKind: req.Device.IdentityKind, Rdev: res.Facts.Rdev, Filesystem: fs,
+		Effect:       "Format this disk as " + f.label + ". Existing contents are destroyed.",
+		Consequences: []string{"There is no undo.", "The disk is checked again immediately before " + tool + " runs.", "A format that is killed is not retried."},
 		Warnings:     []string{"ext4.read does not authorize this.", "The format runs in the storage write helper (homelab-control-storage-apply.socket)."},
 	}, nil
 }
@@ -194,11 +234,15 @@ func ext4FormatApply(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 	if err := proto.DecodeArgs(raw, &a); err != nil {
 		return nil, &proto.Error{Code: proto.CodeBadRequest, Message: "arguments must be the reviewed fields plus token"}
 	}
+	fs, err := formatFilesystem(a.Filesystem)
+	if err != nil {
+		return nil, err
+	}
 	req, target, err := ext4Device(ext4FormatArgs{ByID: a.ByID, IdentityKind: a.IdentityKind, IdentityValue: a.IdentityValue, Confirm: a.Confirm})
 	if err != nil {
 		return nil, err
 	}
-	o, err := ext4Write.apply(ctx, env, req, target, a.Token)
+	o, err := formatFilesystems[fs].write.apply(ctx, env, req, target, a.Token)
 	if err != nil {
 		return nil, err
 	}

@@ -19,8 +19,8 @@ import (
 
 // MountFS is what the mount kinds read and change on the host.
 type MountFS interface {
-	// Superblock returns the 1024 bytes at offset 1024 of byID.
-	Superblock(byID string) ([]byte, error)
+	// Superblock returns the 1024 bytes at offset of byID (zeros past its end).
+	Superblock(byID string, offset int64) ([]byte, error)
 	ReadFstab() (string, error)
 	// WriteFstab replaces the table with text only if it still holds
 	// expected, under the lock every Homelab Control fstab writer takes; the
@@ -41,15 +41,16 @@ type MountFS interface {
 	// removes it again, or says it could not (errDirLeft).
 	MakeDir(path string) (id string, err error)
 	RemoveDir(path, id string) error
-	// UUIDHolders lists the device numbers of every block device that carries
-	// an ext4 filesystem with uuid (udev's records and the superblocks).
-	UUIDHolders(uuid string) ([]string, error)
 	// MountedAt reports what is mounted at path, if anything. More than one
 	// filesystem stacked at path is refused.
 	MountedAt(path string) (MountState, bool, error)
 	// SpecRdev resolves an fstab source (UUID=, LABEL=, PARTUUID=,
 	// PARTLABEL=, /dev/...) to a device number, if it names one now.
 	SpecRdev(spec string) (rdev string, ok bool)
+	// UUIDHolders lists the device numbers of every block device whose ext4,
+	// XFS or Btrfs superblock carries uuid. udev links one of them as
+	// /dev/disk/by-uuid, and which one may change at boot.
+	UUIDHolders(uuid string) ([]string, error)
 }
 
 // MountState describes a mount: the sorted, distinct mount IDs (field 1)
@@ -77,14 +78,14 @@ var trustedOwner = uint32(0)
 
 const maxFstabBytes = 1 << 20
 
-func (d Disks) Superblock(byID string) ([]byte, error) {
+func (d Disks) Superblock(byID string, offset int64) ([]byte, error) {
 	f, err := os.OpenFile(d.path(byID), os.O_RDONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, refuse(CodeUnavailable, "the disk could not be opened to read its filesystem")
 	}
 	defer f.Close()
 	sb := make([]byte, superblockSize)
-	if _, err := f.ReadAt(sb, superblockOffset); err != nil && !errors.Is(err, io.EOF) {
+	if _, err := f.ReadAt(sb, offset); err != nil && !errors.Is(err, io.EOF) {
 		return nil, unreadable("filesystem superblock")
 	}
 	return sb, nil
@@ -267,6 +268,9 @@ func (d Disks) MountedAt(path string) (MountState, bool, error) {
 			continue
 		}
 		st := MountState{Rdev: f[2], Root: unescapeFstab(f[3]), ReadOnly: slices.Contains(strings.Split(f[5], ","), "ro")}
+		if r := mountSource(f, d.sourceRdev); r != "" { // Btrfs: field 3 is anonymous (0:n)
+			st.Rdev = r
+		}
 		if i := slices.Index(f, "-"); i > 0 && i+1 < len(f) {
 			st.FSType = f[i+1]
 		}
@@ -312,14 +316,14 @@ type NoMountFS struct{}
 
 var errNoMounts = refuse(CodeUnavailable, "mounts are not available here")
 
-func (NoMountFS) Superblock(string) ([]byte, error)    { return nil, errNoMounts }
-func (NoMountFS) ReadFstab() (string, error)           { return "", errNoMounts }
-func (NoMountFS) WriteFstab(string, string) error      { return errNoMounts }
-func (NoMountFS) RestoreFstab(string, string) error    { return errNoMounts }
-func (NoMountFS) MountPoint(string) (bool, error)      { return false, errNoMounts }
-func (NoMountFS) MakeDir(string) (string, error)       { return "", errNoMounts }
-func (NoMountFS) RemoveDir(string, string) error       { return errNoMounts }
-func (NoMountFS) UUIDHolders(string) ([]string, error) { return nil, errNoMounts }
+func (NoMountFS) Superblock(string, int64) ([]byte, error) { return nil, errNoMounts }
+func (NoMountFS) ReadFstab() (string, error)               { return "", errNoMounts }
+func (NoMountFS) WriteFstab(string, string) error          { return errNoMounts }
+func (NoMountFS) RestoreFstab(string, string) error        { return errNoMounts }
+func (NoMountFS) MountPoint(string) (bool, error)          { return false, errNoMounts }
+func (NoMountFS) MakeDir(string) (string, error)           { return "", errNoMounts }
+func (NoMountFS) RemoveDir(string, string) error           { return errNoMounts }
+func (NoMountFS) UUIDHolders(string) ([]string, error)     { return nil, errNoMounts }
 func (NoMountFS) MountedAt(string) (MountState, bool, error) {
 	return MountState{}, false, errNoMounts
 }
@@ -407,18 +411,22 @@ func (d Disks) udevUUID(rdev, uuid string) (recorded, named bool, err error) {
 	return true, false, nil
 }
 
-// carriesUUID reads node's ext4 superblock and reports whether it carries
-// uuid.
+// carriesUUID reads node's ext4, XFS and Btrfs superblocks and reports
+// whether one of them carries uuid.
 func (d Disks) carriesUUID(node, uuid string) (bool, error) {
 	f, err := os.OpenFile(d.path(node), os.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
-	sb := make([]byte, superblockSize)
-	if _, err := f.ReadAt(sb, superblockOffset); err != nil && !errors.Is(err, io.EOF) {
-		return false, err
+	for _, sig := range signatures {
+		sb := make([]byte, superblockSize)
+		if _, err := f.ReadAt(sb, sig.offset); err != nil && !errors.Is(err, io.EOF) {
+			return false, err
+		}
+		if u, matched, err := sig.read(sb); matched && err == nil && strings.EqualFold(u, uuid) {
+			return true, nil
+		}
 	}
-	u, err := Ext4UUID(sb)
-	return err == nil && strings.EqualFold(u, uuid), nil
+	return false, nil
 }

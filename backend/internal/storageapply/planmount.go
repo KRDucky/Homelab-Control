@@ -27,7 +27,7 @@ type mountPlan struct {
 	line          string // added or removed
 	create        bool   // the mount point does not exist yet
 	rdev          string // the device that must appear at path (mount)
-	uuid          string // the ext4 UUID the line names (mount)
+	fs, uuid      string // the filesystem type and UUID the line names (mount)
 	readOnly      bool
 	byID, key     string // the reviewed disk and identity, checked again after the mount
 }
@@ -77,8 +77,8 @@ func reviewMount(host Host, req Request) (plan, error) {
 			return plan{}, err
 		}
 		if mounted {
-			spec := strings.Fields(m.line)[0]
-			if r, ok := host.SpecRdev(spec); !ok || r != state.Rdev || state.FSType != "ext4" || state.Root != "/" {
+			f := strings.Fields(m.line) // source, path, type, options...
+			if r, ok := host.SpecRdev(f[0]); !ok || r != state.Rdev || state.FSType != f[2] || state.Root != "/" {
 				return plan{}, refuse(CodeConflict, "the filesystem mounted at "+path+" is not the one its /etc/fstab line names; unmount it by hand")
 			}
 		}
@@ -113,13 +113,13 @@ func reviewMount(host Host, req Request) (plan, error) {
 	if other, shared := fact.Shared[key]; shared {
 		return plan{}, refuse(CodePolicy, "another disk ("+other+") reports the same "+string(dev.Kind)+" identity, so the mount cannot be tied to one disk")
 	}
-	sb, err := host.Superblock(req.Device.ByID)
-	if err != nil {
+	fs, uuid, err := DetectFS(func(off int64) ([]byte, error) { return host.Superblock(req.Device.ByID, off) })
+	var r *refusal
+	switch {
+	case errors.As(err, &r):
 		return plan{}, err
-	}
-	uuid, err := Ext4UUID(sb)
-	if err != nil {
-		return plan{}, refuse(CodePolicy, "no ext4 filesystem here ("+err.Error()+"); format it first")
+	case err != nil:
+		return plan{}, refuse(CodePolicy, "the device cannot be mounted here: "+err.Error()+". Format it first")
 	}
 	for _, e := range entries {
 		switch {
@@ -144,11 +144,11 @@ func reviewMount(host Host, req Request) (plan, error) {
 	if err != nil {
 		return plan{}, err
 	}
-	m.create, m.rdev, m.uuid, m.readOnly, m.byID, m.key = create, fact.Rdev, uuid, req.Mount.ReadOnly, req.Device.ByID, key
-	m.line = ManagedLine(uuid, path, req.Mount.ReadOnly)
+	m.create, m.rdev, m.fs, m.uuid, m.readOnly, m.byID, m.key = create, fact.Rdev, fs, uuid, req.Mount.ReadOnly, req.Device.ByID, key
+	m.line = ManagedLine(fs, uuid, path, req.Mount.ReadOnly)
 	m.after = AppendLine(fstab, m.line)
-	p.facts.Rdev, p.facts.FSUUID, p.facts.FstabLine = fact.Rdev, uuid, m.line
-	p.digest = digest([]string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, uuid, path,
+	p.facts.Rdev, p.facts.FSType, p.facts.FSUUID, p.facts.FstabLine = fact.Rdev, fs, uuid, m.line
+	p.digest = digest([]string{req.Kind, string(dev.Kind), dev.Value, req.Device.ByID, fact.Rdev, fs, uuid, path,
 		strconv.FormatBool(req.Mount.ReadOnly), strconv.FormatBool(create), fstabDigest(fstab)})
 	return p, nil
 }
@@ -313,8 +313,8 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		return rollback(m.path+" did not show a mount after systemctl start", false)
 	case state.Rdev != m.rdev:
 		return rollback(m.path+" showed another device than the reviewed disk after the mount", true)
-	case state.FSType != "ext4" || state.ReadOnly != m.readOnly:
-		return rollback(fmt.Sprintf("%s was mounted as %s (read-only %v), not as the reviewed ext4 (read-only %v)", m.path, state.FSType, state.ReadOnly, m.readOnly), true)
+	case state.FSType != m.fs || state.ReadOnly != m.readOnly:
+		return rollback(fmt.Sprintf("%s was mounted as %s (read-only %v), not as the reviewed %s (read-only %v)", m.path, state.FSType, state.ReadOnly, m.fs, m.readOnly), true)
 	}
 	if fact, err := host.Inspect(m.byID); err != nil || fact.Rdev != m.rdev || !slices.Contains(fact.Identities, m.key) {
 		return rollback("the disk no longer reports the reviewed identity after the mount", true)
@@ -322,21 +322,6 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		return rollback("another disk reports the reviewed identity after the mount", true)
 	}
 	return finish(OutcomeSucceeded, m.path+" is mounted and listed in /etc/fstab (copy of the old table in "+FstabBackup+"). It mounts again at boot; a missing disk does not stop the boot.")
-}
-
-// uniqueUUID refuses when a device other than rdev carries uuid: at boot
-// udev may pick either for the UUID= line.
-func uniqueUUID(host Host, uuid, rdev string) error {
-	holders, err := host.UUIDHolders(uuid)
-	if err != nil {
-		return err
-	}
-	for _, h := range holders {
-		if h != rdev {
-			return refuse(CodeConflict, "another device ("+h+") carries the same filesystem UUID; at boot either could be mounted")
-		}
-	}
-	return nil
 }
 
 // applyUnmount stops the mount unit, then removes the line. A systemctl
@@ -373,4 +358,23 @@ func applyUnmount(ctx context.Context, host Host, m *mountPlan, finish func(stri
 		return finish(OutcomeUncertain, m.path+" was unmounted and its /etc/fstab line removed, but systemctl daemon-reload "+r.why)
 	}
 	return finish(OutcomeSucceeded, m.path+" was unmounted and its /etc/fstab line removed (copy in "+FstabBackup+"). The directory was kept.")
+}
+
+// uniqueUUID refuses a mount whose filesystem UUID another block device also
+// carries (a cloned disk): the fstab line names the UUID, and at boot udev
+// may link the copy instead of the reviewed disk.
+func uniqueUUID(host Host, uuid, rdev string) error {
+	holders, err := host.UUIDHolders(uuid)
+	if err != nil {
+		return err
+	}
+	for _, h := range holders {
+		if h != rdev {
+			return refuse(CodeConflict, "another block device ("+h+") carries the same filesystem UUID "+uuid+"; at boot it could be mounted instead. Give one of them a new UUID first")
+		}
+	}
+	if !slices.Contains(holders, rdev) {
+		return refuse(CodeConflict, "the reviewed disk was not found among the devices that hold the filesystem UUID "+uuid)
+	}
+	return nil
 }

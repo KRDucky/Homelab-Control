@@ -105,11 +105,15 @@ func review(host Host, req Request) (plan, error) {
 			return plan{}, refuse(CodeBadRequest, "a GPT write needs a whole-disk by-id path and a layout")
 		}
 		p.argv, p.tool, p.timeout = gptArgv(req.Device.ByID), "sfdisk", PartitionTimeout
-	case KindMkfsExt4:
+	case KindMkfsExt4, KindMkfsXFS, KindMkfsBtrfs:
 		if req.Partition != nil || !ValidByID(req.Device.ByID) {
-			return plan{}, refuse(CodeBadRequest, "an ext4 format needs one by-id path and nothing else")
+			return plan{}, refuse(CodeBadRequest, "a format needs one by-id path and nothing else")
 		}
-		p.argv, p.tool, p.timeout = mkfsExt4Argv(req.Device.ByID), "mkfs.ext4", MkfsTimeout
+		tool := MkfsTool(req.Kind)
+		if pkg := missingTool(host.Tooling(req.Kind), tool); pkg != "" {
+			return plan{}, refuse(CodeUnavailable, tool+" is not installed in a trusted location. Install the "+pkg+" package")
+		}
+		p.argv, p.tool, p.timeout = mkfsArgv(tool, req.Device.ByID), tool, MkfsTimeout
 	default:
 		return plan{}, refuse(CodeBadRequest, "unknown action")
 	}
@@ -118,6 +122,16 @@ func review(host Host, req Request) (plan, error) {
 		return plan{}, err
 	}
 	p.facts.Rdev, p.extent, p.related, p.key = fact.Rdev, fact.Extent, fact.Related, identityKey(string(dev.Kind), dev.Value)
+	if req.Kind == KindMkfsXFS || req.Kind == KindMkfsBtrfs {
+		found, err := Signatures(func(off int64) ([]byte, error) { return host.Superblock(req.Device.ByID, off) })
+		if err != nil {
+			return plan{}, err
+		}
+		if len(found) > 0 {
+			return plan{}, refuse(CodePolicy, "it holds a "+strings.Join(found, " and ")+" filesystem, and "+MkfsTool(req.Kind)+
+				" does not overwrite one. Format it as ext4, or erase the filesystem first")
+		}
+	}
 	// The related devices (partitions, or the parent disk) are what the
 	// opener scan checks, so a change to them must change the digest.
 	related := slices.Clone(fact.Related)
@@ -192,7 +206,7 @@ func gate(tool storagecap.Tooling, dev storagecap.DeviceRef, fact DeviceFact, ki
 	switch kind {
 	case KindPartitionGPT:
 		extra = []storagecap.ExtraConfirm{storagecap.ConfirmPartition}
-	case KindMkfsExt4, KindLVMRAIDCreate:
+	case KindMkfsExt4, KindMkfsXFS, KindMkfsBtrfs, KindLVMRAIDCreate:
 		extra = []storagecap.ExtraConfirm{storagecap.ConfirmFormat}
 	}
 	devs := []storagecap.DeviceRef{dev}
@@ -321,8 +335,8 @@ func classify(p plan, exit int, runErr error, after DeviceFact, afterErr error) 
 		return OutcomeUncertain, p.tool + " failed, and another disk also reports the reviewed identity, so the result cannot be tied to one disk and is not verified."
 	case exit != 0:
 		return OutcomeUncertain, fmt.Sprintf("%s exited with status %d. The disk may already have been written. Nothing further was run.", p.tool, exit)
-	case p.tool == "mkfs.ext4":
-		return OutcomeSucceeded, "mkfs.ext4 exited 0 and the device identity still matches the plan. The superblock was not read back."
+	case strings.HasPrefix(p.tool, "mkfs."):
+		return OutcomeSucceeded, p.tool + " exited 0 and the device identity still matches the plan. The superblock was not read back."
 	default:
 		return OutcomeSucceeded, p.tool + " exited 0 and the device identity still matches the plan."
 	}
@@ -341,4 +355,18 @@ func readBack(ctx context.Context, host Host, byID string, want []partplan.Row, 
 		return fmt.Errorf("sfdisk --json exited with status %d", exit)
 	}
 	return partplan.CheckSfdiskJSON(out, want)
+}
+
+// missingTool names the package that provides the required tool id when the
+// probe did not find it installed, and is empty when it is.
+func missingTool(t storagecap.Tooling, id string) string {
+	for _, it := range t.Required {
+		if it.ID == id {
+			if it.Installed {
+				return ""
+			}
+			return it.Package
+		}
+	}
+	return id
 }
