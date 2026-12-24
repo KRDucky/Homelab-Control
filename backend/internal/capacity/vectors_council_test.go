@@ -13,10 +13,8 @@ import (
 // Council test vectors (task C-2). Each case is an independent (input,
 // expected) pair derived from a cited authoritative source, not from the
 // implementation. Sources: zpoolconcepts(7), md(4), the Btrfs RAID profile
-// documentation, and snapraid(8). LVM RAID5/6 extent-count vectors target
-// C-1's CalculateLVM, which is not present at the C-2 base commit
-// (6b080ba), so they are documented in docs/storage/council/deepseek-C-2.md
-// rather than asserted here.
+// documentation, snapraid(8), and lvmraid(7) for the LVM RAID5/6 extent
+// counts of docs/storage/council/deepseek-C-2.md (TestCouncilLVMVectors).
 
 func tib(v uint64) uint64 { return v << 40 }
 func gib(v uint64) uint64 { return v << 30 }
@@ -157,5 +155,35 @@ func TestCouncilVectorsConstraints(t *testing.T) {
 				t.Fatalf("%s: got %+v, %v; want error %v", tc.source, got, err, tc.want)
 			}
 		})
+	}
+}
+
+// TestCouncilLVMVectors asserts the three LVM rows of deepseek-C-2.md (PE 4 MiB,
+// --alloc normal): each leg is one _rmeta_ extent plus its _rimage_.
+func TestCouncilLVMVectors(t *testing.T) {
+	const pe = 4 << 20
+	pvs := func(extents ...uint64) []LVMPV {
+		out := make([]LVMPV, len(extents))
+		for i, e := range extents {
+			out[i] = LVMPV{ID: fmt.Sprintf("pv%d", i), FreeBytes: e * pe}
+		}
+		return out
+	}
+	for _, tt := range []struct {
+		name   string
+		layout LVMLayout
+		want   LVMCapacity
+	}{
+		{"raid5 4x256", LVMLayout{LVMRAID5, 4, pe, "normal", pvs(256, 256, 256, 256)},
+			LVMCapacity{VGFreePE: 1024, AllocatedPE: 1024, MetadataPE: 4, UsablePE: 765, UsableBytes: 3060 << 20}},
+		{"raid6 5x256", LVMLayout{LVMRAID6, 5, pe, "normal", pvs(256, 256, 256, 256, 256)},
+			LVMCapacity{VGFreePE: 1280, AllocatedPE: 1280, MetadataPE: 5, UsablePE: 765, UsableBytes: 3060 << 20}},
+		{"raid5 mixed", LVMLayout{LVMRAID5, 4, pe, "normal", pvs(256, 128, 128, 256)},
+			LVMCapacity{VGFreePE: 768, AllocatedPE: 512, MetadataPE: 4, UsablePE: 381, UsableBytes: 1524 << 20}},
+	} {
+		got, err := CalculateLVM(tt.layout)
+		if err != nil || got != tt.want {
+			t.Errorf("%s: got %+v, %v; want %+v", tt.name, got, err, tt.want)
+		}
 	}
 }
