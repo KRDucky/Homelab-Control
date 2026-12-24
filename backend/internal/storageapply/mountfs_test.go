@@ -298,3 +298,20 @@ func TestUUIDHoldersFailsClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestMountedAtSandboxDuplicates(t *testing.T) {
+	const first = "40 22 8:17 / /mnt/data rw - ext4 /dev/sdb1 rw\n"
+	const alias = "51 33 8:17 / /mnt/data rw - ext4 /dev/sdb1 rw\n"
+	for _, text := range []string{first + alias, alias + first + alias} {
+		st, ok, err := mountTree(t, text).MountedAt("/mnt/data")
+		if err != nil || !ok || st != (MountState{ID: "40,51", Rdev: "8:17", Root: "/", FSType: "ext4"}) {
+			t.Errorf("sandbox aliases: %+v, %v, %v", st, ok, err)
+		}
+	}
+	for from, to := range map[string]string{"8:17": "8:18", "ext4": "xfs", " / ": " /sub ", "rw -": "ro -"} {
+		text := first + alias + strings.Replace(alias, from, to, 1)
+		if _, ok, err := mountTree(t, text).MountedAt("/mnt/data"); ok || RefusalCode(err) != CodePolicy {
+			t.Errorf("conflicting %q: %v, %v", to, ok, err)
+		}
+	}
+}

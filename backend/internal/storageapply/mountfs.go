@@ -52,7 +52,8 @@ type MountFS interface {
 	SpecRdev(spec string) (rdev string, ok bool)
 }
 
-// MountState is one mountinfo entry: the mount ID (field 1), the device
+// MountState describes a mount: the sorted, distinct mount IDs (field 1)
+// joined by commas for the unmount review digest, the device
 // number, the root of the mount within its filesystem (field 4: "/" for a
 // whole filesystem, a directory for a bind mount), the filesystem type and
 // whether the mount is read-only.
@@ -258,25 +259,28 @@ func (d Disks) MountedAt(path string) (MountState, bool, error) {
 	if err != nil {
 		return MountState{}, false, unreadable("mounts")
 	}
-	var found []MountState
+	var found MountState
+	var ids []string
 	for _, line := range strings.Split(text, "\n") {
 		f := strings.Fields(line)
 		if len(f) < 6 || unescapeFstab(f[4]) != path {
 			continue
 		}
-		st := MountState{ID: f[0], Rdev: f[2], Root: unescapeFstab(f[3]), ReadOnly: slices.Contains(strings.Split(f[5], ","), "ro")}
+		st := MountState{Rdev: f[2], Root: unescapeFstab(f[3]), ReadOnly: slices.Contains(strings.Split(f[5], ","), "ro")}
 		if i := slices.Index(f, "-"); i > 0 && i+1 < len(f) {
 			st.FSType = f[i+1]
 		}
-		found = append(found, st)
+		// ReadWritePaths can expose the same mount through multiple
+		// parents. Only the IDs may differ among the reviewed fields.
+		if len(ids) != 0 && st != found {
+			return MountState{}, false, refuse(CodePolicy, "more than one filesystem is mounted at "+path)
+		}
+		found = st
+		ids = append(ids, f[0])
 	}
-	switch len(found) {
-	case 0:
-		return MountState{}, false, nil
-	case 1:
-		return found[0], true, nil
-	}
-	return MountState{}, false, refuse(CodePolicy, "more than one filesystem is mounted at "+path)
+	slices.Sort(ids)
+	found.ID = strings.Join(slices.Compact(ids), ",")
+	return found, len(ids) != 0, nil
 }
 
 func (d Disks) SpecRdev(spec string) (string, bool) {
