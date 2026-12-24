@@ -345,7 +345,9 @@ func TestPinRetriesShareOneDeadline(t *testing.T) {
 	f.process(t, "4300", "systemd-udevd", "8:0")
 	old, oldWait, oldRetries := pinTimeout, openerWait, openerRetries
 	t.Cleanup(func() { pinTimeout, openerWait, openerRetries = old, oldWait, oldRetries })
-	pinTimeout, openerWait, openerRetries = 120*time.Millisecond, 50*time.Millisecond, 100
+	// Two waits fit, but a third would exceed the shared deadline. Leave
+	// 300 ms for scans and scheduling delays before the final refusal.
+	pinTimeout, openerWait, openerRetries = 1100*time.Millisecond, 400*time.Millisecond, 100
 	start := time.Now()
 	_, err := f.pin()
 	if err == nil || RefusalCode(err) != CodePolicy {
