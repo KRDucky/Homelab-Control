@@ -320,6 +320,29 @@ describe('guided drive swap', () => {
     }
   });
 
+  // Graphify review of #250: SATA and SAS drives too, not only NVMe.
+  it('says to remove a SATA drive only while a current inventory is shown', async () => {
+    const world = host();
+    world.disks = [old, mate, fresh];
+    removeAt(old, []);
+    try {
+      expect(screen.queryByText(/Remove the old drive now/)).toBeNull();
+      expect(await screen.findByText(/Remove the old drive now/)).toBeTruthy();
+      setVisibility('hidden');
+      expect(screen.queryByText(/Remove the old drive now/)).toBeNull();
+      setVisibility('visible');
+      expect(await screen.findByText(/Remove the old drive now/)).toBeTruthy();
+      world.storageFails = true;
+      fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+      expect(
+        await screen.findByText(/Checking the storage inventory before you remove the drive/),
+      ).toBeTruthy();
+      expect(screen.queryByText(/Remove the old drive now/)).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it('checks a finished rebuild again after the tab was hidden', async () => {
     const world = host();
     localStorage.setItem(

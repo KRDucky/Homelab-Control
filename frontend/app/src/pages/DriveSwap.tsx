@@ -628,14 +628,19 @@ function RemoveStep({
     );
   }
   const baseline = [...state.baseline, ...(state.newId ? [state.newId] : [])];
-  // Pulling an NVMe drive disconnects every namespace of its controller, so
-  // no removal instruction until a complete inventory shows it holds none.
-  const removal = inv ? removalCheck(inv, old) : isNVMeNamespace(old) ? null : { state: 'clear' as const };
+  // No removal instruction without a current inventory. Pulling an NVMe drive
+  // disconnects every namespace of its controller, so that one must also be
+  // complete and show it holds none.
+  const removal = inv ? removalCheck(inv, old) : null;
   if (removal === null || removal.state !== 'clear') {
     return (
       <div>
         {removal === null ? (
-          <p role="status">Checking whether the drive holds other namespaces before you remove it…</p>
+          <p role="status">
+            {isNVMeNamespace(old)
+              ? 'Checking whether the drive holds other namespaces before you remove it…'
+              : 'Checking the storage inventory before you remove the drive…'}
+          </p>
         ) : removal.state === 'incomplete' ? (
           <p role="alert">
             <strong>Do not remove the drive yet.</strong> The storage inventory is incomplete, so it cannot
