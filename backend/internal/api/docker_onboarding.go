@@ -535,6 +535,13 @@ func setLongWriteDeadline(w http.ResponseWriter, d time.Duration) {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d))
 }
 
+// brokerWriteDeadline extends the HTTP write deadline past the broker
+// client's own deadline for op, so the outcome of a long write reaches the
+// caller instead of being cut off by the server's 120 s write timeout.
+func brokerWriteDeadline(w http.ResponseWriter, op string) {
+	setLongWriteDeadline(w, brokerclient.DefaultDeadline(op)+30*time.Second)
+}
+
 // handleDockerPathRoots lists the file manager roots for the directory picker.
 func (s *Server) handleDockerPathRoots(w http.ResponseWriter, r *http.Request, sess *auth.Session, _ string) {
 	if !s.auditedGET(w, r, sess, "The directory picker requires an access audit logger.") {

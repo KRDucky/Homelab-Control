@@ -495,6 +495,16 @@ func Registry() map[string]Op {
 			Description: "Unmount a reviewed managed mount with systemctl stop and remove its /etc/fstab line (backup kept) through hc-storage-apply. Requires the plan token and password re-entry; fstab is not changed while the path is still mounted",
 			Handle:      storageUnmountApply, AuditArgs: unmountAuditArgs,
 			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDisruptive}, LockDomain: "storage-apply:mount:<path>"}},
+		// LVM RAID create (S3): erases every named disk. storage.lvm is its own
+		// scope; no other storage scope grants it.
+		{Name: "storage.lvm.create.plan", Scope: "storage.lvm", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review creating an LVM RAID volume group (raid1, raid5, raid6, raid10) on blank whole by-id disks, optionally with one SSD cache, through hc-storage-apply. Nothing is written",
+			Handle:      lvmCreatePlan, AuditArgs: lvmCreateAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:lvm:<vg>"}},
+		{Name: "storage.lvm.create.apply", Scope: "storage.lvm", Privilege: PrivNone, Timeout: 27 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Run the reviewed LVM create (pvcreate, vgcreate, lvcreate, optional cache) through hc-storage-apply. Requires the plan token and password re-entry; reads the volume group and the volume back; stops at the first failure",
+			Handle:      lvmCreateApply, AuditArgs: lvmCreateAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:lvm:<vg>"}},
 	}
 	m := make(map[string]Op, len(ops))
 	for _, o := range ops {

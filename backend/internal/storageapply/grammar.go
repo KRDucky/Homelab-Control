@@ -64,7 +64,7 @@ func ValidArgv(a []string) bool {
 	case len(a) == 4 && a[0] == "systemctl" && (a[1] == "start" || a[1] == "stop") && a[2] == "--":
 		return mountUnitRE.MatchString(a[3])
 	}
-	return false
+	return validLVMArgv(a)
 }
 
 // UsesDevice reports whether an argv writes or reads a disk. Those run on the

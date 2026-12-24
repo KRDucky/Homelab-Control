@@ -24,6 +24,7 @@ type noHost struct {
 	ran int
 }
 
+func (noHost) DevExists(string) (bool, error) { return false, nil }
 func (noHost) Inspect(string) (storageapply.DeviceFact, error) {
 	return storageapply.DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{"wwn:5000cca252c8d2a1"}}, nil
 }
@@ -94,6 +95,13 @@ func TestRunRefusesBeforeExec(t *testing.T) {
 	argv := []string{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"}
 	if code, _, err := run(context.Background(), argv, nil, time.Second, nil); err == nil || code != -1 || err.Error() != "refused: no pinned device" {
 		t.Errorf("no pinned device: %d %v", code, err)
+	}
+}
+
+func TestJournalTextIsOneBoundedLine(t *testing.T) {
+	got := journalText([]byte("  raid6: target missing\n\x1b[31mRun `lvcreate --help'\x00\n"))
+	if got != "raid6: target missing | [31mRun `lvcreate --help'" {
+		t.Errorf("%q", got)
 	}
 }
 

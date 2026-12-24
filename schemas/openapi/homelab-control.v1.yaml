@@ -64,7 +64,7 @@ components:
       required: [username, scopes, csrf_token, version]
       properties:
         username: { type: string, pattern: '^[a-z_][a-z0-9_-]{0,31}$' }
-        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, storage.mount, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read, docker.read, docker.operate, docker.configure, docker.destroy] } }
+        scopes: { type: [array, "null"], items: { type: string, enum: [system.read, services.read, hardware.read, services.logs, audit.read, services.operate, services.configure, services.files, services.systemctl, storage.read, storage.probe, storage.partition, storage.replace, storage.mount, storage.lvm, host.settings.preview, host.settings.apply, layout.manage, files.read, files.write, files.destroy, packages.read, packages.configure, networking.proxy.read, networking.proxy.apply, docker.compose.read, platforms.read, podman.read, kubernetes.read, mergerfs.read, mergerfs.configure, mergerfs.maintain, zfs.read, lvm.read, btrfs.read, ext4.read, ext4.format, mdadm.read, f2fs.read, xfs.read, networking.ports.read, networking.bonds.read, networking.firewall.read, docker.read, docker.operate, docker.configure, docker.destroy] } }
         csrf_token: { type: string }
         version: { type: string }
         step_up_until: { type: string, format: date-time, description: 'When the password re-entry of this session (D-3) lapses; absent when there is none' }
@@ -350,12 +350,54 @@ components:
       required: [operation_id, action, outcome, message, started_at, finished_at]
       properties:
         operation_id: { type: string }
-        action: { type: string, enum: [mount, unmount] }
+        action: { type: string, enum: [mount, unmount, create] }
         outcome: { type: string }
         message: { type: string }
         recovery: { type: array, items: { type: string } }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
+    LVMDisk:
+      type: object
+      additionalProperties: false
+      required: [by_id, identity_kind, identity_value]
+      properties:
+        by_id: { type: string, description: 'Whole-disk /dev/disk/by-id path.' }
+        identity_kind: { type: string, enum: [wwn, serial, nvme-uuid] }
+        identity_value: { type: string }
+    LVMCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [vg, lv, profile, disks, confirm]
+      properties:
+        vg: { type: string, pattern: '^[a-z][a-z0-9_]{0,30}$' }
+        lv: { type: string, pattern: '^[a-z][a-z0-9_]{0,30}$' }
+        profile: { type: string, enum: [raid1, raid5, raid6, raid10], description: 'Minimum disks raid1 2, raid5 3, raid6 5, raid10 4 (even).' }
+        disks: { type: array, minItems: 2, maxItems: 16, items: { $ref: '#/components/schemas/LVMDisk' } }
+        cache: { $ref: '#/components/schemas/LVMDisk' }
+        writeback: { type: boolean, description: 'Cache mode writeback instead of writethrough; needs cache and the confirmation lvm-writeback.' }
+        confirm: { type: array, items: { type: string, enum: [format, lvm-writeback] }, description: 'Exactly ["format"], or ["format","lvm-writeback"] with writeback.' }
+        token: { type: string }
+    LVMCreatePlan:
+      type: object
+      additionalProperties: false
+      required: [action, risk, step_up_required, confirmation_required, token, expires_at, vg, lv, profile, disks, usable_bytes, extents, effect, consequences, warnings]
+      properties:
+        action: { type: string, enum: [create] }
+        risk: { type: string, enum: [destructive] }
+        step_up_required: { type: boolean, enum: [true] }
+        confirmation_required: { type: boolean, enum: [true] }
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+        vg: { type: string }
+        lv: { type: string }
+        profile: { type: string }
+        disks: { type: integer }
+        usable_bytes: { type: integer, format: int64, description: Size of the logical volume. }
+        extents: { type: integer, format: int64 }
+        cache_bytes: { type: integer, format: int64 }
+        effect: { type: string }
+        consequences: { type: array, items: { type: string } }
+        warnings: { type: array, items: { type: string } }
     StorageEdge:
       type: object
       required: [from, to, kind, evidence]
@@ -5606,6 +5648,68 @@ paths:
         '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '503': { description: 'Broker, storage write helper, systemctl or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/lvm/create/plan:
+    post:
+      summary: Review an LVM RAID volume group on blank whole disks, optionally with an SSD cache (scope storage.lvm). Nothing is written.
+      description: >
+        Requires storage.lvm, which no other scope grants. The helper checks
+        every disk (whole, blank, not mounted or held), the names and the
+        profile's minimum disks, and computes the volume size from the disks'
+        physical extents. The plan token binds all of it. The audit record
+        is the names, the profile and the number of disks.
+      security: [{ session: [], csrf: [] }]
+      x-required-scope: storage.lvm
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LVMCreateRequest' }
+      responses:
+        '200': { description: 'Review token. Nothing is changed.', content: { application/json: { schema: { $ref: '#/components/schemas/LVMCreatePlan' } } } }
+        '400': { description: 'Malformed body or token, bad names, profile or disk count, or the wrong confirmation', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.lvm, step-up required, policy refusal (a disk that is mounted, has partitions, a filesystem or LVM/RAID label, or is a storage label), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'The volume group name exists, another write in progress, plan invalid or used, or a disk changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, lvm2 or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /storage/lvm/create/apply:
+    post:
+      summary: Erase the reviewed disks and create the LVM RAID volume group (scope storage.lvm).
+      description: >
+        Requires the plan token and a recent password re-entry. The helper
+        reviews again, holds every disk open and checks no other program
+        has it, then runs pvcreate, vgcreate (tag homelab-control), reads the
+        physical volumes back, adds them to LVM's devices file when the host
+        uses one, runs lvcreate and, with a cache, pvcreate, vgextend,
+        lvcreate and lvconvert, and reads the volume back. Every command is
+        limited to the reviewed disks with --devices. It stops at the first
+        failure; nothing is rolled back.
+      security: [{ session: [], csrf: [] }]
+      x-required-scope: storage.lvm
+      parameters:
+        - { $ref: '#/components/parameters/Origin' }
+        - { name: X-CSRF-Token, in: header, required: true, schema: { type: string }, description: Session CSRF token from /auth/session }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - { $ref: '#/components/schemas/LVMCreateRequest' }
+                - type: object
+                  required: [token]
+      responses:
+        '200': { description: 'Result. succeeded means the volume group and volume were read back as reviewed; failed means nothing ran (a disk was in use); uncertain means a command failed part way and is not retried.', content: { application/json: { schema: { $ref: '#/components/schemas/StorageMountOutcome' } } } }
+        '400': { description: 'Malformed body or token, bad names, profile or disk count, or the wrong confirmation', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '403': { description: 'Missing storage.lvm, step-up required, policy refusal (a disk that is mounted, has partitions, a filesystem or LVM/RAID label, or is a storage label), or CSRF/Origin rejected; nothing ran', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '409': { description: 'The volume group name exists, another write in progress, plan invalid or used, or a disk changed since review', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '415': { description: Not application/json, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '502': { description: The helper did not return a result, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+        '503': { description: 'Broker, storage write helper, lvm2 or audit unavailable', content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
   /storage/unmount/plan:
     post:
       summary: Review removing a managed mount (scope storage.mount). Nothing is unmounted.

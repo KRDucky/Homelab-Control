@@ -741,6 +741,9 @@ export interface StorageWritePlan {
   mount_unit?: string;
   fstab_line?: string;
   fs_uuid?: string;
+  /** LVM create plans: the size the helper computed from the disks' extents. */
+  usable_bytes?: number;
+  cache_bytes?: number;
   effect: string;
   consequences: string[];
   warnings: string[] | null;
@@ -815,6 +818,39 @@ export function applyUnmount(csrf: string, path: string, token: string): Promise
     path,
     confirm: ['unmount'],
     token,
+  });
+}
+
+/** S3: an LVM RAID volume group on blank whole disks. storage.lvm. */
+export interface LVMCreateBody {
+  vg: string;
+  lv: string;
+  profile: 'raid1' | 'raid5' | 'raid6' | 'raid10';
+  disks: StorageWriteTarget[];
+  cache?: StorageWriteTarget;
+  writeback: boolean;
+}
+
+function lvmConfirm(body: LVMCreateBody): string[] {
+  return body.writeback ? ['format', 'lvm-writeback'] : ['format'];
+}
+
+/** Review creating it. Nothing is written. */
+export function planLVMCreate(csrf: string, body: LVMCreateBody): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/storage/lvm/create/plan', csrf, {
+    ...body,
+    confirm: lvmConfirm(body),
+  });
+}
+
+/** Erase the disks and create it. storage.lvm and a fresh step-up. */
+export function applyLVMCreate(
+  csrf: string,
+  body: LVMCreateBody & { token: string },
+): Promise<StorageWriteOutcome> {
+  return postJSON<StorageWriteOutcome>('/api/v1/storage/lvm/create/apply', csrf, {
+    ...body,
+    confirm: lvmConfirm(body),
   });
 }
 

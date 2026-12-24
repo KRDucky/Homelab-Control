@@ -123,7 +123,7 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 | Requirement | Where | Auth | Tests | Design | Verdict |
 |---|---|---|---|---|---|
 | Capacity engine: ZFS, md, Btrfs, LVM linear, mergerfs, SnapRAID; caches; tiers; staged upgrades | internal/capacity | R | unit | Figma 6:2, 6:64, 6:110 | Not integrated |
-| LVM2 RAID1/4/5/6/10 capacity (extent-based) | — | R | — | — | Missing |
+| LVM2 RAID1/4/5/6/10 capacity (extent-based) | internal/capacity CalculateLVM (PR #238) | R | unit, real-VM vectors | — | Partial (RAID1/5/6/10; RAID4 Missing) |
 | Wizard (workload, drives, compare, override, recommendation) | — | R | — | Figma 6:2/6:64 | Missing |
 | Mixed-capacity explanation, progressive upgrade roadmap | capacity Simulate | R | unit | — | Not integrated |
 | Apply chosen design | — | W | — | Figma 6:110 | Missing |
@@ -146,15 +146,15 @@ Columns: **Where** (backend / API / UI), **Auth** (R = read-only authorized; W =
 | Requirement | Where | Auth | Tests | Design | Verdict |
 |---|---|---|---|---|---|
 | PV/VG/LV discovery incl. RAID images/meta, sync, cache, thin | `lvm.status`; LVM.tsx; Storage.tsx LVM tables | R | unit / M7 | — | Validated |
-| PV create, VG create/extend | — | W | — | — | Missing |
-| LV linear/striped/RAID0/1/4/5/6/10 create | — | W | — | — | Missing |
-| Extent-accurate allocatable capacity per layout | — | R | — | — | Missing |
+| PV create, VG create/extend | `lvm.raid.create` through hc-storage-apply; `storage.lvm.create.*`; Storage page LVM panel (S3, PR #241): pvcreate, vgcreate (tagged), vgextend for the cache disk | W | unit, Vitest, VM API | — | Partial (create only, as part of an LV create; extending an existing VG Missing) |
+| LV linear/striped/RAID0/1/4/5/6/10 create | `lvm.raid.create` through hc-storage-apply; `storage.lvm.create.*`; Storage page LVM panel (S3, PR #241): raid1, raid5, raid6, raid10 | W | unit, Vitest, VM API | — | Validated: raid1, raid5, raid6, raid10. Missing: linear, striped, raid0, raid4 |
+| Extent-accurate allocatable capacity per layout | internal/capacity CalculateLVM (PR #238), used by the S3 plan | R | unit, real-VM vectors, VM API (1530 extents exact) | — | Validated (RAID profiles) |
 | Sync, scrub (check/repair), repair, replace, pvmove | — | W | — | — | Missing |
 | Reshape/convert (lvconvert) | — | W | — | — | Missing |
 | Thin pools, thin LVs, snapshots, metadata | read only | W | — | — | Missing (write) |
-| dm-cache / cachevol / cachepool, writethrough/writeback, attach/flush/detach | read only | W | — | — | Missing (write) |
+| dm-cache / cachevol / cachepool, writethrough/writeback, attach/flush/detach | `lvm.raid.create` through hc-storage-apply; `storage.lvm.create.*`; Storage page LVM panel (S3, PR #241): cachevol attach at create, writethrough or writeback | W | unit, Vitest, VM API | — | Partial (attach at create Validated; cachepool, flush, detach Missing) |
 | dm-writecache | read only | W | — | — | Missing (write) |
-| **Reference: LVM RAID6 + SSD cache, VM-tested** | — | W | — | — | Missing |
+| **Reference: LVM RAID6 + SSD cache, VM-tested** | S3, PR #241; evidence LVM-EVIDENCE-c3aac854.md | W | VM API, Debian 13.8 + Ubuntu 26.04.1, after reboot | — | Validated (format and mount of the LV is the next step) |
 | Metadata backup/restore (vgcfgbackup) | — | W | — | — | Missing |
 
 ## 14. mdadm

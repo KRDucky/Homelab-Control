@@ -91,6 +91,7 @@ Initial kinds, in delivery order (each a reviewed amendment to this ADR as it la
 | `partition.gpt` (moved from the broker) | sfdisk | yes |
 | `fs.mkfs` (ext4 moved; then xfs, btrfs, f2fs, exfat, vfat, ntfs by capability) | mkfs.* | yes |
 | `fs.mount.ext4`, `fs.unmount` (S4, landed; see "Persistent mounts" below) | systemctl (systemd mounts) | no |
+| `lvm.raid.create` (S3, landed; see "LVM RAID volume groups" below) | lvm pvcreate, vgcreate, vgextend, lvcreate, lvconvert, pvs, vgs, lvs, lvmconfig, lvmdevices | yes |
 | `lvm.pv`, `lvm.vg`, `lvm.lv` (linear, striped, raid0/1/4/5/6/10, thin), `lvm.cache`, `lvm.writecache`, `lvm.extend`, `lvm.scrub`, `lvm.repair`, `lvm.pvmove`, `lvm.convert` | pvcreate, vgcreate, vgextend, lvcreate, lvconvert, lvextend, lvchange, pvmove, vgcfgbackup | create on blank disks yes; others per kind |
 | `zfs.pool`, `zfs.dataset`, `zfs.snapshot`, `zfs.scrub`, `zfs.add`, `zfs.expand` | zpool, zfs | per kind |
 | `md.create`, `md.grow`, `md.check`, `md.spare` | mdadm | per kind |
@@ -334,3 +335,117 @@ is erased, but apply needs the sudo step-up (ADR 0018).
   removed again at once; if that fails the result is `uncertain`, never "nothing was changed".
 - **Journal (C-3-6).** Each step of a mount or unmount (mkdir, the fstab change, each systemctl call,
   rmdir) is written to the helper's journal before it runs.
+
+## LVM RAID volume groups (S3, 2026-12-22)
+
+Kind `lvm.raid.create`, broker ops `storage.lvm.create.*`, scope `storage.lvm` (implied by nothing). Risk is
+`destructive`: every named disk is erased; apply needs the sudo step-up and the confirmation `format`
+(plus `lvm-writeback` for a writeback cache). This is the owner's reference configuration: RAID6 over the
+data disks with one SSD as a cache.
+
+- **Disks.** 2 to 16 whole disks named by whole-disk by-id paths (no `-partN`), plus an optional cache disk.
+  Each passes the format gate (block device, identity read back from sysfs, unmounted, no holders, no
+  storage label, so an existing PV, md or ZFS member is refused) and must have no partitions. Profile
+  minimums follow lvmraid(7): raid1 2, raid5 3, raid6 5, raid10 4 and even. The UI types the label serial
+  of every erased disk (C-3-1).
+- **Names.** Volume group and volume are `^[a-z][a-z0-9_]{0,30}$` without the parts LVM reserves; an
+  existing group of the same name is a conflict. The group carries the tag `homelab-control`; later kinds
+  act only on tagged groups.
+- **Size.** The helper computes each disk's extents as `(size − 1 MiB) / 4 MiB` (pvcreate's default data
+  offset, `-s 4m`) and the volume's extents with the capacity model (C-1, verified against real LVM on
+  Debian 13 and Ubuntu 26.04). The digest covers every disk's identity, path, rdev and extent count, the
+  names, profile, cache mode and the existing group names.
+- **Commands.** One trusted `lvm` binary; every command that writes carries
+  `--devices <the reviewed disks>`, so LVM cannot touch another device whatever its filter or devices file
+  says. The grammar pins each form; `--yes` appears only on pvcreate, lvcreate and lvconvert (LVM's
+  prompts to wipe an old signature or the cache volume, which the person already confirmed); `-ff`,
+  `--force`, `--nosync` and `--config` never appear. Order: pvcreate, vgcreate, read the PVs back (group and
+  extent count per disk, matched by device number), add the PVs to `/etc/lvm/devices/system.devices` with
+  `lvmdevices --adddev` when `lvmconfig` reports `use_devicesfile=1` (commands run with `--devices` do not
+  add them, and the group would not activate at boot), lvcreate `--type <profile>` with the computed
+  extents; with a cache: pvcreate, vgextend, lvcreate of the whole SSD as `<lv>_ssd`, lvconvert
+  `--type cache --cachevol --cachemode writethrough|writeback`. Then the volume is read back (segment
+  type, exact size, cache mode).
+- **Pinning.** Every disk is held open and checked for other openers (section 4) for the whole apply;
+  LVM opens the devices by path itself, so the pins are not passed as fds.
+  With every disk pinned, the whole review runs again and must match, or nothing is written.
+- **Identity after the write.** After the logical volume reads back, each disk is inspected again: it must
+  keep its device number, still report the reviewed identity itself, and no other disk may report it.
+  Otherwise the result is `uncertain` (council S2-pin round 1, carried to LVM).
+- **Partial failure.** Each command is logged to the journal before it runs (C-3-6). The helper stops at
+  the first failure and reports `uncertain` with the commands that succeeded; nothing is rolled back,
+  because removing a half-made group is itself destructive. Recovery is to inspect with pvs, vgs and lvs.
+  A reviewed `lvm.vg.remove` of a tagged group is the planned cleanup path.
+- **Sandbox.** The unit gains `DeviceAllow=block-device-mapper rw`, `/dev/mapper/control rw` and
+  `ReadWritePaths=-/run/lvm -/run/lock/lvm -/run/dmeventd-server -/run/dmeventd-client` (guard-pinned).
+  `/etc/lvm` is covered by `/etc`. The sandbox cannot load kernel modules, and LVM refuses a RAID or cache
+  volume whose device-mapper target is not loaded (VM finding: "raid6: Required device-mapper target(s) not
+  detected"). So the unit's one command outside the sandbox is the fixed
+  `ExecStartPre=-+/usr/sbin/modprobe -q -a dm-raid dm-cache dm-cache-smq` (guard-pinned; a kernel without
+  them fails only the LVM kinds). `LimitMEMLOCK=128M` lets LVM lock its memory while a device is suspended
+  (the 8 MiB default made lvconvert warn `mlock failed`). A failing tool's stderr is written to the journal
+  as one bounded, printable line.
+- **Residuals.** The initial RAID sync runs in the kernel after lvcreate returns; redundancy is complete
+  only when it finishes (the plan says so). Broker locks are per group name; the helper's host-wide lock
+  and its review at apply serialise against writes to the same disks. A filesystem on the volume and its
+  mount are separate steps. On a host that uses LVM's devices file, `vgs` lists only groups on listed
+  devices, so a same-named group on an unlisted disk is not seen at review (LVM then holds two groups of
+  one name and refuses to activate either by name); the VM evidence records each distribution's
+  `use_devicesfile` default.
+
+### Independent review of the LVM kind (Codex, 2026-12-23)
+
+- **Roles in the token.** The review digest names the number of data disks, whether there is a cache and
+  each disk's role (`data` or `cache`). A token reviewed for three RAID1 data disks cannot be applied as
+  two data disks plus a cache, nor the other way round (tested both ways).
+- **Paths between commands.** LVM opens each disk by its by-id path, not through the pin. Before every
+  LVM command the helper checks that each path still leads to the device held pinned. A relinked path
+  stops the run before that command: `failed` with nothing written when it is the first command,
+  otherwise `uncertain` with the commands already done. The pins keep the reviewed devices' numbers from
+  passing to other disks, so this check rules out relinking at each command boundary. The gap between
+  the check and LVM's own open stays, like the gap between the opener scan and the command (accepted
+  residual).
+- **Blank disks.** The helper itself refuses a disk with a filesystem or header in its first 1 MiB: ext2/3/4,
+  XFS, Btrfs, LUKS, swap, ISO 9660, a GPT, or an MBR/boot sector (FAT and NTFS have one). A read error
+  counts as not blank. The check runs at review and again under the pins, so a signature written in
+  between refuses the apply with nothing written.
+- **Cache PV and devices file.** The data disks are added to the devices file once they read back as PVs
+  in the group; the SSD only after its own pvcreate and vgextend and once it reads back with its device
+  number, group and extents. With a devices file, the helper finally lists PVs without `--devices`, as
+  LVM finds them at boot, and every reviewed disk must be there; otherwise the outcome is `uncertain`.
+- **RAID under the cache.** The read-back uses `lvs -a`. For a cached volume the cache LV must sit on
+  `<lv>_corig`, the cache volume `<lv>_ssd_cvol` must lie on the reviewed SSD, and `<lv>_corig` must have
+  the reviewed RAID type and size. For every volume each RAID image must lie on a reviewed data disk of
+  its own, with one image per data disk. The names and the `devices` format were taken from the Debian
+  and Ubuntu VM evidence of the S3 runs.
+
+### Independent review of the LVM kind, round 2 (Codex, 2026-12-23)
+
+- **The SSD is checked again before it is written.** It waits untouched while the data side is built, so
+  just before its `pvcreate` it is pinned again (exclusive probe and open-file scan) and reviewed again as
+  at the start: same device number, identity and size, no partitions, holders or mounts, still blank. A
+  change stops the run as `uncertain`, with the SSD untouched.
+- **Blank means blank to udev too.** After the helper's own read of the first 1 MiB (now also F2FS,
+  ReiserFS, JFS and bcache), the disk's udev probe record must exist and name no filesystem type
+  (`ID_FS_TYPE`) or partition table (`ID_PART_TABLE_TYPE`); blkid knows far more formats than a fixed
+  list. A disk with no udev record is not taken as blank.
+- **Read back accounts for every LV.** `lvs -a` must list exactly the LVs the plan creates, each once: the
+  RAID LV built from `<raid>_rimage_0(0)…_rimage_<n-1>(0)` in order, each image linear with
+  `size / data stripes` bytes and on one reviewed data disk of its own together with its `_rmeta_` LV,
+  and for a cache the cache LV over the RAID LV with its cache volume on the SSD. The fixtures follow the
+  real `lvs -a` output recorded on the Ubuntu VM.
+- **lvmconfig.** Only `use_devicesfile=1` or `use_devicesfile=0` is accepted; any other answer stops the
+  run as `uncertain`, so it never turns the devices-file checks off.
+- **Deadlines nest.** `LVMBudget` counts the open-file check of every disk (and the SSD's second); the
+  broker op waits 27 minutes, the broker client 28, and every storage write handler (format, partition,
+  mount, unmount, LVM) extends its HTTP write deadline past the client's, so a long write's outcome is not
+  cut off by the server's 120 s write timeout. The unit's `TimeoutStartSec` is 30 minutes. A guard test
+  checks the chain.
+- **Guard.** The unit must carry every directive LVM needs (device rules, run-time paths, the module load,
+  `LimitMEMLOCK`), not only no others.
+- **Not changed: the check-to-open gap of the LVM operands.** LVM opens each disk by its by-id path. The
+  helper checks before every command that each path still leads to the device it holds open, but a link
+  can still change between that check and LVM's own open. This is the residual this ADR already accepts
+  (section 4) and the open council item on exclusive access; binding the operands to the pinned device
+  (for example `/dev/block/<maj>:<min>`) needs evidence from real LVM on a disposable VM before it can
+  replace the by-id operands, and is referred to the council.

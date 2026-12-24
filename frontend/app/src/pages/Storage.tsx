@@ -9,7 +9,7 @@ import { formatBytes } from '../format';
 import { Section } from '../ui';
 import { DriveBays } from './DriveBays';
 import { PartitionPlan } from './PartitionPlan';
-import { Ext4Format, MountPanel } from './StorageWrite';
+import { Ext4Format, LVMCreate, MountPanel } from './StorageWrite';
 import { carrySelection, retryRateLimited } from '../storageWrite';
 import { DriveSwap } from './DriveSwap';
 import { ReplacePlan } from './ReplacePlan';
@@ -499,6 +499,24 @@ export function Storage({
         hardware={hardware}
         onLayout={setLayout}
       />
+      {scopes.includes('storage.lvm') && (
+        <Section
+          title="Create an LVM RAID volume group"
+          id="storage-lvm-create"
+          meta={{
+            status: 'ok',
+            sources: [...new Set(graph.nodes.flatMap((n) => n.evidence.map((e) => e.source)))],
+          }}
+        >
+          <LVMCreate
+            nodes={graph.nodes}
+            edges={edges}
+            csrf={csrf}
+            onUnauthorized={onUnauthorized}
+            onWritten={afterWrite}
+          />
+        </Section>
+      )}
       {current && (
         <Section
           title="Selected resource"

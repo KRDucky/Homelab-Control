@@ -542,6 +542,28 @@ type StorageMountPlan struct {
 	Warnings             []string  `json:"warnings"`
 }
 
+// LVMCreatePlan is the result of storage.lvm.create.plan. Nothing is
+// written. The token is bound to every disk's identity, the names, the profile
+// and the size hc-storage-apply computed.
+type LVMCreatePlan struct {
+	Action               string    `json:"action"`
+	Risk                 string    `json:"risk"`
+	StepUpRequired       bool      `json:"step_up_required"`
+	ConfirmationRequired bool      `json:"confirmation_required"`
+	Token                string    `json:"token"`
+	ExpiresAt            time.Time `json:"expires_at"`
+	VG                   string    `json:"vg"`
+	LV                   string    `json:"lv"`
+	Profile              string    `json:"profile"`
+	Disks                int       `json:"disks"`
+	UsableBytes          uint64    `json:"usable_bytes"`
+	Extents              uint64    `json:"extents"`
+	CacheBytes           uint64    `json:"cache_bytes,omitempty"`
+	Effect               string    `json:"effect"`
+	Consequences         []string  `json:"consequences"`
+	Warnings             []string  `json:"warnings"`
+}
+
 // StorageMountOutcome is the result of storage.mount.apply and
 // storage.unmount.apply. Succeeded for a mount means the reviewed disk was
 // read back at the mount point; for an unmount, that nothing is mounted there

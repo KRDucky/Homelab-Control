@@ -9,6 +9,7 @@ import {
   confirmSerial,
   containingDisk,
   looksFormattable,
+  lvmCandidates,
   retryRateLimited,
   validByIDPath,
   writeTarget,
@@ -159,6 +160,22 @@ describe('confirmSerial and validByIDPath', () => {
       identity_kind: 'serial',
       identity_value: 'HC.X01',
     });
+  });
+});
+
+describe('lvmCandidates', () => {
+  it('offers only disks with their own label serial', () => {
+    const own = node({
+      id: 'block:252:16',
+      name: 'vdb',
+      identifiers: [serial('HCRAID01'), byId('virtio-HCRAID01')],
+    });
+    const ctrl = node({
+      id: 'block:259:0',
+      name: 'nvme0n1',
+      identifiers: [{ ...serial('CTRL01'), scope: 'controller' as const }, byId('nvme-eui.0025385b71b2e3a1')],
+    });
+    expect(lvmCandidates([own, ctrl], []).map((c) => [c.node.name, c.serial])).toEqual([['vdb', 'HCRAID01']]);
   });
 });
 

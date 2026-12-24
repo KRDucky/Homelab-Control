@@ -32,6 +32,8 @@ const testDiskBytes = 8 << 20
 
 // applyHost is a fake storageapply.Host: fact(n) is the device state at the
 // n-th inspection.
+func (*applyHost) DevExists(string) (bool, error) { return false, nil }
+
 type applyHost struct {
 	storageapply.MountFS // NoMountFS unless a mount test sets it
 	mu                   sync.Mutex

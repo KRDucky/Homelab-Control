@@ -916,23 +916,41 @@ func TestStorageApplyHelperConfined(t *testing.T) {
 		"PrivateNetwork=yes", "IPAddressDeny=any", "ProtectSystem=strict", "RuntimeDirectoryPreserve=yes",
 		"ConditionPathExists=/etc/homelab-control/storage-apply.enabled", "RefuseManualStart=yes",
 		// The mount kinds write /etc/fstab and make mount points (Codex review of #240, finding 9).
-		"ReadWritePaths=/etc /mnt /srv"} {
+		"ReadWritePaths=/etc /mnt /srv",
+		// Every rule LVM needs must be present, not only allowed (Codex review
+		// of #241 round 2, finding 7): without them the helper fails after
+		// writing PV or VG metadata.
+		"DeviceAllow=block-sd rw", "DeviceAllow=block-blkext rw", "DeviceAllow=block-virtblk rw",
+		"DeviceAllow=block-device-mapper rw", "DeviceAllow=/dev/mapper/control rw",
+		"ReadWritePaths=-/run/lvm -/run/lock/lvm -/run/dmeventd-server -/run/dmeventd-client",
+		"ExecStartPre=-+/usr/sbin/modprobe -q -a dm-raid dm-cache dm-cache-smq",
+		"ExecStart=/usr/lib/homelab-control/hc-storage-apply", "LimitMEMLOCK=128M"} {
 		if !lines[want] {
 			t.Errorf("hc-storage-apply unit lacks %q", want)
 		}
 	}
+	// LVM (lvm.raid.create) creates device-mapper devices: dm block devices and
+	// /dev/mapper/control, nothing else.
 	allowed := map[string]bool{"DeviceAllow=block-sd rw": true, "DeviceAllow=block-blkext rw": true, "DeviceAllow=block-virtblk rw": true,
-		"DeviceAllow=block-device-mapper r": true}
+		"DeviceAllow=block-device-mapper rw": true, "DeviceAllow=/dev/mapper/control rw": true}
+	writable := map[string]bool{"ReadWritePaths=/etc /mnt /srv": true,
+		"ReadWritePaths=-/run/lvm -/run/lock/lvm -/run/dmeventd-server -/run/dmeventd-client": true}
 	for l := range lines {
 		if strings.HasPrefix(l, "DeviceAllow=") && !allowed[l] {
 			t.Errorf("unreviewed device rule: %s", l)
 		}
-		// The mount kinds write /etc/fstab and create mount points; nothing else.
-		if strings.HasPrefix(l, "ReadWritePaths=") && l != "ReadWritePaths=/etc /mnt /srv" {
+		// Mounts write /etc/fstab and mount points; LVM its run-time state.
+		if strings.HasPrefix(l, "ReadWritePaths=") && !writable[l] {
 			t.Errorf("unreviewed writable path: %s", l)
 		}
 		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") {
 			t.Errorf("hc-storage-apply unit must not set %s", l)
+		}
+		// The only command that runs outside the sandbox ("+") loads the three
+		// in-tree modules LVM RAID and cache need; nothing else may run there.
+		if strings.HasPrefix(l, "ExecStart") && l != "ExecStart=/usr/lib/homelab-control/hc-storage-apply" &&
+			l != "ExecStartPre=-+/usr/sbin/modprobe -q -a dm-raid dm-cache dm-cache-smq" {
+			t.Errorf("unreviewed command in the hc-storage-apply unit: %s", l)
 		}
 	}
 	sock, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-storage-apply.socket"))

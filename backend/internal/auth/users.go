@@ -151,6 +151,10 @@ const (
 	// line, and removing such a mount. It does not partition or format. Implied
 	// by nothing, including storage.read.
 	ScopeStorageMount = "storage.mount"
+	// ScopeStorageLVM allows storage.lvm.create plan/apply: erasing blank whole
+	// disks to build an LVM RAID volume group, optionally with an SSD cache.
+	// Implied by nothing, including storage.read and the other storage scopes.
+	ScopeStorageLVM = "storage.lvm"
 	// ScopeMdadmRead allows the read-only Linux software RAID inventory:
 	// /proc/mdstat array lines and mdadm binary presence, with no writes, no
 	// broker ops, and no mdadm execution. Implied by
@@ -209,6 +213,7 @@ var KnownScopes = map[string]bool{
 	ScopeStoragePartition:       true,
 	ScopeStorageReplace:         true,
 	ScopeStorageMount:           true,
+	ScopeStorageLVM:             true,
 	ScopeSystemRead:             true,
 	ScopeServicesRead:           true,
 	ScopeHardwareRead:           true,
