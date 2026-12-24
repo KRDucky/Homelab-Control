@@ -5,6 +5,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"homelab-control/backend/internal/safefile"
 	"os"
@@ -196,5 +198,61 @@ func TestPersistRollbackKeepsAnotherWritersLine(t *testing.T) {
 		case interleave && (err == nil || !strings.Contains(err.Error(), "could not be restored") || !strings.Contains(string(b), other)):
 			t.Errorf("another writer's line lost: %v %q", err, b)
 		}
+	}
+}
+
+// A new table that is in place but could not be flushed is undone, and
+// snapraid.conf is not written.
+func TestPersistUndoesAnUnflushedFstab(t *testing.T) {
+	spec, err := mergerfsapply.Validate(mergerfsapply.Request{
+		Action: mergerfsapply.ActionPersist, Mountpoint: "/mnt/pool",
+		Branches: []string{"/mnt/disk1", "/mnt/disk2"}, Policy: "mfs",
+		Parity:  []string{"/mnt/parity1/snapraid.parity"},
+		Content: []string{"/var/snapraid/content", "/mnt/disk1/snapraid.content"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { replaceFstab = safefile.Replace })
+	replaceFstab = func(path, backup string, expected, data []byte, max int64) error {
+		if err := safefile.Replace(path, backup, expected, data, max); err != nil {
+			return err
+		}
+		return safefile.ErrUnsynced
+	}
+	root := t.TempDir()
+	const before = "UUID=3f1c2a9e-4401-4b7a-8c3d-001122334455 / ext4 defaults 0 1\n"
+	if err := os.MkdirAll(root+"/etc", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(root+"/etc/fstab", []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err = persist(root, spec)
+	b, _ := os.ReadFile(root + "/etc/fstab")
+	if !errors.Is(err, safefile.ErrUnsynced) || string(b) != before {
+		t.Errorf("%v %q", err, b)
+	}
+	// The person is told what a failed undo leaves behind.
+	replaceFstab = func(path, backup string, expected, data []byte, max int64) error {
+		if err := safefile.Replace(path, backup, expected, data, max); err != nil {
+			return err
+		}
+		if err := os.WriteFile(path, append(data, "# edited\n"...), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return safefile.ErrUnsynced
+	}
+	res, _ := execute(context.Background(), mergerfsapply.Request{
+		Action: mergerfsapply.ActionPersist, Mountpoint: "/mnt/pool",
+		Branches: []string{"/mnt/disk1", "/mnt/disk2"}, Policy: "mfs",
+		Parity:  []string{"/mnt/parity1/snapraid.parity"},
+		Content: []string{"/var/snapraid/content", "/mnt/disk1/snapraid.content"},
+	}, root)
+	if j, _ := json.Marshal(res); res.OK || !strings.Contains(string(j), "new line may remain and mount at boot") {
+		t.Errorf("%s", j)
+	}
+	if _, err := os.Stat(root + mergerfsapply.SnapraidPath); !os.IsNotExist(err) {
+		t.Errorf("snapraid.conf was written: %v", err)
 	}
 }

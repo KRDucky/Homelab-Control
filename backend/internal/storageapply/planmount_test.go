@@ -45,6 +45,7 @@ type mountHost struct {
 	holdersErr     error
 	restores       int                // RestoreFstab calls (they keep the backup)
 	onScan         func(h *mountHost) // runs during UUIDHolders
+	unsynced       bool               // fstab writes land but their flush fails
 }
 
 func newMountHost() *mountHost {
@@ -64,6 +65,9 @@ func (h *mountHost) WriteFstab(expected, t string) error {
 	}
 	h.fstab = t
 	h.writes++
+	if h.unsynced {
+		return errFstabUnsynced
+	}
 	return nil
 }
 func (h *mountHost) RestoreFstab(expected, t string) error {
@@ -72,6 +76,9 @@ func (h *mountHost) RestoreFstab(expected, t string) error {
 	}
 	h.fstab = t
 	h.restores++
+	if h.unsynced {
+		return errFstabUnsynced
+	}
 	return nil
 }
 func (h *mountHost) UUIDHolders(string) ([]string, error) {
@@ -652,5 +659,43 @@ func TestMountReadbackErrorReportsCause(t *testing.T) {
 	}
 	if _, mounted := h.mounted["/mnt/data"]; mounted || h.fstab != before || h.restores != 1 {
 		t.Fatalf("rollback: mounted=%v fstab=%q restores=%d", mounted, h.fstab, h.restores)
+	}
+}
+
+// A table that was replaced but not flushed is a change: a mount undoes it and
+// starts nothing, an unmount finishes; neither reports "nothing changed".
+func TestFstabUnsyncedIsNotReportedAsUnchanged(t *testing.T) {
+	h := newMountHost()
+	h.unsynced = true
+	before := h.fstab
+	out := mountThenApply(t, h, mountReq())
+	if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "could not be flushed") || h.fstab != before || h.restores != 1 || len(h.dirs) != 0 {
+		t.Fatalf("mount: %+v fstab=%q restores=%d dirs=%v", out, h.fstab, h.restores, h.dirs)
+	}
+	for _, c := range h.calls {
+		if c[1] == "start" || c[1] == "stop" {
+			t.Errorf("ran %v", c)
+		}
+	}
+
+	h = newMountHost()
+	if out := mountThenApply(t, h, mountReq()); out.Outcome != OutcomeSucceeded {
+		t.Fatalf("%+v", out)
+	}
+	h.unsynced = true
+	out = mountThenApply(t, h, Request{Version: ProtocolVersion, Kind: KindUnmount, Mount: &Mount{Path: "/mnt/data"}})
+	if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "line removed, but that could not be flushed") || h.fstab != before || h.reloads != 2 {
+		t.Fatalf("unmount: %+v fstab=%q reloads=%d", out, h.fstab, h.reloads)
+	}
+
+	// Both the flush and the reload fail: both are reported.
+	h = newMountHost()
+	if out := mountThenApply(t, h, mountReq()); out.Outcome != OutcomeSucceeded {
+		t.Fatalf("%+v", out)
+	}
+	h.unsynced, h.reloadFails = true, 2
+	out = mountThenApply(t, h, Request{Version: ProtocolVersion, Kind: KindUnmount, Mount: &Mount{Path: "/mnt/data"}})
+	if !strings.Contains(out.Message, "could not be flushed") || !strings.Contains(out.Message, "daemon-reload") {
+		t.Fatalf("both: %+v", out)
 	}
 }
