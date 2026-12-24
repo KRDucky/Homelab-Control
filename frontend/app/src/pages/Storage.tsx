@@ -9,7 +9,7 @@ import { formatBytes } from '../format';
 import { Section } from '../ui';
 import { DriveBays } from './DriveBays';
 import { PartitionPlan } from './PartitionPlan';
-import { Ext4Format } from './StorageWrite';
+import { Ext4Format, MountPanel } from './StorageWrite';
 import { carrySelection, retryRateLimited } from '../storageWrite';
 import { DriveSwap } from './DriveSwap';
 import { ReplacePlan } from './ReplacePlan';
@@ -522,6 +522,18 @@ export function Storage({
             (current.kind === 'block' || current.kind === 'disk' || current.kind === 'partition') && (
               <Ext4Format
                 key={`ext4-${current.id}`}
+                node={current}
+                nodes={nodes}
+                edges={edges}
+                csrf={csrf}
+                onUnauthorized={onUnauthorized}
+                onWritten={afterWrite}
+              />
+            )}
+          {scopes.includes('storage.mount') &&
+            (current.kind === 'block' || current.kind === 'disk' || current.kind === 'partition') && (
+              <MountPanel
+                key={`mount-${current.id}`}
                 node={current}
                 nodes={nodes}
                 edges={edges}

@@ -1,5 +1,5 @@
 [Unit]
-Description=Homelab Control storage write helper (GPT partition, ext4 format; opt-in)
+Description=Homelab Control storage write helper (GPT partition, ext4 format and mount; opt-in)
 Requires=homelab-control-storage-apply.socket
 After=homelab-control-storage-apply.socket
 ConditionPathExists=/etc/homelab-control/storage-apply.enabled
@@ -39,6 +39,11 @@ CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 AmbientCapabilities=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
 NoNewPrivileges=yes
 ProtectSystem=strict
+# Mounts (fs.mount.ext4, fs.unmount): the helper replaces /etc/fstab (a new
+# file renamed over it, so /etc itself must be writable) and creates the mount
+# point under /mnt or /srv. systemd (PID 1) does the mount through systemctl,
+# so @mount stays denied here.
+ReadWritePaths=/etc /mnt /srv
 ProtectHome=yes
 RuntimeDirectory=homelab-control-storage-apply
 RuntimeDirectoryMode=0700

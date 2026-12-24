@@ -304,6 +304,10 @@ func (s *Server) routes() {
 	s.handle("POST /api/v1/storage/replace/apply", auth.ScopeStorageReplace, s.handleReplaceApply)
 	s.handle("POST /api/v1/storage/partition/plan", auth.ScopeStoragePartition, s.handlePartitionApplyPlan)
 	s.handle("POST /api/v1/storage/partition/apply", auth.ScopeStoragePartition, s.handlePartitionApplyApply)
+	s.handle("POST /api/v1/storage/mount/plan", auth.ScopeStorageMount, s.handleMountPlan)
+	s.handle("POST /api/v1/storage/mount/apply", auth.ScopeStorageMount, s.handleMountApply)
+	s.handle("POST /api/v1/storage/unmount/plan", auth.ScopeStorageMount, s.handleUnmountPlan)
+	s.handle("POST /api/v1/storage/unmount/apply", auth.ScopeStorageMount, s.handleUnmountApply)
 	s.handle("GET /api/v1/files/roots", auth.ScopeFilesRead, s.handleFilesRoots)
 	s.handle("GET /api/v1/files/entries", auth.ScopeFilesRead, s.handleFilesEntries)
 	// File-manager read/write slice (2026-11-20): content read/download keep

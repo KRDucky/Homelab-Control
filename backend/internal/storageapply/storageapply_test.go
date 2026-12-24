@@ -32,6 +32,7 @@ const (
 // FakeHost is a Host for tests. Facts returns the device state for the n-th
 // Inspect call (1-based).
 type FakeHost struct {
+	NoMountFS
 	mu       sync.Mutex
 	Facts    func(n int) DeviceFact
 	inspects int
@@ -85,7 +86,11 @@ func (h *FakeHost) Pin(byID, rdev string, related []string) (*os.File, error) {
 }
 
 func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
-	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Package: "x", Installed: !h.Missing}}}
+	id := kind
+	if MountKind(kind) {
+		id = "systemctl"
+	}
+	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: id, Package: "x", Installed: !h.Missing}}}
 }
 
 func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration, dev *os.File) (int, []byte, error) {
@@ -326,7 +331,8 @@ func TestApplyRunsNothingWhenTheDiskChanged(t *testing.T) {
 		f.Rdev = "254:16"
 		return f
 	}}
-	if out := reviewThenApply(t, h, mkfsReq()); out.Code != CodeConflict || len(h.Runs) != 0 {
+	if out := reviewThenApply(t, h, mkfsReq()); out.Code != CodeConflict || len(h.Runs) != 0 ||
+		strings.Contains(out.Refused, "fstab") || strings.Contains(out.Refused, "layout") {
 		t.Fatalf("%+v", out)
 	}
 	// A different layout than reviewed.
@@ -335,7 +341,7 @@ func TestApplyRunsNothingWhenTheDiskChanged(t *testing.T) {
 	req := gptReq()
 	req.Partition.Parts = []partplan.Slice{{StartBytes: 1 << 20, SizeBytes: 1 << 20, FSType: "ext4"}}
 	req.Mode, req.Digest = ModeApply, r.Digest
-	if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.Runs) != 0 {
+	if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.Runs) != 0 || strings.Contains(out.Refused, "fstab") {
 		t.Fatalf("%+v", out)
 	}
 	// No digest.
@@ -450,7 +456,7 @@ func TestInspectRefusesARegularFileAndKernelNodes(t *testing.T) {
 			t.Errorf("%s: %v", node, err)
 		}
 	}
-	if _, err := d.Inspect("/dev/disk/by-id/virtio-absent"); RefusalCode(err) != CodeUnavailable {
+	if _, err := d.Inspect("/dev/disk/by-id/virtio-absent"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Errorf("absent: %v", err)
 	}
 }
@@ -465,7 +471,7 @@ func TestPartitionTargetBusyCheck(t *testing.T) {
 	if err != nil || len(parts) != 0 {
 		t.Fatalf("%v %v", parts, err)
 	}
-	if _, _, err := d.partitions("vdz"); RefusalCode(err) != CodeUnavailable {
+	if _, _, err := d.partitions("vdz"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("unknown disk: %v", err)
 	}
 }
@@ -482,7 +488,7 @@ func TestGeometry(t *testing.T) {
 	if _, _, err := d.Geometry("../x"); RefusalCode(err) != CodePolicy {
 		t.Fatal(err)
 	}
-	if _, _, err := d.Geometry("254:1"); RefusalCode(err) != CodeUnavailable {
+	if _, _, err := d.Geometry("254:1"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -572,7 +578,7 @@ func TestMemberReadsTheNodeReadOnly(t *testing.T) {
 	if m, err := d.member("/dev/vda1"); err != nil || m != "LVM physical volume" {
 		t.Fatalf("%q %v", m, err)
 	}
-	if _, err := d.member("/dev/vdz"); RefusalCode(err) != CodeUnavailable {
+	if _, err := d.member("/dev/vdz"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing node: %v", err)
 	}
 }
@@ -636,7 +642,7 @@ func TestPartitionParentDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(root, "sys/class/block/vda1/partition"), "1\n")
-	if _, _, err := d.parentDisk("vda1"); RefusalCode(err) != CodeUnavailable {
+	if _, _, err := d.parentDisk("vda1"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("unlinked partition: %v", err)
 	}
 }
@@ -668,7 +674,7 @@ func TestHoldersDirectoryRequired(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "sys/dev/block/8:1/slaves"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Disks{Root: root}).hasHolders("8:1"); RefusalCode(err) != CodeUnavailable {
+	if _, err := (Disks{Root: root}).hasHolders("8:1"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing holders: %v", err)
 	}
 }

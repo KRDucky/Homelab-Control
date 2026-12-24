@@ -40,6 +40,8 @@ func TestStorageApplyOpsOutlastTheHelper(t *testing.T) {
 	for name, budget := range map[string]time.Duration{
 		"ext4.format.apply":       storageapply.MkfsTimeout,
 		"storage.partition.apply": storageapply.PartitionTimeout + storageapply.ReadBackTimeout,
+		"storage.mount.apply":     4 * storageapply.SystemctlTimeout,
+		"storage.unmount.apply":   3 * storageapply.SystemctlTimeout,
 	} {
 		op, ok := reg[name]
 		if !ok {

@@ -27,6 +27,7 @@ const (
 var toolCandidates = map[string][]string{
 	"sfdisk":    {"/usr/sbin/sfdisk", "/usr/bin/sfdisk", "/sbin/sfdisk"},
 	"mkfs.ext4": {"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"},
+	"systemctl": {"/usr/bin/systemctl", "/bin/systemctl"},
 }
 
 // capped keeps the first n bytes written and counts the rest.
@@ -54,8 +55,9 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	if !storageapply.ValidArgv(argv) {
 		return -1, nil, errors.New("refused: outside the grammar")
 	}
-	if dev == nil {
-		return -1, nil, errors.New("refused: no pinned device")
+	args, err := childArgs(argv, dev)
+	if err != nil {
+		return -1, nil, err
 	}
 	if len(stdin) > 0 && !storageapply.ReadsStdin(argv) {
 		return -1, nil, errors.New("refused: this command takes no input")
@@ -66,7 +68,7 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	cmd := command(ctx, bin, argv, stdin, dev)
+	cmd := command(ctx, bin, args, stdin, dev)
 	stdout, stderr := &capped{n: maxStdout}, &capped{n: maxStderr}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err = cmd.Run()
@@ -82,13 +84,29 @@ func run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration
 	return 0, stdout.buf.Bytes(), nil
 }
 
-// command builds the child: argv with its device path replaced by the pinned
-// device, which is the child's fd 3 and the only file it inherits, a fixed
-// environment and the given stdin.
-func command(ctx context.Context, bin string, argv []string, stdin []byte, dev *os.File) *exec.Cmd {
-	args := append(slices.Clone(argv[1:len(argv)-1]), pinnedDevice)
+// childArgs is argv without the tool name, with the device path replaced by
+// the pinned device for a command that writes or reads one. A command that
+// names a device needs one pinned; any other must not get one.
+func childArgs(argv []string, dev *os.File) ([]string, error) {
+	args := slices.Clone(argv[1:])
+	switch {
+	case storageapply.UsesDevice(argv) && dev == nil:
+		return nil, errors.New("refused: no pinned device")
+	case storageapply.UsesDevice(argv):
+		args[len(args)-1] = pinnedDevice
+	case dev != nil:
+		return nil, errors.New("refused: this command takes no device")
+	}
+	return args, nil
+}
+
+// command builds the child: the pinned device, if any, as its fd 3 and the
+// only file it inherits, a fixed environment and the given stdin.
+func command(ctx context.Context, bin string, args []string, stdin []byte, dev *os.File) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.ExtraFiles = []*os.File{dev}
+	if dev != nil {
+		cmd.ExtraFiles = []*os.File{dev}
+	}
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	cmd.Stdin = bytes.NewReader(stdin)
 	return cmd

@@ -734,8 +734,13 @@ export interface StorageWritePlan {
   confirmation_required: boolean;
   token: string;
   expires_at: string;
-  identity_kind: string;
+  identity_kind?: string;
   slice_count?: number;
+  /** Mount plans: the mount point, systemd unit and the exact /etc/fstab line. */
+  path?: string;
+  mount_unit?: string;
+  fstab_line?: string;
+  fs_uuid?: string;
   effect: string;
   consequences: string[];
   warnings: string[] | null;
@@ -784,6 +789,33 @@ export function applyExt4Format(
   body: StorageWriteTarget & { token: string },
 ): Promise<StorageWriteOutcome> {
   return postJSON<StorageWriteOutcome>('/api/v1/ext4/format/apply', csrf, { ...body, confirm: ['format'] });
+}
+
+/** S4: a persistent ext4 mount under /mnt or /srv. storage.mount. */
+export type MountBody = StorageWriteTarget & { path: string; read_only: boolean };
+
+/** Review mounting a disk or partition. Nothing is mounted. */
+export function planMount(csrf: string, body: MountBody): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/storage/mount/plan', csrf, { ...body, confirm: ['mount'] });
+}
+
+/** Add the reviewed fstab line and mount it. storage.mount and a fresh step-up. */
+export function applyMount(csrf: string, body: MountBody & { token: string }): Promise<StorageWriteOutcome> {
+  return postJSON<StorageWriteOutcome>('/api/v1/storage/mount/apply', csrf, { ...body, confirm: ['mount'] });
+}
+
+/** Review removing a mount Homelab Control added. Nothing is unmounted. */
+export function planUnmount(csrf: string, path: string): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/storage/unmount/plan', csrf, { path, confirm: ['unmount'] });
+}
+
+/** Unmount it and remove its fstab line. storage.mount and a fresh step-up. */
+export function applyUnmount(csrf: string, path: string, token: string): Promise<StorageWriteOutcome> {
+  return postJSON<StorageWriteOutcome>('/api/v1/storage/unmount/apply', csrf, {
+    path,
+    confirm: ['unmount'],
+    token,
+  });
 }
 
 // M9: guided drive replacement plan. Read-only; nothing is run.

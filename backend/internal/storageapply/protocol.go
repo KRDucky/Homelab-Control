@@ -32,7 +32,15 @@ const (
 	KindPartitionGPT = "partition.gpt"
 	// KindMkfsExt4 formats one by-id path (mkfs.ext4 -q -- <by-id>).
 	KindMkfsExt4 = "fs.mkfs.ext4"
+	// KindMountExt4 adds one managed /etc/fstab line for an ext4 disk or
+	// partition and has systemd mount it (systemctl start -- <path>.mount).
+	KindMountExt4 = "fs.mount.ext4"
+	// KindUnmount stops a managed mount and removes its /etc/fstab line.
+	KindUnmount = "fs.unmount"
 )
+
+// MountKind reports whether kind changes mounts rather than writing a disk.
+func MountKind(kind string) bool { return kind == KindMountExt4 || kind == KindUnmount }
 
 // Refusal codes. The broker maps them to its own error codes.
 const (
@@ -56,6 +64,12 @@ type Partition struct {
 	Parts     []partplan.Slice `json:"parts"`
 }
 
+// Mount is the mount point of KindMountExt4 and KindUnmount.
+type Mount struct {
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
 // Request asks the helper to review or apply one action. Apply carries the
 // digest the review returned; the helper applies only when a fresh review
 // gives the same digest.
@@ -65,6 +79,7 @@ type Request struct {
 	Kind      string     `json:"kind"`
 	Device    Device     `json:"device"`
 	Partition *Partition `json:"partition,omitempty"`
+	Mount     *Mount     `json:"mount,omitempty"`
 	Digest    string     `json:"digest,omitempty"`
 }
 
@@ -73,6 +88,10 @@ type Facts struct {
 	Rdev       string `json:"rdev,omitempty"`
 	SectorSize uint64 `json:"sector_size,omitempty"`
 	DiskBytes  uint64 `json:"disk_bytes,omitempty"`
+	// Mount kinds: the filesystem UUID, the systemd unit and the fstab line.
+	FSUUID    string `json:"fs_uuid,omitempty"`
+	MountUnit string `json:"mount_unit,omitempty"`
+	FstabLine string `json:"fstab_line,omitempty"`
 }
 
 // Result is the helper's answer.

@@ -104,7 +104,13 @@ func execute(ctx context.Context, req mergerfsapply.Request, root string) (merge
 			if errors.Is(err, errUnmanagedSnapraid) {
 				return done(false, 0, "array definition was not written: the existing snapraid.conf was not written by Homelab Control, so it was not replaced", ""), nil
 			}
-			return done(false, 0, "array definition was not written", ""), nil
+			msg := "array definition was not written"
+			for _, left := range []error{errFstabMayRemain, errFstabUndoUnsynced} {
+				if errors.Is(err, left) {
+					msg += "; " + left.Error()
+				}
+			}
+			return done(false, 0, msg, ""), nil
 		}
 		return done(true, 0, "array definition written", ""), nil
 	case mergerfsapply.ActionSync, mergerfsapply.ActionScrub:
@@ -417,19 +423,54 @@ func persist(root string, spec mergerfsapply.Spec) error {
 	if err != nil {
 		return err
 	}
-	if err := backupAndWrite(fstab, under(root, mergerfsapply.FstabBackup), []byte(merged)); err != nil {
+	// /etc/fstab is shared with hc-storage-apply: replace it only if it still
+	// holds what was read, under the lock both helpers take.
+	if err := os.MkdirAll(dirOf(fstab), 0o755); err != nil {
 		return err
 	}
-	if err := backupAndWrite(snap, under(root, mergerfsapply.SnapraidBak), []byte(conf)); err != nil {
+	werr := replaceFstab(fstab, under(root, mergerfsapply.FstabBackup), old, []byte(merged), maxFileBytes)
+	if err := werr; err != nil && !errors.Is(err, safefile.ErrUnsynced) {
+		if errors.Is(err, safefile.ErrChanged) {
+			return errors.New("/etc/fstab was changed by someone else while it was being updated; it was not written")
+		}
+		return err
+	}
+	err = werr // the new table is in place but not flushed: undo it too
+	if err == nil {
+		err = writeSnapraid(snap, under(root, mergerfsapply.SnapraidBak), []byte(conf))
+	}
+	if err != nil {
+		// Undo the fstab change only while the table still holds it, under
+		// the shared lock: a line another helper added since stays.
+		var rerr error
 		if old == nil {
-			_ = os.Remove(fstab)
+			rerr = safefile.Remove(fstab, []byte(merged), maxFileBytes)
 		} else {
-			_ = backupAndWrite(fstab, under(root, mergerfsapply.FstabBackup), old)
+			rerr = safefile.Replace(fstab, "", []byte(merged), old, maxFileBytes)
+		}
+		if errors.Is(rerr, safefile.ErrUnsynced) {
+			return fmt.Errorf("%w; %w", err, errFstabUndoUnsynced)
+		}
+		if rerr != nil {
+			return fmt.Errorf("%w; %w (%v)", err, errFstabMayRemain, rerr)
 		}
 		return err
 	}
 	return nil
 }
+
+// What a failed save may leave behind. The text is shown to the person, so it
+// has no path: done drops a summary with one.
+var (
+	errFstabMayRemain    = errors.New("fstab could not be restored, so its new line may remain and mount at boot")
+	errFstabUndoUnsynced = errors.New("fstab was restored, but that could not be flushed to disk, so its new line may be back after a power loss")
+)
+
+// replaceFstab writes the new table. A test seam.
+var replaceFstab = safefile.Replace
+
+// writeSnapraid writes snapraid.conf. A test seam.
+var writeSnapraid = backupAndWrite
 
 // errUnmanagedSnapraid: an existing snapraid.conf was not written by this
 // helper, so the array definition is not saved over it.

@@ -33,16 +33,17 @@ const testDiskBytes = 8 << 20
 // applyHost is a fake storageapply.Host: fact(n) is the device state at the
 // n-th inspection.
 type applyHost struct {
-	mu       sync.Mutex
-	fact     func(n int) storageapply.DeviceFact
-	n        int
-	exit     int
-	runErr   error
-	readBack []byte
-	writes   [][]string
-	entered  chan struct{}
-	release  chan struct{}
-	pinErr   error // Pin refuses (C-3-1: another opener)
+	storageapply.MountFS // NoMountFS unless a mount test sets it
+	mu                   sync.Mutex
+	fact                 func(n int) storageapply.DeviceFact
+	n                    int
+	exit                 int
+	runErr               error
+	readBack             []byte
+	writes               [][]string
+	entered              chan struct{}
+	release              chan struct{}
+	pinErr               error // Pin refuses (C-3-1: another opener)
 }
 
 func readyFact() storageapply.DeviceFact {
@@ -63,6 +64,9 @@ func (h *applyHost) Inspect(string) (storageapply.DeviceFact, error) {
 func (h *applyHost) Geometry(string) (uint64, uint64, error) { return 512, testDiskBytes, nil }
 
 func (h *applyHost) Tooling(kind string) storagecap.Tooling {
+	if storageapply.MountKind(kind) {
+		kind = "systemctl"
+	}
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Installed: true}}}
 }
 
@@ -76,6 +80,12 @@ func (h *applyHost) Pin(string, string, []string) (*os.File, error) {
 func (h *applyHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duration, _ *os.File) (int, []byte, error) {
 	if !storageapply.ValidArgv(argv) {
 		panic("argv outside the grammar")
+	}
+	if argv[0] == "systemctl" {
+		if m, ok := h.MountFS.(*memMounts); ok {
+			return m.systemctl(argv), nil, nil
+		}
+		panic("systemctl without a mount fixture")
 	}
 	if argv[1] == "--json" {
 		if h.readBack != nil {
@@ -122,7 +132,7 @@ func newApplyEnv(t *testing.T) *applyEnv {
 		t.Fatal(err)
 	}
 	lock := filepath.Join(t.TempDir(), "write.lock")
-	e := &applyEnv{host: &applyHost{}}
+	e := &applyEnv{host: &applyHost{MountFS: storageapply.NoMountFS{}}}
 	e.env = &Env{
 		Writes: fw,
 		Actor:  proto.Actor{User: "alice", Session: "sess-a", RequestID: "r1", StepUpAt: time.Now().Unix()},

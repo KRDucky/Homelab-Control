@@ -19,7 +19,10 @@ import (
 	"homelab-control/backend/internal/storagecap"
 )
 
-type noHost struct{ ran int }
+type noHost struct {
+	storageapply.NoMountFS
+	ran int
+}
 
 func (noHost) Inspect(string) (storageapply.DeviceFact, error) {
 	return storageapply.DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{"wwn:5000cca252c8d2a1"}}, nil
@@ -83,6 +86,10 @@ func TestRunRefusesBeforeExec(t *testing.T) {
 			t.Errorf("%v: %d %v", c.argv, code, err)
 		}
 	}
+	// systemctl never gets a device.
+	if code, _, err := run(context.Background(), []string{"systemctl", "daemon-reload"}, nil, time.Second, dev); err == nil || code != -1 || err.Error() != "refused: this command takes no device" {
+		t.Errorf("systemctl with a device: %d %v", code, err)
+	}
 	// C-3-1: a command in the grammar still needs the pinned device.
 	argv := []string{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/wwn-0x5000cca252c8d2a1"}
 	if code, _, err := run(context.Background(), argv, nil, time.Second, nil); err == nil || code != -1 || err.Error() != "refused: no pinned device" {
@@ -104,7 +111,11 @@ func TestCommandWritesThePinnedDevice(t *testing.T) {
 		{"sfdisk", "--wipe=always", "--wipe-partitions=always", "--", byID},
 		{"sfdisk", "--json", "--", byID},
 	} {
-		cmd := command(context.Background(), "/usr/sbin/"+argv[0], argv, nil, dev)
+		args, err := childArgs(argv, dev)
+		if err != nil {
+			t.Fatalf("%v: %v", argv, err)
+		}
+		cmd := command(context.Background(), "/usr/sbin/"+argv[0], args, nil, dev)
 		want := append([]string{"/usr/sbin/" + argv[0]}, argv[1:len(argv)-1]...)
 		want = append(want, "/dev/fd/3")
 		if !slices.Equal(cmd.Args, want) {

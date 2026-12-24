@@ -20,12 +20,17 @@ import (
 	"homelab-control/backend/internal/storagecap"
 )
 
+// StepLog records each step of a multi-step kind before it runs. The helper
+// binary sends it to the journal (ADR 0019 C-3-6); tests leave it silent.
+var StepLog = func(string) {}
+
 // ErrTimeout is what Host.Run returns when a command ran past its budget.
 var ErrTimeout = errors.New("timeout")
 
 // Host is the helper's I/O. The helper implements it on the real host; tests
 // use a fake.
 type Host interface {
+	MountFS
 	// Inspect reads one by-id path now (see Disks.Inspect).
 	Inspect(byID string) (DeviceFact, error)
 	// Geometry reads a disk's logical block size and size in bytes.
@@ -59,8 +64,9 @@ type plan struct {
 	tool    string // the command name in messages
 	timeout time.Duration
 	related []string // device numbers no other program may have open (Pin)
-	key     string   // identityKey of the reviewed identity, checked again after the write
-	extent  string   // the reviewed partition start and size ("" for a whole disk), checked again after the write
+	mount   *mountPlan
+	key     string // identityKey of the reviewed identity, checked again after the write
+	extent  string // the reviewed partition start and size ("" for a whole disk), checked again after the write
 }
 
 // Review re-reads the disk and returns the facts and digest of the action,
@@ -78,6 +84,9 @@ func refused(err error) Result {
 }
 
 func review(host Host, req Request) (plan, error) {
+	if MountKind(req.Kind) {
+		return reviewMount(host, req)
+	}
 	if req.Version != ProtocolVersion {
 		return plan{}, refuse(CodeBadRequest, "unsupported protocol version")
 	}
@@ -165,17 +174,20 @@ func deviceRef(d Device) (storagecap.DeviceRef, error) {
 // installed, a block device, unmounted, no holders, the extra confirmation
 // of the kind acknowledged (the broker took it from the request).
 func gate(tool storagecap.Tooling, dev storagecap.DeviceRef, fact DeviceFact, kind string) error {
-	extra := storagecap.ConfirmFormat
-	if kind == KindPartitionGPT {
-		extra = storagecap.ConfirmPartition
+	var extra []storagecap.ExtraConfirm // a mount destroys nothing: no extra word
+	switch kind {
+	case KindPartitionGPT:
+		extra = []storagecap.ExtraConfirm{storagecap.ConfirmPartition}
+	case KindMkfsExt4:
+		extra = []storagecap.ExtraConfirm{storagecap.ConfirmFormat}
 	}
 	devs := []storagecap.DeviceRef{dev}
 	next := storagecap.Advance(storagecap.Op{
 		Phase:          storagecap.PhaseConfirm,
 		Tooling:        tool,
 		Devices:        devs,
-		Extra:          []storagecap.ExtraConfirm{extra},
-		Acked:          []storagecap.ExtraConfirm{extra},
+		Extra:          extra,
+		Acked:          extra,
 		IdentityDigest: storagecap.DigestDevices(devs),
 		ObservedDigest: storagecap.DigestDevices(devs),
 		PlannedRdev:    []string{fact.Rdev},
@@ -214,7 +226,19 @@ func Apply(ctx context.Context, host Host, req Request) Result {
 		return refused(fmt.Errorf("the disk was not eligible at the moment of the write: %w", err))
 	}
 	if p.digest != req.Digest {
-		return refused(refuse(CodeConflict, "the disk or the layout changed since it was reviewed"))
+		message := "the disk changed since it was reviewed"
+		switch req.Kind {
+		case KindPartitionGPT:
+			message = "the disk or partition layout changed since review"
+		case KindMountExt4:
+			message = "the disk, mount settings or /etc/fstab changed since review"
+		case KindUnmount:
+			message = "the mount or /etc/fstab changed since review"
+		}
+		return refused(refuse(CodeConflict, message))
+	}
+	if p.mount != nil {
+		return applyMount(ctx, host, req, p)
 	}
 	dev, err := host.Pin(req.Device.ByID, p.facts.Rdev, p.related)
 	if err != nil {

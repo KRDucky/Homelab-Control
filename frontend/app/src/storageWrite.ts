@@ -157,3 +157,19 @@ export function carrySelection(
   if (!selected || !next.graph.nodes.some((n) => n.id === selected.id)) return null;
   return { id: selected.id, at: next.collected_at };
 }
+
+/** The mount point grammar of hc-storage-apply (storageapply.ValidMountPath). */
+const MOUNT_PATH = /^\/(mnt|srv)(\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}){1,3}$/;
+
+export function validMountPath(path: string): boolean {
+  return MOUNT_PATH.test(path);
+}
+
+/** A first suggestion for a mount point: /mnt/disk-<end of the label serial>. */
+export function suggestMountPath(serial: string): string {
+  const tail = serial
+    .replace(/[^A-Za-z0-9]/g, '')
+    .slice(-8)
+    .toLowerCase();
+  return tail ? `/mnt/disk-${tail}` : '/mnt/data';
+}
