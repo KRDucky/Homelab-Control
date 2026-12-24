@@ -2,6 +2,10 @@
 
 No confirmed defect at `e701bed12737fa473f01b90f237c74d25d969fec`. All four claims hold. Parent `d2f09046374a0c37eea9ca22318971fad953a57d`. The score of 90 covers only `574cc41`. This note is not a grade.
 
+## Provider
+
+The run started on grok-4.7 and was finished by claude-sonnet-5-6 after the first provider stopped. Claude checked the cited lines, reran the allowed tests, corrected the wording and committed. The `e701bed` commit message credits Claude Opus 5.6 as co-author, so do not count this note as a review from a provider independent of the implementer.
+
 ## 1. ErrUnsynced
 
 Confirmed. `Replace` and `Remove` return `ErrUnsynced` when the directory flush fails after the change is already in place.
