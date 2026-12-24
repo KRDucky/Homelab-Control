@@ -238,6 +238,10 @@ func (s *Server) handle(ctx context.Context, c *net.UnixConn) {
 		}
 	}
 	res, err := s.run(octx, op, &callEnv, req.Args)
+	if cls == ops.AdmissionControlApply {
+		// Also after a failure: it may have changed unit files already.
+		s.Env.UnitFiles.Invalidate()
+	}
 	dur := time.Since(start).Round(time.Millisecond)
 	if err != nil {
 		var pe *proto.Error

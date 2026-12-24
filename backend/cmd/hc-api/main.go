@@ -69,7 +69,7 @@ func main() {
 	usersFile := flag.String("users-file", "", "ignored; sign-in uses system accounts (ADR 0018)")
 	oidcConfig := flag.String("oidc-config", "", "ignored; single sign-on was removed (ADR 0018)")
 	rateLimitBurst := flag.Int("rate-limit-burst", 30, "authenticated per-user token-bucket burst (requests allowed in a burst)")
-	rateLimitRefill := flag.Duration("rate-limit-refill", 5*time.Second, "authenticated per-user token-bucket refill interval (one token per interval)")
+	rateLimitRefill := flag.Duration("rate-limit-refill", 2*time.Second, "authenticated per-user token-bucket refill interval (one token per interval)")
 	brokerSocket := flag.String("broker-socket", proto.DefaultSocket, "privileged broker socket (required: sign-in is checked by the broker)")
 	allowRoot := flag.Bool("i-understand-running-as-root-is-unsupported", false, "permit running as root (development containers only)")
 	modulesFile := flag.String("modules-config", modules.DefaultPath, "administrator's module setting (root-owned; missing = all modules enabled)")

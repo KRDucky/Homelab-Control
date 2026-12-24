@@ -38,6 +38,12 @@ before installed-only entries.
 If unit-file listing fails, the runtime list is still shown, but installed-only units are then
 **omitted** and the “At boot” column shows “—”: the list is not complete in that case.
 
+Runtime states are read on every refresh. The installed list and the “At boot” column are read again after systemd
+reloads (`daemon-reload`, a package installation, `systemctl enable` in a terminal), after any change made in Homelab
+Control, and otherwise once a minute, because reading them makes systemd rescan every unit file. A change made elsewhere without
+a reload, such as copying in a unit file or `systemctl disable --no-reload`, can therefore take up to a minute plus
+one page refresh to appear. Reviewing or running a change always reads the unit's current state first.
+
 ## Who can use it
 
 Anyone who can sign in: since [ADR 0018](../adr/0018-system-account-login.md) that is a system

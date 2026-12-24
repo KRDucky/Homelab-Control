@@ -290,4 +290,108 @@ describe('guided drive swap', () => {
     expect(await screen.findByText(/Checking whether the drive holds other namespaces/)).toBeTruthy();
     expect(screen.queryByText(/Remove the old drive now/)).toBeNull();
   });
+
+  const setVisibility = (v: DocumentVisibilityState) => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(v);
+    fireEvent(document, new Event('visibilitychange'));
+  };
+
+  // Codex review of the hidden-tab change: nothing checked before the tab was
+  // hidden may tell the person to pull a drive when they come back.
+  it('withdraws the removal instruction while the tab is hidden and checks again on return', async () => {
+    const nvmeOld = ns('nvme1n1', '12345678-1234-1234-1234-123456789001');
+    const sibling = ns('nvme1n2', '12345678-1234-1234-1234-123456789002');
+    const world = host();
+    world.disks = [nvmeOld, mate, fresh];
+    removeAt(nvmeOld, []);
+    try {
+      expect(await screen.findByText(/Remove the old drive now/)).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Check now' })); // answers after the tab is hidden
+      setVisibility('hidden');
+      expect(screen.queryByText(/Remove the old drive now/)).toBeNull();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.queryByText(/Remove the old drive now/)).toBeNull();
+      world.disks = [nvmeOld, sibling, mate, fresh];
+      setVisibility('visible');
+      expect(screen.queryByText(/Remove the old drive now/)).toBeNull();
+      expect((await screen.findByRole('alert')).textContent).toMatch(/nvme1n2/);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('checks a finished rebuild again after the tab was hidden', async () => {
+    const world = host();
+    localStorage.setItem(
+      'hc.driveSwap.serial:OLD',
+      JSON.stringify({
+        phase: 'rebuild',
+        membership: { technology: 'zfs', target: 'tank', member: 'vdb' },
+        baseline: ['serial:OLD', 'serial:MATE'],
+        newId: 'serial:NEW',
+        newSerial: 'NEW',
+      }),
+    );
+    world.resilver = 'done';
+    render(swap());
+    try {
+      expect(await screen.findByRole('button', { name: /rebuild has finished/ })).toBeTruthy();
+      setVisibility('hidden');
+      expect(screen.queryByRole('button', { name: /rebuild has finished/ })).toBeNull();
+      setVisibility('visible');
+      expect(await screen.findByRole('button', { name: /rebuild has finished/ })).toBeTruthy();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('does not take a drive missing from an incomplete inventory as removed', async () => {
+    const world = host();
+    world.disks = [mate, fresh];
+    world.status = 'partial';
+    removeAt(old, []);
+    expect(await screen.findByText(/cannot confirm that it was removed/)).toBeTruthy();
+    expect(screen.queryByText(/Done\. The old drive/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'I have removed it: finish' }));
+    expect(await screen.findByText(/Done\. The old drive/)).toBeTruthy();
+  });
+
+  it('does not check in a tab that is already hidden', async () => {
+    const nvmeOld = ns('nvme1n1', '12345678-1234-1234-1234-123456789001');
+    const world = host();
+    world.disks = [nvmeOld, mate, fresh];
+    try {
+      setVisibility('hidden');
+      removeAt(nvmeOld, []);
+      await new Promise((r) => setTimeout(r, 20));
+      expect(vi.mocked(fetch)).not.toHaveBeenCalled();
+      expect(screen.queryByText(/Remove the old drive now/)).toBeNull();
+      setVisibility('visible');
+      expect(await screen.findByText(/Remove the old drive now/)).toBeTruthy();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('ignores a check that began before the tab was hidden and fails after the return', async () => {
+    const nvmeOld = ns('nvme1n1', '12345678-1234-1234-1234-123456789001');
+    const world = host();
+    world.disks = [nvmeOld, mate, fresh];
+    removeAt(nvmeOld, []);
+    try {
+      expect(await screen.findByText(/Remove the old drive now/)).toBeTruthy();
+      let fail: (e: Error) => void = () => {};
+      vi.mocked(fetch).mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+      fireEvent.click(screen.getByRole('button', { name: 'Check now' }));
+      setVisibility('hidden');
+      setVisibility('visible');
+      expect(await screen.findByText(/Remove the old drive now/)).toBeTruthy();
+      fail(new Error('late failure'));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(screen.getByText(/Remove the old drive now/)).toBeTruthy();
+      expect(screen.queryByText(/late failure/)).toBeNull();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
 });

@@ -53,9 +53,6 @@ func systemdList(ctx context.Context, env *Env, raw json.RawMessage) (any, error
 		return nil, &proto.Error{Code: proto.CodeUnavailable, Message: "systemd is not running as the init system on this host"}
 	}
 	res := UnitList{Counts: map[string]int{}, Units: []Unit{}, Source: "systemctl list-units/list-unit-files --output=json (run as homelab-control)"}
-	if v, err := env.Runner.Run(ctx, "systemctl", "--version"); err == nil {
-		res.SystemdVersion = clean(strings.SplitN(string(v.Stdout), "\n", 2)[0], 80)
-	}
 	lu, err := env.Runner.Run(ctx, "systemctl", "list-units", "--all", "--output=json", "--no-pager", "--type="+unitTypes)
 	if err != nil {
 		return nil, runErr(err)
@@ -67,10 +64,10 @@ func systemdList(ctx context.Context, env *Env, raw json.RawMessage) (any, error
 	if err != nil {
 		return nil, &proto.Error{Code: proto.CodeInternal, Message: "unexpected systemctl output: " + err.Error()}
 	}
-	files := map[string]rawUnitFile{}
-	if uf, err := env.Runner.Run(ctx, "systemctl", "list-unit-files", "--output=json", "--no-pager", "--type="+unitTypes); err == nil && uf.ExitCode == 0 {
-		files, _ = ParseListUnitFiles(uf.Stdout)
-	}
+	version, files := env.UnitFiles.get(ctx, func(ctx context.Context, args ...string) (runner.Result, error) {
+		return env.Runner.Run(ctx, "systemctl", args...)
+	})
+	res.SystemdVersion = version
 	units = mergeUnitInventory(units, files)
 	for i := range units {
 		res.Counts[units[i].Active]++

@@ -34,6 +34,7 @@ import { HostSettingsPage } from './pages/HostSettings';
 import { OverviewPage } from './pages/OverviewPage';
 import { Services } from './pages/Services';
 import { Sessions } from './pages/Sessions';
+import { pollWhileVisible } from './poll';
 import { navigate, usePath } from './router';
 import { Shell, statusNote } from './Shell';
 
@@ -85,17 +86,17 @@ export function App() {
   useEffect(() => {
     if (phase !== 'ready') return;
     const load = () =>
-      getCapabilities()
+      void getCapabilities()
         .then((next) => {
           setCaps(next);
           setCapabilityError(false);
         })
         .catch(() => setCapabilityError(true));
     const first = window.setTimeout(load, 0);
-    const t = window.setInterval(load, 30_000);
+    const stop = pollWhileVisible(load, 30_000);
     return () => {
       window.clearTimeout(first);
-      window.clearInterval(t);
+      stop();
     };
   }, [phase, capabilityRetry]);
 

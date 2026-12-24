@@ -149,6 +149,42 @@ describe('App', () => {
     expect(await screen.findByRole('link', { name: /Services/ })).toBeTruthy();
   });
 
+  it('does not poll module availability while the tab is hidden', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let visibility: DocumentVisibilityState = 'visible';
+    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    const calls: Record<string, number> = {};
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        calls[url] = (calls[url] ?? 0) + 1;
+        if (url === '/api/v1/auth/session')
+          return new Response(
+            JSON.stringify({ username: 'admin', scopes: ['system.read'], csrf_token: 't', version: '0.1.0' }),
+            { status: 200 },
+          );
+        if (url === '/api/v1/capabilities') return new Response(JSON.stringify(allCaps), { status: 200 });
+        if (url === '/api/v1/host/overview') return new Response(JSON.stringify(fixture), { status: 200 });
+        return new Response('{}', { status: 503 });
+      }),
+    );
+    try {
+      render(<App />);
+      await screen.findByText('fixture-host');
+      visibility = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+      const before = JSON.stringify(calls);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(JSON.stringify(calls)).toBe(before);
+      visibility = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+      await waitFor(() => expect(JSON.stringify(calls)).not.toBe(before));
+      expect(calls['/api/v1/capabilities']).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows the login form when there is no session', async () => {
     mockFetch({
       'GET /api/v1/auth/session': { status: 401, body: { error: 'unauthenticated', message: 'x' } },
