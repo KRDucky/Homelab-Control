@@ -72,7 +72,7 @@ type Config struct {
 	RateLimitBurst int
 	// RateLimitRefill is the authenticated per-user token-bucket refill
 	// interval (one token per interval). Zero or negative selects the
-	// production default (5 seconds).
+	// production default (2 seconds).
 	RateLimitRefill time.Duration
 }
 
@@ -169,7 +169,7 @@ func New(cfg Config, users auth.Accounts, audit *audit.Logger, collector *hostin
 	}
 	refill := cfg.RateLimitRefill
 	if refill <= 0 {
-		refill = 5 * time.Second
+		refill = 2 * time.Second
 	}
 	s := &Server{
 		cfg: cfg, users: users, sessions: auth.NewSessionManager(), throttle: auth.NewThrottle(),

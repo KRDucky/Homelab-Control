@@ -12,6 +12,7 @@ import {
   type SnapraidStatus,
 } from '../api';
 import { formatBytes } from '../format';
+import { pollWhileVisible } from '../poll';
 import { InstallPlanDialog } from '../InstallPlanDialog';
 import { MergerFSActions } from './MergerFSActions';
 import { Meter } from '../Meter';
@@ -331,10 +332,9 @@ function SnapraidStatusPanel({ csrf, refreshKey = 0 }: { csrf: string; refreshKe
 
   const active = runActive(status?.lastRun);
   useEffect(() => {
-    if (!active) return;
-    const id = window.setTimeout(() => void load(), runPollMs);
-    return () => window.clearTimeout(id);
-  }, [active, status, load]);
+    if (!active || busy) return;
+    return pollWhileVisible(() => void load(), runPollMs);
+  }, [active, busy, load]);
 
   return (
     <>

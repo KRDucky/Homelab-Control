@@ -68,6 +68,9 @@ type Env struct {
 	// Writes is the plan/apply framework (tokens, locks, journal); nil when
 	// the operation journal could not be opened (write ops then refuse).
 	Writes *writes.Framework
+	// UnitFiles keeps the unit-file list between services.systemd.list calls;
+	// nil reads it every time.
+	UnitFiles *UnitFileCache
 	// Units overrides the systemd controller (tests); nil = systemctl.
 	Units UnitController
 	// Enablement overrides the unit-file controller (tests); nil = systemctl.

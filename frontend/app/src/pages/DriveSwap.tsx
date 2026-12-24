@@ -25,6 +25,7 @@ import {
   type RebuildState,
 } from '../driveSwap';
 import { formatBytes } from '../format';
+import { pollWhileVisible } from '../poll';
 import { isNVMeNamespace, removalCheck } from '../storageModel';
 import type { StorageInventory, StorageNode } from '../storageModel';
 import { ReplaceReport, RunReplacement } from './ReplacePlan';
@@ -65,19 +66,43 @@ function save(old: StorageNode, s: Saved | null) {
 
 const TECH_NAME = { zfs: 'ZFS pool', md: 'RAID array', btrfs: 'Btrfs filesystem' } as const;
 
-/** Runs fn now and every ms while active; returns a "check now" trigger. */
-function usePoll(fn: () => Promise<void>, ms: number, active: boolean) {
-  const ref = useRef(fn);
+/**
+ * Runs fn now, then every ms while active and the tab is visible; returns a
+ * "check now" trigger. onHide runs when the tab is hidden, to withdraw what
+ * must not be shown again unchecked; fresh() is false for a check that began
+ * before that, whose answer must then be ignored.
+ */
+function usePoll(
+  fn: (fresh: () => boolean) => Promise<void>,
+  ms: number,
+  active: boolean,
+  onHide?: () => void,
+) {
+  const ref = useRef({ fn, onHide });
+  const hides = useRef(0);
   useEffect(() => {
-    ref.current = fn;
+    ref.current = { fn, onHide };
   });
+  const check = useCallback(() => {
+    const at = hides.current;
+    void ref.current.fn(() => at === hides.current);
+  }, []);
   useEffect(() => {
     if (!active) return undefined;
-    void ref.current();
-    const id = setInterval(() => void ref.current(), ms);
-    return () => clearInterval(id);
-  }, [ms, active]);
-  return useCallback(() => void ref.current(), []);
+    const hidden = () => {
+      if (document.visibilityState !== 'hidden') return;
+      hides.current += 1;
+      ref.current.onHide?.();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    if (document.visibilityState !== 'hidden') check();
+    const stop = pollWhileVisible(check, ms);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [ms, active, check]);
+  return check;
 }
 
 /**
@@ -486,7 +511,7 @@ function RebuildStep({
   const [checked, setChecked] = useState<Date | null>(null);
   const { technology, target } = state.membership;
   const check = usePoll(
-    async () => {
+    async (fresh) => {
       try {
         let r: RebuildState;
         if (technology === 'zfs') {
@@ -499,14 +524,17 @@ function RebuildStep({
           const inv = await getBtrfs(csrf);
           r = btrfsRebuild(inv.status?.report?.filesystems.find((f) => f.uuid === target));
         }
+        if (!fresh()) return;
         setRebuild(r);
         setChecked(new Date());
       } catch (e) {
+        if (!fresh()) return;
         onFail(e);
       }
     },
     pollMs,
     true,
+    () => setRebuild(null), // "finished" must be checked again on return
   );
   return (
     <div>
@@ -565,28 +593,54 @@ function RemoveStep({
 }) {
   const [inv, setInv] = useState<StorageInventory | null>(null);
   const check = usePoll(
-    async () => {
+    async (fresh) => {
       try {
         const now = await getStorage(csrf);
+        if (!fresh()) return;
         setInv(now);
-        if (old.persistent_id && !isPresent(now, old.persistent_id)) onGone();
+        // An incomplete inventory may just have missed the drive.
+        if (now.graph.status === 'ok' && old.persistent_id && !isPresent(now, old.persistent_id)) onGone();
       } catch (e) {
+        if (!fresh()) return;
         setInv(null); // a failed refresh withdraws the removal instruction
         onFail(e);
       }
     },
     pollMs,
     true,
+    () => setInv(null), // so does leaving the tab: it is checked again on return
   );
+  const unlisted = inv !== null && old.persistent_id !== undefined && !isPresent(inv, old.persistent_id);
+  if (unlisted) {
+    return (
+      <div>
+        <p role="status">
+          The old drive <code>{labelSerial(old)}</code> is not listed any more, but the storage inventory is
+          incomplete, so this page cannot confirm that it was removed.
+        </p>
+        <button type="button" onClick={check}>
+          Check now
+        </button>{' '}
+        <button type="button" onClick={onGone}>
+          I have removed it: finish
+        </button>
+      </div>
+    );
+  }
   const baseline = [...state.baseline, ...(state.newId ? [state.newId] : [])];
-  // Pulling an NVMe drive disconnects every namespace of its controller, so
-  // no removal instruction until a complete inventory shows it holds none.
-  const removal = inv ? removalCheck(inv, old) : isNVMeNamespace(old) ? null : { state: 'clear' as const };
+  // No removal instruction without a current inventory. Pulling an NVMe drive
+  // disconnects every namespace of its controller, so that one must also be
+  // complete and show it holds none.
+  const removal = inv ? removalCheck(inv, old) : null;
   if (removal === null || removal.state !== 'clear') {
     return (
       <div>
         {removal === null ? (
-          <p role="status">Checking whether the drive holds other namespaces before you remove it…</p>
+          <p role="status">
+            {isNVMeNamespace(old)
+              ? 'Checking whether the drive holds other namespaces before you remove it…'
+              : 'Checking the storage inventory before you remove the drive…'}
+          </p>
         ) : removal.state === 'incomplete' ? (
           <p role="alert">
             <strong>Do not remove the drive yet.</strong> The storage inventory is incomplete, so it cannot

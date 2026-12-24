@@ -80,7 +80,7 @@ func main() {
 	} else {
 		allowed = append(allowed, uint32(os.Geteuid()))
 	}
-	env := &ops.Env{Runner: rn, Roots: ops.Roots{Root: "/"}, Version: version.Version}
+	env := &ops.Env{Runner: rn, Roots: ops.Roots{Root: "/"}, Version: version.Version, UnitFiles: &ops.UnitFileCache{}}
 	// Module registry (M2-3): an invalid setting disables every optional
 	// module (fail closed); interrupted-operation recovery below still runs.
 	env.Modules = modules.LoadOrFailClosed(*modulesFile, os.Geteuid() == 0)
