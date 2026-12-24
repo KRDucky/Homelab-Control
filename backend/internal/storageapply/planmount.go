@@ -227,7 +227,11 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		StepLog("restore /etc/fstab")
 		switch err := host.RestoreFstab(m.after, m.before); {
 		case errors.Is(err, errFstabChanged):
-			return finish(OutcomeUncertain, why+"; then /etc/fstab had been changed by someone else, so its new line was left in place")
+			left := []string{"/etc/fstab had been changed by someone else, so its new line was left in place"}
+			if d := removeDir(); d != "" {
+				left = append(left, strings.TrimPrefix(d, "; "))
+			}
+			return finish(OutcomeUncertain, why+"; "+strings.Join(left, ", and "))
 		case err != nil:
 			return finish(OutcomeUncertain, why+"; then /etc/fstab could not be restored (copy in "+FstabBackup+")")
 		}
@@ -283,8 +287,13 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 	// Last checks before systemd mounts: the mount point is still a plain
 	// empty directory under trusted parents that exists, the UUID still
 	// leads to the reviewed device, and no other device carries it.
-	if create, err := host.MountPoint(m.path); err != nil || create {
+	create, err := host.MountPoint(m.path)
+	if err != nil {
+		return undo(m.path + " could not be checked before the mount: " + err.Error())
+	}
+	if create {
 		return undo(m.path + " changed before the mount")
+	}
 	}
 	if r, ok := host.SpecRdev("UUID=" + m.uuid); !ok || r != m.rdev {
 		return undo("the filesystem UUID no longer leads to the reviewed disk")

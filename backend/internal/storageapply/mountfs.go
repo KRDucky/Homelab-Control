@@ -157,10 +157,8 @@ func (d Disks) MountPoint(path string) (bool, error) {
 		if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
 			return false, refuse(CodePolicy, cur+" is not a plain directory")
 		}
-		if i != len(parts)-1 {
-			if err := d.trustedDir(cur, fi); err != nil {
-				return false, err
-			}
+		if err := d.trustedDir(cur, fi); err != nil {
+			return false, err
 		}
 	}
 	if _, ok, err := d.MountedAt(path); err != nil || ok {
@@ -227,10 +225,14 @@ func (d Disks) MakeDir(path string) (string, error) {
 		err = dirChmod(f, 0o755)
 	}
 	if err != nil {
+		if fi == nil {
+			return "", errDirLeft
+		}
 		if d.RemoveDir(path, dirID(fi)) != nil {
 			return "", errDirLeft
 		}
 		return "", err
+	}
 	}
 	return dirID(fi), nil
 }

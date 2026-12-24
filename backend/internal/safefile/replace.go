@@ -183,5 +183,10 @@ func writeUnique(path string, data []byte, mode os.FileMode, uid, gid int, check
 		_ = os.Remove(tmp)
 		return err
 	}
-	return nil
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
