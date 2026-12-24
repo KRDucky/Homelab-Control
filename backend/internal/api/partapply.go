@@ -35,7 +35,7 @@ func (req partitionApplyRequest) args() map[string]any {
 }
 
 func partitionApplyAudit(req partitionApplyRequest) string {
-	if req.IdentityKind == "" {
+	if !auditIdentityKinds[req.IdentityKind] {
 		return "invalid args"
 	}
 	n := len(req.Parts)

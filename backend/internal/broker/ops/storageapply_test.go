@@ -69,6 +69,9 @@ func (h *applyHost) Tooling(kind string) storagecap.Tooling {
 	if storageapply.MountKind(kind) {
 		kind = "systemctl"
 	}
+	if t := storageapply.MkfsTool(kind); t != "" {
+		kind = t
+	}
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Installed: true}}}
 }
 
@@ -533,7 +536,7 @@ func TestExt4IdentityAgrees(t *testing.T) {
 }
 
 func TestStorageWriteAuditOmitsPath(t *testing.T) {
-	if got := ext4FormatAuditArgs(ext4Raw(ext4TestByID, "wwn", ext4TestWWN)); got != "kind=wwn" {
+	if got := ext4FormatAuditArgs(ext4Raw(ext4TestByID, "wwn", ext4TestWWN)); got != "kind=wwn fs=ext4" {
 		t.Fatal(got)
 	}
 	if got := partApplyAuditArgs(partRaw(partSlice())); got != "kind=wwn slices=1" {
@@ -557,6 +560,76 @@ func TestApplyRefusalSaysNothingRan(t *testing.T) {
 	}
 	if e.host.ran() != 0 {
 		t.Error("the format ran")
+	}
+}
+
+func fsRaw(fs string, token string) json.RawMessage {
+	if token == "" {
+		b, _ := json.Marshal(ext4FormatArgs{Filesystem: fs, ByID: ext4TestByID, IdentityKind: "wwn", IdentityValue: ext4TestWWN, Confirm: []string{"format"}})
+		return b
+	}
+	b, _ := json.Marshal(ext4FormatApplyArgs{Filesystem: fs, ByID: ext4TestByID, IdentityKind: "wwn", IdentityValue: ext4TestWWN, Confirm: []string{"format"}, Token: token})
+	return b
+}
+
+// XFS and Btrfs go through the same op: each runs its own tool's one argv
+// and the audit names the filesystem.
+func TestFormatXFSAndBtrfsThroughTheHelper(t *testing.T) {
+	for fs, tool := range map[string]string{"xfs": "mkfs.xfs", "btrfs": "mkfs.btrfs"} {
+		e := newApplyEnv(t)
+		blank := newMemMounts()
+		blank.blank = true
+		e.host.MountFS = blank
+		got, err := ext4FormatPlan(context.Background(), e.env, fsRaw(fs, ""))
+		if err != nil {
+			t.Fatalf("%s plan: %v", fs, err)
+		}
+		p := got.(Ext4FormatPlan)
+		if p.Filesystem != fs || !strings.Contains(p.Effect, "as ") || !strings.Contains(strings.Join(p.Consequences, " "), tool) {
+			t.Fatalf("%s plan: %+v", fs, p)
+		}
+		res, err := ext4FormatApply(context.Background(), e.env, fsRaw(fs, p.Token))
+		if err != nil || res.(Ext4FormatOutcome).Outcome != OutcomeSucceeded {
+			t.Fatalf("%s apply: %v %+v", fs, err, res)
+		}
+		if e.host.ran() != 1 || strings.Join(e.host.writes[0], " ") != tool+" -q -- "+ext4TestByID {
+			t.Fatalf("%s writes %v", fs, e.host.writes)
+		}
+		if a := ext4FormatAuditArgs(fsRaw(fs, p.Token)); a != "kind=wwn fs="+fs {
+			t.Errorf("%s audit %q", fs, a)
+		}
+	}
+}
+
+// A token reviewed for XFS never formats ext4 (or the other way round): the
+// helper's digest names the kind, so the apply is refused and nothing runs.
+func TestFormatTokenIsBoundToTheFilesystem(t *testing.T) {
+	e := newApplyEnv(t)
+	blank := newMemMounts()
+	blank.blank = true
+	e.host.MountFS = blank
+	got, err := ext4FormatPlan(context.Background(), e.env, fsRaw("xfs", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := got.(Ext4FormatPlan).Token
+	if res, err := ext4FormatApply(context.Background(), e.env, fsRaw("ext4", tok)); err == nil && res.(Ext4FormatOutcome).Outcome == OutcomeSucceeded {
+		t.Fatalf("an XFS token formatted ext4: %+v", res)
+	}
+	if e.host.ran() != 0 {
+		t.Fatalf("mkfs ran: %v", e.host.writes)
+	}
+}
+
+func TestFormatRefusesAnUnknownFilesystem(t *testing.T) {
+	e := newApplyEnv(t)
+	for _, fs := range []string{"vfat", "EXT4", "ext4 ", "ntfs"} {
+		if _, err := ext4FormatPlan(context.Background(), e.env, fsRaw(fs, "")); code(err) != proto.CodeBadRequest {
+			t.Errorf("%q: %v", fs, err)
+		}
+	}
+	if ext4FormatAuditArgs(fsRaw("vfat", "t")) != "invalid args" {
+		t.Error("audit accepted an unknown filesystem")
 	}
 }
 

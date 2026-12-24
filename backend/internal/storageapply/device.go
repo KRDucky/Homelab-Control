@@ -250,7 +250,7 @@ func (d Disks) busy(rdev string, parts map[string]bool) (mounted, holders bool, 
 	if err != nil {
 		return false, false, unreadable("swap")
 	}
-	if mountBusy(mountinfo, rdev, parts) {
+	if mountBusy(mountinfo, rdev, parts, d.sourceRdev) {
 		mounted = true
 	}
 	swapBusy, err := d.swapBusy(swaps, rdev, parts)
@@ -268,14 +268,49 @@ func (d Disks) busy(rdev string, parts map[string]bool) (mounted, holders bool, 
 	return mounted, holders, nil
 }
 
-func mountBusy(mountinfo, self string, parts map[string]bool) bool {
+// mountBusy is true when a mountinfo line names self or one of parts, either
+// as its device number (field 3) or as its mount source: Btrfs reports an
+// anonymous device number in field 3, so its disk is found only by the source.
+func mountBusy(mountinfo, self string, parts map[string]bool, source func(string) string) bool {
 	for _, line := range strings.Split(mountinfo, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 3 && (fields[2] == self || parts[fields[2]]) {
+		if len(fields) < 3 {
+			continue
+		}
+		if fields[2] == self || parts[fields[2]] {
+			return true
+		}
+		if r := mountSource(fields, source); r != "" && (r == self || parts[r]) {
 			return true
 		}
 	}
 	return false
+}
+
+// mountSource is the device number of a Btrfs mount's source (the second
+// field after the "-" separator, a /dev path), or "". Only a Btrfs line with
+// an anonymous device number (major 0) is resolved this way: every other
+// filesystem names its block device in field 3, and that number is
+// authoritative, whatever its source path leads to now.
+func mountSource(fields []string, source func(string) string) string {
+	if len(fields) < 3 || !strings.HasPrefix(fields[2], "0:") || source == nil {
+		return ""
+	}
+	for i, f := range fields {
+		if f == "-" && i+2 < len(fields) && fields[i+1] == "btrfs" && strings.HasPrefix(fields[i+2], "/dev/") {
+			return source(unescapeFstab(fields[i+2]))
+		}
+	}
+	return ""
+}
+
+// sourceRdev returns the block device number a /dev path leads to, or "".
+func (d Disks) sourceRdev(path string) string {
+	r, ok, err := rdevOf(d.path(path))
+	if err != nil || !ok {
+		return ""
+	}
+	return r
 }
 
 func (d Disks) swapBusy(body, self string, parts map[string]bool) (bool, error) {

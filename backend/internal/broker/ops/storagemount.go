@@ -101,9 +101,35 @@ func unmountRequest(a unmountArgs) (storageapply.Request, string, error) {
 
 func mountPlanResult(action string, res storageapply.Result, tok string, exp time.Time, effect string, consequences []string) StorageMountPlan {
 	return StorageMountPlan{Action: action, Risk: RiskDisruptive, StepUpRequired: true, ConfirmationRequired: true,
-		Token: tok, ExpiresAt: exp, MountUnit: res.Facts.MountUnit, FstabLine: res.Facts.FstabLine, FSUUID: res.Facts.FSUUID,
+		Token: tok, ExpiresAt: exp, MountUnit: res.Facts.MountUnit, FstabLine: res.Facts.FstabLine, FSType: res.Facts.FSType, FSUUID: res.Facts.FSUUID,
 		Effect: effect, Consequences: consequences,
 		Warnings: []string{"The change runs in the storage write helper (homelab-control-storage-apply.socket)."}}
+}
+
+// mountText describes a mount of the filesystem the helper detected (ext4,
+// xfs or btrfs), read-only or read-write.
+func mountText(fsType, path string, readOnly bool) (string, []string) {
+	name := map[string]string{"ext4": "ext4", "xfs": "XFS", "btrfs": "Btrfs"}[fsType]
+	if name == "" {
+		name = "the"
+	}
+	access, writes := "read-write", "Programs can then create, change and delete files on it."
+	if readOnly {
+		access, writes = "read-only", "Files on it cannot be changed through this mount."
+	}
+	replay := map[string]string{
+		"ext4":  "ext4 replays its journal",
+		"xfs":   "XFS replays its log",
+		"btrfs": "Btrfs replays its log tree",
+	}[fsType]
+	if replay == "" {
+		replay = "the filesystem may replay its journal"
+	}
+	return "Mount this " + name + " filesystem " + access + " at " + path + " now and at every boot.",
+		[]string{"One line is added to /etc/fstab; the old table is kept in " + storageapply.FstabBackup + ".",
+			"A missing disk does not stop the boot (nofail).",
+			writes,
+			"The disk is not formatted or partitioned. Mounting can still write to it: " + replay + " if it was not cleanly unmounted, even for a read-only mount."}
 }
 
 func storageMountPlan(ctx context.Context, env *Env, raw json.RawMessage) (any, error) {
@@ -119,10 +145,8 @@ func storageMountPlan(ctx context.Context, env *Env, raw json.RawMessage) (any, 
 	if err != nil {
 		return nil, err
 	}
-	p := mountPlanResult("mount", res, tok, b.Expires, "Mount this ext4 filesystem at "+a.Path+" now and at every boot ("+map[bool]string{true: "read-only", false: "read-write"}[a.ReadOnly]+").",
-		[]string{"One line is added to /etc/fstab; the old table is kept in " + storageapply.FstabBackup + ".",
-			"A missing disk does not stop the boot (nofail).",
-			"The disk is not formatted or partitioned. Mounting can still write to it: ext4 replays its journal, even for a read-only mount."})
+	effect, consequences := mountText(res.Facts.FSType, a.Path, a.ReadOnly)
+	p := mountPlanResult("mount", res, tok, b.Expires, effect, consequences)
 	p.Path = a.Path
 	return p, nil
 }

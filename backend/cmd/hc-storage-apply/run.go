@@ -25,10 +25,12 @@ const (
 
 // toolCandidates are where the distributions install the tools.
 var toolCandidates = map[string][]string{
-	"sfdisk":    {"/usr/sbin/sfdisk", "/usr/bin/sfdisk", "/sbin/sfdisk"},
-	"mkfs.ext4": {"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"},
-	"systemctl": {"/usr/bin/systemctl", "/bin/systemctl"},
-	"lvm":       {"/usr/sbin/lvm", "/sbin/lvm"},
+	"sfdisk":     {"/usr/sbin/sfdisk", "/usr/bin/sfdisk", "/sbin/sfdisk"},
+	"mkfs.ext4":  {"/usr/sbin/mkfs.ext4", "/sbin/mkfs.ext4"},
+	"mkfs.xfs":   {"/usr/sbin/mkfs.xfs", "/sbin/mkfs.xfs"},
+	"mkfs.btrfs": {"/usr/sbin/mkfs.btrfs", "/usr/bin/mkfs.btrfs", "/sbin/mkfs.btrfs", "/bin/mkfs.btrfs"},
+	"systemctl":  {"/usr/bin/systemctl", "/bin/systemctl"},
+	"lvm":        {"/usr/sbin/lvm", "/sbin/lvm"},
 }
 
 // capped keeps the first n bytes written and counts the rest.

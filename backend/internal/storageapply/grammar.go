@@ -33,13 +33,21 @@ func gptArgv(byID string) []string {
 
 func gptReadArgv(byID string) []string { return []string{"sfdisk", "--json", "--", byID} }
 
-func mkfsExt4Argv(byID string) []string { return []string{"mkfs.ext4", "-q", "--", byID} }
+// mkfsArgv is the one format command of each filesystem kind: quiet, no
+// force flag. mkfs.xfs and mkfs.btrfs also refuse an existing signature
+// without -f; mkfs.ext4 -q does not ask, so the plan checks the disk first.
+func mkfsArgv(tool, byID string) []string { return []string{tool, "-q", "--", byID} }
+
+// mkfsTools are the format commands the grammar admits.
+var mkfsTools = map[string]bool{"mkfs.ext4": true, "mkfs.xfs": true, "mkfs.btrfs": true}
 
 // ValidArgv is the closed grammar of hc-storage-apply:
 //
 //	sfdisk --wipe=always --wipe-partitions=always -- <whole-disk by-id>   (script on stdin)
 //	sfdisk --json -- <whole-disk by-id>                                   (read-back)
 //	mkfs.ext4 -q -- <by-id>
+//	mkfs.xfs -q -- <by-id>
+//	mkfs.btrfs -q -- <by-id>
 //	systemctl daemon-reload
 //	systemctl start -- <mount unit of a ValidMountPath>
 //	systemctl stop -- <mount unit of a ValidMountPath>
@@ -57,7 +65,7 @@ func ValidArgv(a []string) bool {
 		return ValidWholeDiskByID(a[4])
 	case len(a) == 4 && a[0] == "sfdisk" && a[1] == "--json" && a[2] == "--":
 		return ValidWholeDiskByID(a[3])
-	case len(a) == 4 && a[0] == "mkfs.ext4" && a[1] == "-q" && a[2] == "--":
+	case len(a) == 4 && mkfsTools[a[0]] && a[1] == "-q" && a[2] == "--":
 		return ValidByID(a[3])
 	case len(a) == 2 && a[0] == "systemctl" && a[1] == "daemon-reload":
 		return true
@@ -70,7 +78,7 @@ func ValidArgv(a []string) bool {
 // UsesDevice reports whether an argv writes or reads a disk. Those run on the
 // pinned device (/dev/fd/3); systemctl never gets one.
 func UsesDevice(a []string) bool {
-	return len(a) > 0 && (a[0] == "sfdisk" || a[0] == "mkfs.ext4")
+	return len(a) > 0 && (a[0] == "sfdisk" || mkfsTools[a[0]])
 }
 
 // ReadsStdin reports whether an argv takes its input on stdin. Only the GPT

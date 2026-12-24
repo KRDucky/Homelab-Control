@@ -76,16 +76,11 @@ func Ext4UUID(sb []byte) (string, error) {
 	if binary.LittleEndian.Uint16(sb[0x38:]) != ext4Magic {
 		return "", errors.New("not an ext4 filesystem")
 	}
-	u := sb[0x68:0x78]
-	zero := true
-	for _, x := range u {
-		zero = zero && x == 0
+	u, err := uuidText(sb[0x68:0x78])
+	if err != nil {
+		return "", errors.New("the filesystem " + err.Error())
 	}
-	if zero {
-		return "", errors.New("the filesystem has no UUID")
-	}
-	h := hex.EncodeToString(u)
-	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32], nil
+	return u, nil
 }
 
 // FstabEntry is one non-comment line of /etc/fstab.
@@ -152,14 +147,15 @@ func unescapeFstab(s string) string {
 	return b.String()
 }
 
-// ManagedLine is the fstab line for a mount the helper makes. nofail and the
-// device timeout keep the host booting when the disk is missing.
-func ManagedLine(uuid, path string, readOnly bool) string {
+// ManagedLine is the fstab line for a mount the helper makes, for a
+// filesystem DetectFS found. nofail and the device timeout keep the host
+// booting when the disk is missing.
+func ManagedLine(fs, uuid, path string, readOnly bool) string {
 	opts := "defaults,nofail,x-systemd.device-timeout=10s," + ManagedOption
 	if readOnly {
 		opts += ",ro"
 	}
-	return "UUID=" + uuid + " " + path + " ext4 " + opts + " 0 2"
+	return "UUID=" + uuid + " " + path + " " + fs + " " + opts + " 0 " + PassNo(fs)
 }
 
 // AppendLine adds one line at the end of an fstab.

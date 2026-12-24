@@ -95,7 +95,7 @@ func TestParseFstab(t *testing.T) {
 }
 
 func TestManagedLineAndAppend(t *testing.T) {
-	line := ManagedLine("3f1c2a9e-4401-4b7a-8c3d-001122334455", "/mnt/data", true)
+	line := ManagedLine("ext4", "3f1c2a9e-4401-4b7a-8c3d-001122334455", "/mnt/data", true)
 	if line != "UUID=3f1c2a9e-4401-4b7a-8c3d-001122334455 /mnt/data ext4 defaults,nofail,x-systemd.device-timeout=10s,x-homelab-control,ro 0 2" {
 		t.Fatal(line)
 	}
@@ -121,7 +121,7 @@ func TestRemoveManaged(t *testing.T) {
 	if _, _, err := RemoveManaged(sampleFstab, "/mnt/none"); RefusalCode(err) != CodeConflict {
 		t.Errorf("missing line: %v", err)
 	}
-	twice := AppendLine(sampleFstab, ManagedLine("3f1c2a9e-4401-4b7a-8c3d-001122334455", "/mnt/data", false))
+	twice := AppendLine(sampleFstab, ManagedLine("ext4", "3f1c2a9e-4401-4b7a-8c3d-001122334455", "/mnt/data", false))
 	if _, _, err := RemoveManaged(twice, "/mnt/data"); RefusalCode(err) != CodePolicy {
 		t.Errorf("two lines: %v", err)
 	}

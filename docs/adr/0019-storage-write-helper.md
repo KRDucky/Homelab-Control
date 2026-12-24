@@ -89,8 +89,8 @@ Initial kinds, in delivery order (each a reviewed amendment to this ADR as it la
 | Kind | Tools | Destructive |
 |---|---|---|
 | `partition.gpt` (moved from the broker) | sfdisk | yes |
-| `fs.mkfs` (ext4 moved; then xfs, btrfs, f2fs, exfat, vfat, ntfs by capability) | mkfs.* | yes |
-| `fs.mount.ext4`, `fs.unmount` (S4, landed; see "Persistent mounts" below) | systemctl (systemd mounts) | no |
+| `fs.mkfs` (ext4 moved; `fs.mkfs.xfs`, `fs.mkfs.btrfs` landed in S4, see "XFS and Btrfs" below; then f2fs, exfat, vfat, ntfs by capability) | mkfs.* | yes |
+| `fs.mount.ext4` (ext4, XFS, Btrfs), `fs.unmount` (S4, landed; see "Persistent mounts" below) | systemctl (systemd mounts) | no |
 | `lvm.raid.create` (S3, landed; see "LVM RAID volume groups" below) | lvm pvcreate, vgcreate, vgextend, lvcreate, lvconvert, pvs, vgs, lvs, lvmconfig, lvmdevices | yes |
 | `lvm.pv`, `lvm.vg`, `lvm.lv` (linear, striped, raid0/1/4/5/6/10, thin), `lvm.cache`, `lvm.writecache`, `lvm.extend`, `lvm.scrub`, `lvm.repair`, `lvm.pvmove`, `lvm.convert` | pvcreate, vgcreate, vgextend, lvcreate, lvconvert, lvextend, lvchange, pvmove, vgcfgbackup | create on blank disks yes; others per kind |
 | `zfs.pool`, `zfs.dataset`, `zfs.snapshot`, `zfs.scrub`, `zfs.add`, `zfs.expand` | zpool, zfs | per kind |
@@ -335,6 +335,78 @@ is erased, but apply needs the sudo step-up (ADR 0018).
   removed again at once; if that fails the result is `uncertain`, never "nothing was changed".
 - **Journal (C-3-6).** Each step of a mount or unmount (mkdir, the fstab change, each systemctl call,
   rmdir) is written to the helper's journal before it runs.
+## XFS and Btrfs (S4, 2026-12-22)
+
+Kinds `fs.mkfs.xfs` and `fs.mkfs.btrfs`, reached through the existing broker op `ext4.format.*` and route
+`/api/v1/ext4/format/*` with a new `filesystem` field (`ext4`, `xfs`, `btrfs`; absent means ext4). The op
+and route keep their names to leave reviewed callers alone. Scope and risk are unchanged: `ext4.format`,
+`destructive`, step-up.
+
+- **Argv.** `mkfs.xfs -q -- <by-id>` and `mkfs.btrfs -q -- <by-id>`, run on the pinned device as
+  `/dev/fd/3` like ext4. No `-f`: both tools refuse a device that holds a filesystem. Btrfs is a
+  single-device filesystem here; multi-device Btrfs stays with the `btrfs.*` kinds.
+- **Existing filesystem.** The review reads the ext4, XFS and Btrfs superblocks and refuses an XFS or Btrfs
+  format over any of them. Without this the tool would refuse at apply and the outcome would read
+  "uncertain" although nothing was written. ext4 keeps overwriting, as reviewed for S2; the page warns.
+- **Token binding.** Each filesystem is its own helper kind and the state digest names the kind, so a
+  token reviewed for one filesystem cannot format another (tested).
+- **Tooling.** `mkfs.xfs` (package xfsprogs), `mkfs.btrfs` (btrfs-progs; btrfsprogs on SUSE), trusted
+  paths only. A missing tool is refused at review with the package name.
+- **Mounts.** `fs.mount.ext4` now reads the filesystem itself: ext4 at 1 KiB (magic 0xEF53), XFS at 0
+  (`XFSB`), Btrfs at 64 KiB (`_BHRfS_M`). Exactly one signature must be present with a non-zero UUID; two
+  (a disk reformatted without wiping) are refused, because which one mounts is then the kernel's choice.
+  The fstab line names the detected type with fsck pass 2 for ext4 and 0 for XFS and Btrfs, whose fsck
+  programs do nothing at boot. The wire kind keeps its name.
+- **Single-device Btrfs is a filesystem, not a member.** The storage-label check treats a Btrfs superblock
+  as a stack member only when its device count is not one; a multi-device Btrfs is still refused for every
+  kind. So ext4 may now overwrite a single-device Btrfs as it overwrites XFS (the page warns), and such a
+  Btrfs mounts like the others (found by the first VM run, which refused the mount).
+- **Read-back type.** The after-mount check and the unmount's check of what is mounted compare the
+  mountinfo type with the type the fstab line names (ext4, xfs or btrfs), not with ext4.
+- **Btrfs device numbers.** mountinfo gives a Btrfs mount an anonymous device number, so the busy check
+  and the after-mount check also resolve the mount source (`/dev/...`) to its device. Without this a
+  mounted Btrfs disk looked unmounted at review (the C-3-1 exclusive open still stopped a write), and every
+  Btrfs mount was rolled back as "did not show the reviewed disk" (found by the second VM run, Ubuntu).
+- **Missing tool.** A missing mkfs tool is refused at review as unavailable with the package that provides
+  it, before the disk is read (found by the first VM run: Debian 13 ships without xfsprogs and btrfs-progs).
+- **Audit.** Broker and API audit add `fs=<name>`; any other caller text is kept out.
+- **Guard.** Every `mkfs.*` name is confined to the helper's files, not only `mkfs.ext4`.
+
+### Independent review of XFS and Btrfs (Codex, 2026-12-23)
+
+- **One device per filesystem UUID.** The fstab line names the filesystem UUID, and udev links one of the
+  devices that carry it, so a cloned disk could be mounted in place of the reviewed one, now or at boot.
+  Review and the last check before `systemctl start` list every block device in `/sys/class/block` that
+  carries the UUID. Each device is checked two ways: the UUID udev recorded when it probed the device
+  (`/run/udev/data`, from which the by-uuid links are built) and the device's own ext4, XFS and Btrfs
+  superblocks. The helper's `DevicePolicy=closed` sandbox does not let it open every kind of device (loop,
+  md, optical), so for those devices udev's record is the only check; no new device access was added. A
+  device of size 0 is skipped. Any other read error refuses. Only the reviewed device may carry the UUID;
+  otherwise the mount is refused (`conflict`), and before the start it rolls back with nothing mounted.
+  A copy that appears after the start is outside this check (accepted residual). The post-mount check
+  still compares the mounted device with the reviewed one.
+- **Device numbers.** Only a Btrfs line with an anonymous device number (major 0) is resolved through its
+  mount source. For ext4, XFS, and Btrfs on a real device number, field 3 of mountinfo is authoritative,
+  whatever the source path now leads to. `MountedAt` is tested against synthetic mountinfo for a Btrfs
+  mount with a matching source, a missing source and an XFS mount whose source now leads elsewhere.
+- **Review text.** The plan names the detected filesystem and the requested access ("Mount this XFS
+  filesystem read-only at ..."), says what that access allows, and says that the filesystem replays its
+  journal or log on mount if it was not cleanly unmounted, even for a read-only mount.
+- **Tests.** The apply-time refusal of an XFS or Btrfs format is tested from a real digest of a blank
+  disk, with an ext4, XFS or Btrfs signature appearing before the apply and while the disk is pinned.
+- **Audit.** The API audit names only `ext4`, `xfs`, `btrfs` (or none, meaning ext4) and the identity kinds
+  `wwn`, `nvme-uuid` and `serial`; anything else is recorded as `invalid args`.
+
+#### Round 2 (Codex, 2026-12-23)
+
+- The UUID scan fails closed (see the mount kinds' round 2): a device whose size cannot be read, or that
+  has neither a readable superblock nor a udev record, refuses. A device the sandbox cannot open is judged
+  by udev's probe record alone.
+- A duplicate UUID found before `systemctl start` only undoes the table and the directory; no `stop`
+  runs, so a filesystem someone mounted at the path meanwhile stays mounted. The regression asserts the
+  exact commands run (two reloads, no start, no stop) with a foreign mount appearing during the scan.
+- OpenAPI describes mounts of ext4, XFS and Btrfs, the duplicate-UUID conflict, and the empty
+  `filesystem` default of a format.
 
 ## LVM RAID volume groups (S3, 2026-12-22)
 
