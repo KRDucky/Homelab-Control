@@ -220,14 +220,14 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		}
 		return ""
 	}
-	// undo puts /etc/fstab back (keeping the backup the forward change made)
-	// and removes the directory. It never touches a mount: it is for a
-	// change that never started one.
-	undo := func(why string) Result {
+	// restore puts /etc/fstab back (keeping the backup the forward change made)
+	// and removes the directory before start or after a verified stop.
+	restore := func(why, status string) Result {
 		StepLog("restore /etc/fstab")
+		var left []string
 		switch err := host.RestoreFstab(m.after, m.before); {
 		case errors.Is(err, errFstabChanged):
-			left := []string{"/etc/fstab had been changed by someone else, so its new line was left in place"}
+			left = append(left, "/etc/fstab had been changed by someone else, so its new line was left in place")
 			if d := removeDir(); d != "" {
 				left = append(left, strings.TrimPrefix(d, "; "))
 			}
@@ -235,7 +235,6 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		case err != nil:
 			return finish(OutcomeUncertain, why+"; then /etc/fstab could not be restored (copy in "+FstabBackup+")")
 		}
-		var left []string
 		if r := systemctl(ctx, host, "daemon-reload"); !r.ok {
 			left = append(left, "systemctl daemon-reload "+r.why)
 		}
@@ -245,7 +244,10 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		if len(left) > 0 {
 			return finish(OutcomeUncertain, why+"; /etc/fstab was restored, but "+strings.Join(left, ", and "))
 		}
-		return finish(OutcomeFailed, why+"; /etc/fstab was restored and nothing was mounted")
+		return finish(OutcomeFailed, why+"; /etc/fstab was restored and "+status)
+	}
+	undo := func(why string) Result {
+		return restore(why, "nothing was mounted")
 	}
 	// rollback is for after systemctl start: it stops the unit, and undoes
 	// the rest only once nothing is mounted at path. A start that ran past
@@ -259,7 +261,7 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		if _, mounted, err := host.MountedAt(m.path); err != nil || mounted {
 			return finish(OutcomeUncertain, why+"; then "+m.path+" could not be confirmed unmounted, and the /etc/fstab line was left in place")
 		}
-		res := undo(why)
+		res := restore(why, "nothing remains mounted at "+m.path)
 		if len(left) == 0 && !uncertain {
 			return res
 		}
@@ -294,7 +296,6 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 	if create {
 		return undo(m.path + " changed before the mount")
 	}
-	}
 	if r, ok := host.SpecRdev("UUID=" + m.uuid); !ok || r != m.rdev {
 		return undo("the filesystem UUID no longer leads to the reviewed disk")
 	}
@@ -306,7 +307,9 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 	}
 	state, mounted, err := host.MountedAt(m.path)
 	switch {
-	case err != nil || !mounted:
+	case err != nil:
+		return rollback(m.path+" could not be verified after systemctl start: "+err.Error(), true)
+	case !mounted:
 		return rollback(m.path+" did not show a mount after systemctl start", false)
 	case state.Rdev != m.rdev:
 		return rollback(m.path+" showed another device than the reviewed disk after the mount", true)

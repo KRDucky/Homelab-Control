@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"homelab-control/backend/internal/storagetools"
 	"net"
 	"time"
@@ -17,8 +18,12 @@ import (
 	"homelab-control/backend/internal/broker/proto"
 )
 
-// ErrUnavailable means the broker socket could not be reached.
+// ErrUnavailable means no broker response was available.
 var ErrUnavailable = errors.New("broker unavailable")
+
+// ErrNotSent indicates that the broker connection was never established.
+// Once a write is attempted, a lost reply cannot rule out execution.
+var ErrNotSent = fmt.Errorf("%w: request not sent", ErrUnavailable)
 
 // Client calls the broker over a Unix socket.
 type Client struct {
@@ -151,7 +156,7 @@ func (c *Client) Call(ctx context.Context, op string, actor proto.Actor, out any
 // CallWithArgs performs one operation with typed arguments (encoded as JSON).
 func (c *Client) CallWithArgs(ctx context.Context, op string, args any, actor proto.Actor, out any) error {
 	if c == nil || c.Socket == "" {
-		return ErrUnavailable
+		return ErrNotSent
 	}
 	var raw json.RawMessage
 	if args != nil {
@@ -167,7 +172,7 @@ func (c *Client) CallWithArgs(ctx context.Context, op string, args any, actor pr
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", c.Socket)
 	if err != nil {
-		return ErrUnavailable
+		return ErrNotSent
 	}
 	defer conn.Close()
 	if dl, ok := ctx.Deadline(); ok {

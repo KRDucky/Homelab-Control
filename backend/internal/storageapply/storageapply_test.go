@@ -331,7 +331,8 @@ func TestApplyRunsNothingWhenTheDiskChanged(t *testing.T) {
 		f.Rdev = "254:16"
 		return f
 	}}
-	if out := reviewThenApply(t, h, mkfsReq()); out.Code != CodeConflict || len(h.Runs) != 0 {
+	if out := reviewThenApply(t, h, mkfsReq()); out.Code != CodeConflict || len(h.Runs) != 0 ||
+		strings.Contains(out.Refused, "fstab") || strings.Contains(out.Refused, "layout") {
 		t.Fatalf("%+v", out)
 	}
 	// A different layout than reviewed.
@@ -340,7 +341,7 @@ func TestApplyRunsNothingWhenTheDiskChanged(t *testing.T) {
 	req := gptReq()
 	req.Partition.Parts = []partplan.Slice{{StartBytes: 1 << 20, SizeBytes: 1 << 20, FSType: "ext4"}}
 	req.Mode, req.Digest = ModeApply, r.Digest
-	if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.Runs) != 0 {
+	if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.Runs) != 0 || strings.Contains(out.Refused, "fstab") {
 		t.Fatalf("%+v", out)
 	}
 	// No digest.

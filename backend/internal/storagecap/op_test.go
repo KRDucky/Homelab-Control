@@ -54,7 +54,7 @@ func TestAdvanceDiscoveryToPlan(t *testing.T) {
 	if op.Phase != PhasePlan || op.Block != "" {
 		t.Fatalf("plan: %+v", op)
 	}
-	if op.IdentityDigest != "wwn:naa.5000cca252c8d2a1" {
+	if op.IdentityDigest != "wwn:5000cca252c8d2a1" { // HC-016: a WWN compares by its digits
 		t.Fatalf("digest: %q", op.IdentityDigest)
 	}
 }

@@ -90,15 +90,7 @@ describe('Drives & bays panel', () => {
         }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[disk({})]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
-    );
+    render(<DriveBays csrf="example-csrf" nodes={[disk({})]} canManage onUnauthorized={() => undefined} />);
     const first = await screen.findByRole('button', { name: /Bay 1: No drive assigned/ });
     // The layout read is audited server-side and requires the session CSRF token.
     const read = fetchMock.mock.calls.find(
@@ -164,15 +156,7 @@ describe('Drives & bays panel', () => {
         }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[disk({})]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
-    );
+    render(<DriveBays csrf="example-csrf" nodes={[disk({})]} canManage onUnauthorized={() => undefined} />);
     const occupied = await screen.findByRole('button', { name: /Bay 1: Present/ });
     fireEvent.click(occupied);
     // An occupied bay exposes unassign, never a second assign (no overwrite).
@@ -183,6 +167,52 @@ describe('Drives & bays panel', () => {
     const del = fetchMock.mock.calls.find(([, init]) => init?.method === 'DELETE');
     expect(del?.[0]).toBe('/api/v1/storage/layout/chassis/7/bays/0/0/assignment?version=1');
     expect((del?.[1]?.headers as Record<string, string>)['X-CSRF-Token']).toBe('example-csrf');
+  });
+
+  // HC-016 (owner 2026-12-21): a missing drive is still named by the serial on
+  // its label, recorded at assignment, not by its WWN key.
+  it('names a missing assigned drive by its recorded label serial', async () => {
+    const nas: Chassis = {
+      id: 7,
+      name: 'Example NAS',
+      kind: 'server',
+      rows: 1,
+      cols: 1,
+      version: 1,
+      created_at: '2026-11-06T00:00:00Z',
+      updated_at: '2026-11-06T00:00:00Z',
+      cells: [
+        {
+          row: 0,
+          col: 0,
+          kind: 'hdd-3.5',
+          label: 'Bay 1',
+          assignment: {
+            identity: 'wwn:naa.5000000000000f01',
+            provenance: 'manual',
+            confidence: 'unverified',
+            assigned_by: 'admin',
+            assigned_at: '2026-11-06T00:00:00Z',
+            serial: 'ZL0ABC12',
+          },
+        },
+      ],
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ chassis: [nas] }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    );
+    render(<DriveBays csrf="example-csrf" nodes={[]} canManage onUnauthorized={() => undefined} />);
+    fireEvent.click(await screen.findByRole('button', { name: /Bay 1: Assigned drive missing/ }));
+    expect(screen.getByText('Assigned drive (label serial)').nextElementSibling?.textContent).toBe(
+      'ZL0ABC12',
+    );
   });
 
   it('selects a bay with arrow keys so assignment is keyboard-reachable', async () => {
@@ -209,15 +239,7 @@ describe('Drives & bays panel', () => {
         }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[disk({})]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
-    );
+    render(<DriveBays csrf="example-csrf" nodes={[disk({})]} canManage onUnauthorized={() => undefined} />);
     const first = await screen.findByRole('button', { name: /Bay 1: No drive assigned/ });
     first.focus();
     fireEvent.keyDown(first, { key: 'ArrowRight' });
@@ -271,15 +293,7 @@ describe('Drives & bays panel', () => {
       });
     });
     vi.stubGlobal('fetch', fetchMock);
-    render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[disk({})]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
-    );
+    render(<DriveBays csrf="example-csrf" nodes={[disk({})]} canManage onUnauthorized={() => undefined} />);
     await screen.findByRole('button', { name: /Bay 1: Present/ });
     fireEvent.click(screen.getByRole('button', { name: 'Delete chassis Example NAS' }));
     await screen.findByText(/Refused:/);
@@ -328,15 +342,7 @@ describe('Drives & bays panel', () => {
         }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[disk({})]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
-    );
+    render(<DriveBays csrf="example-csrf" nodes={[disk({})]} canManage onUnauthorized={() => undefined} />);
     const bayBtn = await screen.findByRole('button', { name: /Bay 1: No drive assigned/ });
     const drive = await screen.findByText('naa.5000000000000f01');
     const dataTransfer = {
@@ -378,15 +384,7 @@ describe('Drives & bays panel', () => {
         }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[disk({})]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
-    );
+    render(<DriveBays csrf="example-csrf" nodes={[disk({})]} canManage onUnauthorized={() => undefined} />);
     const bayBtn = await screen.findByRole('button', { name: /Bay 1: No drive assigned/ });
     const dataTransfer = {
       effectAllowed: '',
@@ -520,15 +518,7 @@ describe('export redaction', () => {
         }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
-    );
+    render(<DriveBays csrf="example-csrf" nodes={[]} canManage onUnauthorized={() => undefined} />);
     await screen.findByText('No chassis has been described yet.');
     expect(screen.getByRole('button', { name: 'Export layout (identifiers redacted)' })).toBeTruthy();
   });
@@ -549,13 +539,7 @@ describe('layout import', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     const { container } = render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
+      <DriveBays csrf="example-csrf" nodes={[]} canManage onUnauthorized={() => undefined} />,
     );
     await screen.findByText('No chassis has been described yet.');
     const payload = { chassis: [{ name: 'Rack', kind: 'server', rows: 2, cols: 3, cells: [] }] };
@@ -579,13 +563,7 @@ describe('layout import', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
     const { container } = render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
+      <DriveBays csrf="example-csrf" nodes={[]} canManage onUnauthorized={() => undefined} />,
     );
     await screen.findByText('No chassis has been described yet.');
     const big = new File([new Uint8Array(8 * 1024 * 1024 + 1)], 'big.json', { type: 'application/json' });
@@ -604,13 +582,7 @@ describe('layout import', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
     const { container } = render(
-      <DriveBays
-        csrf="example-csrf"
-        nodes={[]}
-        canManage
-        preference="wwn"
-        onUnauthorized={() => undefined}
-      />,
+      <DriveBays csrf="example-csrf" nodes={[]} canManage onUnauthorized={() => undefined} />,
     );
     await screen.findByText('No chassis has been described yet.');
     fireEvent.change(fileInput(container), {

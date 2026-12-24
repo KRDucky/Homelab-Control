@@ -251,7 +251,6 @@ describe('Drives & bays panel (Stage B)', () => {
         csrf="example-csrf"
         nodes={[disk({})]}
         canManage={false}
-        preference="wwn"
         onUnauthorized={() => undefined}
         hardware={hardware}
         onLayout={onLayout}

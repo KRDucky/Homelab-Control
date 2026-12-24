@@ -117,7 +117,7 @@ func (s *Server) mountApply(w http.ResponseWriter, r *http.Request, sess *auth.S
 	err := s.broker.CallWithArgs(context.WithoutCancel(r.Context()), c.op, c.args, actor, &out)
 	if err != nil {
 		var pe *proto.Error
-		if !errors.As(err, &pe) {
+		if !errors.Is(err, brokerclient.ErrNotSent) && !errors.As(err, &pe) {
 			s.auditLog(c.op, sess.Username, r, "outcome_unknown", audit+" req="+actor.RequestID)
 			writeError(w, http.StatusBadGateway, "outcome_unknown", "The privileged helper did not return a result, so "+c.subject+" may or may not have been "+c.noun+". "+c.check)
 			return

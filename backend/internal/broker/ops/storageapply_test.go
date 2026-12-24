@@ -516,7 +516,7 @@ func TestExt4IdentityAgrees(t *testing.T) {
 		{"serial", "WD-WCAY12345678", "/dev/disk/by-id/ata-VBOX_HARDDISK_WD-WCAY12345678"},
 	}
 	for _, c := range ok {
-		kind, value, err := canonicalExt4Identity(c.kind, c.value)
+		kind, value, err := canonicalExt4Identity(c.kind, c.value, c.byID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -524,7 +524,7 @@ func TestExt4IdentityAgrees(t *testing.T) {
 			t.Fatalf("%s %s: %v", c.kind, c.byID, err)
 		}
 	}
-	kind, value, _ := canonicalExt4Identity("wwn", ext4TestWWN)
+	kind, value, _ := canonicalExt4Identity("wwn", ext4TestWWN, ext4TestByID)
 	if err := ext4IdentityAgrees(kind, value, "/dev/disk/by-id/virtio-mmvtestdisk01"); err == nil {
 		t.Fatal("virtio path accepted a wwn identity")
 	}

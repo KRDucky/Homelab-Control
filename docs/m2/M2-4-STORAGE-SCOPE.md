@@ -16,9 +16,9 @@ Creation, conversion, cache attachment/detachment, mode changes, RAID reshape/re
 
 ## Drive label choice (required)
 
-Users can choose **Serial/ID** or **WWN**, defaulting to Serial/ID to help match physically accessible labels. Do not assume a serial is printed in any particular location or constitutes a verified bay association.
+Drives are always shown by **Serial/ID**, the serial printed on the label (owner, 2026-12-21; the earlier selectable WWN label was removed in HC-016, see `OWNER-DECISIONS.md`). Do not assume a serial is printed in any particular location or constitutes a verified bay association.
 
-Keep all observed identifiers and provenance regardless of display preference. Internal persistent identity and collision handling remain separate from the selected display label. Missing or duplicate preferred identifiers require visible warnings and an explicit alternative; kernel names are volatile and never persistent mapping keys. The detail view must make the alternative identifiers available for corroboration. A preference change must not reassign bays, graph ownership or disk identity.
+Keep all observed identifiers and provenance regardless of the display label. Internal persistent identity and collision handling remain separate from the selected display label. Missing or duplicate preferred identifiers require visible warnings and an explicit alternative; kernel names are volatile and never persistent mapping keys. The detail view must make the alternative identifiers available for corroboration. The display label must not reassign bays, graph ownership or disk identity.
 
 The label preference is implemented in the Storage UI (browser-local) with fixtures. Native LVM2 metadata is read by the isolated helper and merged into the graph; it does not observe live device-mapper health. The helper's runtime path has been exercised on synthetic LVM layouts in disposable Fedora and Debian guests.
 
@@ -34,7 +34,7 @@ Primary references include the LVM2 format source and the report manuals above. 
 
 ## Storage page (accepted)
 
-The HCIS page now consumes the real `/storage` API, with capability-gated navigation, explicit partial-data warnings, resource filtering and an accessible textual relationship table. Serial/ID is the default display preference; WWN is selectable and the preference stays in this browser, independently of theme. Details retain all corroborating identifiers and ambiguity warnings; physical bay location remains unknown. Selection is bound to the observation timestamp so a refreshed/reused kernel device number cannot silently keep an old selection.
+The HCIS page now consumes the real `/storage` API, with capability-gated navigation, explicit partial-data warnings, resource filtering and an accessible textual relationship table. Drives are shown by Serial/ID only (owner, 2026-12-21; the WWN display option was removed in HC-016); the WWN stays visible among the corroborating identifiers. Details retain all corroborating identifiers and ambiguity warnings; physical bay location remains unknown. Selection is bound to the observation timestamp so a refreshed/reused kernel device number cannot silently keep an old selection.
 
 The UI displays the current graph and explicit partial/unknown states, and the explicit Probe action is covered by browser tests. Probe results replace the displayed inventory; polling GET is read-only. Physical drive identity and live LVM health retain the limitations stated above.
 

@@ -6,15 +6,12 @@
 // status), never a timer and never only the user's word.
 
 import type { BtrfsFilesystem, MdadmDetail, ZFSPool } from './api';
+import { labelSerial } from './storageModel';
 import type { StorageInventory, StorageNode } from './storageModel';
 
 export type SwapTechnology = 'zfs' | 'md' | 'btrfs';
 
-/** The serial printed on the drive label, else the persistent identity. */
-export function labelSerial(node: StorageNode): string {
-  const serial = (node.identifiers ?? []).find((i) => i.kind === 'serial' && !i.ambiguous)?.value;
-  return serial ?? node.persistent_id ?? node.name;
-}
+export { labelSerial } from './storageModel';
 
 function wholeDisks(inv: StorageInventory): StorageNode[] {
   return inv.graph.nodes.filter((n) => n.kind === 'block' && n.persistent_id);
@@ -23,6 +20,11 @@ function wholeDisks(inv: StorageInventory): StorageNode[] {
 /** Persistent identities of every whole disk now present. */
 export function diskIdentities(inv: StorageInventory): string[] {
   return wholeDisks(inv).map((n) => n.persistent_id as string);
+}
+
+/** Label serial of every whole disk now present, by persistent identity. */
+export function diskLabels(inv: StorageInventory): Record<string, string> {
+  return Object.fromEntries(wholeDisks(inv).map((n) => [n.persistent_id as string, labelSerial(n)]));
 }
 
 /** Whether a disk with this persistent identity is present. */

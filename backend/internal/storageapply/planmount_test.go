@@ -515,7 +515,7 @@ func TestMountPreStartRefusalNeverStops(t *testing.T) {
 			h.holders = []string{"8:99"}
 			h.onScan = func(h *mountHost) { h.mounted["/mnt/data"] = foreign }
 		}, "same filesystem UUID"},
-		"mounted over by hand": {func(h *mountHost) { h.mounted["/mnt/data"] = foreign }, "changed before the mount"},
+		"mounted over by hand": {func(h *mountHost) { h.mounted["/mnt/data"] = foreign }, "is already a mount point"},
 		"directory removed":    {func(h *mountHost) { delete(h.dirs, "/mnt/data") }, "changed before the mount"},
 	} {
 		h := newMountHost()
@@ -630,5 +630,27 @@ func TestMountReloadFailureNeverStops(t *testing.T) {
 	}
 	if h.mounted["/mnt/data"] != foreign {
 		t.Error("the foreign mount was stopped")
+	}
+}
+
+type unreadableAfterStart struct{ *mountHost }
+
+func (h unreadableAfterStart) MountedAt(path string) (MountState, bool, error) {
+	if n := len(h.calls); n > 0 && h.calls[n-1][1] == "start" {
+		return MountState{}, false, unreadable("mounts")
+	}
+	return h.mountHost.MountedAt(path)
+}
+
+func TestMountReadbackErrorReportsCause(t *testing.T) {
+	h := unreadableAfterStart{newMountHost()}
+	before := h.fstab
+	out := mountThenApply(t, h, mountReq())
+	if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, unreadable("mounts").Error()) ||
+		strings.Contains(out.Message, "did not show a mount") || strings.Contains(out.Message, "nothing was mounted") {
+		t.Fatalf("%+v", out)
+	}
+	if _, mounted := h.mounted["/mnt/data"]; mounted || h.fstab != before || h.restores != 1 {
+		t.Fatalf("rollback: mounted=%v fstab=%q restores=%d", mounted, h.fstab, h.restores)
 	}
 }
