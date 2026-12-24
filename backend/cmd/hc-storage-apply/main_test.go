@@ -24,6 +24,7 @@ type noHost struct {
 	ran int
 }
 
+func (noHost) DevExists(string) (bool, error) { return false, nil }
 func (noHost) Inspect(string) (storageapply.DeviceFact, error) {
 	return storageapply.DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{"wwn:5000cca252c8d2a1"}}, nil
 }

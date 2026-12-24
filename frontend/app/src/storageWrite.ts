@@ -185,7 +185,7 @@ export const LVM_PROFILES: { id: LVMProfile; min: number; text: string }[] = [
   { id: 'raid1', min: 2, text: 'RAID1: every disk holds a full copy' },
 ];
 
-const LVM_NAME = /^[a-z][a-z0-9_]{0,30}$/;
+const LVM_NAME = /^(?!snapshot|pvmove)[a-z][a-z0-9_]{0,30}$/;
 const LVM_RESERVED = [
   '_cdata',
   '_cmeta',
@@ -201,12 +201,10 @@ const LVM_RESERVED = [
   '_rmeta',
   '_tdata',
   '_tmeta',
+  '_vdata',
   '_vdo',
   '_vorigin',
   '_wcorig',
-  'cache',
-  'snapshot',
-  'pvmove',
 ];
 
 export function validLVMName(name: string): boolean {

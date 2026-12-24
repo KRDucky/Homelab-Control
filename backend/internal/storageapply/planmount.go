@@ -229,9 +229,11 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 		case errors.Is(err, errFstabChanged):
 			left = append(left, "/etc/fstab had been changed by someone else, so its new line was left in place")
 			if d := removeDir(); d != "" {
-				left = append(left, strings.TrimPrefix(d, "; "))
+				left = append(left, d)
 			}
 			return finish(OutcomeUncertain, why+"; "+strings.Join(left, ", and "))
+		case errors.Is(err, errFstabUnsynced):
+			left = append(left, "that could not be flushed to disk")
 		case err != nil:
 			return finish(OutcomeUncertain, why+"; then /etc/fstab could not be restored (copy in "+FstabBackup+")")
 		}
@@ -273,7 +275,9 @@ func applyMount(ctx context.Context, host Host, req Request, p plan) Result {
 	}
 
 	StepLog("write /etc/fstab: add " + m.line)
-	if err := host.WriteFstab(m.before, m.after); err != nil {
+	if err := host.WriteFstab(m.before, m.after); errors.Is(err, errFstabUnsynced) {
+		return undo("the new /etc/fstab could not be flushed to disk")
+	} else if err != nil {
 		why := "/etc/fstab could not be written; nothing was mounted"
 		if errors.Is(err, errFstabChanged) {
 			why = "/etc/fstab was changed by someone else since the review; nothing was mounted"
@@ -348,14 +352,24 @@ func applyUnmount(ctx context.Context, host Host, m *mountPlan, finish func(stri
 		return finish(OutcomeFailed, m.path+" is still mounted (a program may be using it); /etc/fstab was not changed")
 	}
 	StepLog("write /etc/fstab: remove " + m.line)
+	unsynced := false
 	switch err := host.WriteFstab(m.before, m.after); {
+	case errors.Is(err, errFstabUnsynced):
+		unsynced = true
 	case errors.Is(err, errFstabChanged):
 		return finish(OutcomeUncertain, m.path+" was unmounted, but /etc/fstab had been changed by someone else, so its line was not removed and it mounts again at boot")
 	case err != nil:
 		return finish(OutcomeUncertain, m.path+" was unmounted, but its /etc/fstab line could not be removed, so it mounts again at boot")
 	}
+	var left []string
+	if unsynced {
+		left = append(left, "that could not be flushed to disk (after a power loss the line may be back)")
+	}
 	if r := systemctl(ctx, host, "daemon-reload"); !r.ok {
-		return finish(OutcomeUncertain, m.path+" was unmounted and its /etc/fstab line removed, but systemctl daemon-reload "+r.why)
+		left = append(left, "systemctl daemon-reload "+r.why)
+	}
+	if len(left) > 0 {
+		return finish(OutcomeUncertain, m.path+" was unmounted and its /etc/fstab line removed, but "+strings.Join(left, ", and "))
 	}
 	return finish(OutcomeSucceeded, m.path+" was unmounted and its /etc/fstab line removed (copy in "+FstabBackup+"). The directory was kept.")
 }

@@ -70,8 +70,8 @@ it('offers only blank whole disks named by an accepted by-id path', () => {
 });
 
 it('checks names and disk counts like the helper', () => {
-  expect(validLVMName('tank2')).toBe(true);
-  for (const bad of ['', 'Tank', '1vg', 'a-b', 'x_rmeta', 'mycache', 'a'.repeat(32)]) {
+  for (const good of ['tank2', 'mycache', 'backupsnapshot']) expect(validLVMName(good)).toBe(true);
+  for (const bad of ['', 'Tank', '1vg', 'a-b', 'x_rmeta', 'x_vdata', 'snapshot', 'pvmove1', 'a'.repeat(32)]) {
     expect(validLVMName(bad)).toBe(false);
   }
   expect(lvmCountProblem('raid6', 4)).toMatch(/at least 5/);
@@ -162,4 +162,17 @@ it('says why it is not offered with fewer than two blank disks', () => {
     <LVMCreate nodes={[disks[0] as StorageNode]} edges={[]} csrf="c" onUnauthorized={() => undefined} />,
   );
   expect(screen.getByText(/needs at least two blank whole disks/)).toBeTruthy();
+});
+
+it('forgets a cache SSD that went away, with its writeback choice', () => {
+  const props = { edges: [], csrf: 't', onUnauthorized: () => {}, onWritten: () => {} };
+  const { rerender } = render(<LVMCreate nodes={disks} {...props} />);
+  const select = () => screen.getByLabelText<HTMLSelectElement>('SSD cache (optional)');
+  fireEvent.change(select(), { target: { value: 'block:252:96' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: /Writeback/ }));
+  rerender(<LVMCreate nodes={disks.slice(0, 5)} {...props} />);
+  rerender(<LVMCreate nodes={disks} {...props} />);
+  expect(select().value).toBe('');
+  fireEvent.change(select(), { target: { value: 'block:252:96' } });
+  expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Writeback/ }).checked).toBe(false);
 });

@@ -38,14 +38,15 @@ var (
 	lvmNumberRE = regexp.MustCompile(`^[1-9][0-9]{0,9}$`)
 )
 
-// lvmReserved are name parts LVM keeps for its own sub-volumes.
+// lvmReserved are name parts LVM keeps for its own sub-volumes (lvm(8), VALID
+// NAMES). "snapshot" and "pvmove" are reserved as whole names or prefixes only.
 var lvmReserved = []string{"_cdata", "_cmeta", "_corig", "_cpool", "_cvol", "_imeta", "_iorig", "_mimage", "_mlog",
-	"_pmspare", "_rimage", "_rmeta", "_tdata", "_tmeta", "_vdo", "_vorigin", "_wcorig", "cache", "snapshot", "pvmove"}
+	"_pmspare", "_rimage", "_rmeta", "_tdata", "_tmeta", "_vdata", "_vdo", "_vorigin", "_wcorig"}
 
 // ValidLVMName accepts a new volume group or logical volume name: a lowercase
 // subset of LVM's rules, without the parts LVM reserves.
 func ValidLVMName(n string) bool {
-	if !lvmNameRE.MatchString(n) {
+	if !lvmNameRE.MatchString(n) || strings.HasPrefix(n, "snapshot") || strings.HasPrefix(n, "pvmove") {
 		return false
 	}
 	for _, r := range lvmReserved {

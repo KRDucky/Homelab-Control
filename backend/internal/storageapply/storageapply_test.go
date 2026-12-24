@@ -31,6 +31,8 @@ const (
 
 // FakeHost is a Host for tests. Facts returns the device state for the n-th
 // Inspect call (1-based).
+func (h *FakeHost) DevExists(name string) (bool, error) { return name == "null", nil }
+
 type FakeHost struct {
 	NoMountFS
 	// SBs are the superblocks Superblock serves, by offset (zeros elsewhere).

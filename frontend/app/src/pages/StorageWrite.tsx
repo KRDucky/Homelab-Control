@@ -194,7 +194,7 @@ function WriteReview({
                 Type the serial printed on each disk&apos;s label. Everything on these disks is erased.
               </legend>
               {serials.map((s, i) => (
-                <label key={s} className="storage-write-serial">
+                <label key={`${i}-${s}`} className="storage-write-serial">
                   <span className="mono">{s}</span>{' '}
                   <input
                     aria-label={`Serial of disk ${i + 1} (${s})`}
@@ -491,6 +491,13 @@ export function LVMCreate({
   const [vg, setVG] = useState('storage');
   const [lv, setLV] = useState('data');
   const [writeback, setWriteback] = useState(false);
+  const cacheDisk = candidates.find((c) => c.node.id === cache && !chosen.includes(c.node.id));
+  // An SSD that stops being available is forgotten, so it cannot come back
+  // selected, with writeback on, without the person choosing it again.
+  if (cache !== '' && !cacheDisk) {
+    setCache('');
+    setWriteback(false);
+  }
 
   if (candidates.length < 2) {
     return (
@@ -501,7 +508,6 @@ export function LVMCreate({
     );
   }
   const data = candidates.filter((c) => chosen.includes(c.node.id));
-  const cacheDisk = candidates.find((c) => c.node.id === cache && !chosen.includes(c.node.id));
   const countProblem = lvmCountProblem(profile, data.length);
   const namesOk = validLVMName(vg) && validLVMName(lv);
   const body: LVMCreateBody | null =

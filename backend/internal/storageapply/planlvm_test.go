@@ -643,12 +643,12 @@ func TestLVMGrammar(t *testing.T) {
 			t.Errorf("accepted %v", a)
 		}
 	}
-	for _, n := range []string{"tank2", "media", "a", "vg_01"} {
+	for _, n := range []string{"tank2", "media", "a", "vg_01", "mycache", "backupsnapshot"} {
 		if !ValidLVMName(n) {
 			t.Errorf("refused name %q", n)
 		}
 	}
-	for _, n := range []string{"", "Tank", "1vg", "a-b", "x_rmeta", "mycache", "pvmove1", strings.Repeat("a", 32), "a b"} {
+	for _, n := range []string{"", "Tank", "1vg", "a-b", "x_rmeta", "x_vdata", "pvmove1", "snapshot", strings.Repeat("a", 32), "a b"} {
 		if ValidLVMName(n) {
 			t.Errorf("accepted name %q", n)
 		}
@@ -823,6 +823,26 @@ func TestFSSignature(t *testing.T) {
 			t.Errorf("%q: got %q %v", want, got, err)
 		}
 	}
+	for page := 8192; page <= 65536; page *= 2 { // swap from a host with larger pages
+		b := disk(page-10, "SWAPSPACE2")
+		if got, _ := fsSignature(bytes.NewReader(b), int64(len(b))); got != "a swap area" {
+			t.Errorf("swap, %d byte pages: %q", page, got)
+		}
+	}
+	for _, off := range []int{1 << 20, 2 << 20, 4 << 20} {
+		b := make([]byte, 5<<20)
+		copy(b[off:], "SKUL\xba\xbe")
+		if got, err := laterHeaders(bytes.NewReader(b), int64(len(b))); err != nil || got != "a LUKS header" {
+			t.Errorf("LUKS2 header at %d: %q %v", off, got, err)
+		}
+	}
+	luks := disk(0x8000, "SKUL\xba\xbe")
+	if got, _ := fsSignature(bytes.NewReader(luks), int64(len(luks))); got != "a LUKS header" {
+		t.Errorf("LUKS2 secondary header: %q", got)
+	}
+	if _, err := laterHeaders(errReader{}, 2<<20); err == nil {
+		t.Error("an unread last sector was taken as blank")
+	}
 	if _, err := fsSignature(errReader{}, 2<<20); err == nil {
 		t.Error("a read error was taken as blank")
 	}
@@ -901,6 +921,8 @@ func TestSignatureReadsTheDiskThenUdev(t *testing.T) {
 	}{
 		"F2FS on the disk":     {img(0x400, "\x10\x20\xf5\xf2"), "E:ID_SERIAL=x\n", "an F2FS filesystem"},
 		"blank, udev agrees":   {img(0, ""), "E:ID_SERIAL=x\n", ""},
+		"backup GPT, 512":      {img(2<<20-512, "EFI PART"), "E:ID_SERIAL=x\n", "a backup GPT partition table"},
+		"backup GPT, 4096":     {img(2<<20-4096, "EFI PART"), "E:ID_SERIAL=x\n", "a backup GPT partition table"},
 		"udev names a type":    {img(0, ""), "E:ID_FS_TYPE=zfs_member\nE:ID_FS_USAGE=filesystem\n", "a zfs_member signature (found by udev)"},
 		"udev names a table":   {img(0, ""), "E:ID_PART_TABLE_TYPE=dos\n", "a dos signature (found by udev)"},
 		"udev value sanitised": {img(0, ""), "E:ID_FS_TYPE=a;rm -rf /\n", "a arm-rf signature (found by udev)"},
@@ -927,5 +949,24 @@ func TestSignatureReadsTheDiskThenUdev(t *testing.T) {
 	req.Mode, req.Digest = ModeApply, r.Digest
 	if out := Apply(context.Background(), h, req); out.Code != CodePolicy || !strings.Contains(out.Refused, "F2FS") || len(h.calls) != 0 {
 		t.Errorf("F2FS under the pin: %+v %v", out, h.calls)
+	}
+}
+
+// lvm(8): a group cannot have the name of anything in /dev. vgcreate would
+// say so only after pvcreate had written, so the review refuses first.
+func TestLVMRefusesANameTakenInDev(t *testing.T) {
+	h := newLVMHost(5, 2*gib)
+	stubRdevs(t, h)
+	req := lvmReq(5, "raid6")
+	req.LVM.VG = "null"
+	if r := Review(h, req); r.Code != CodeConflict || !strings.Contains(r.Refused, "/dev/null") {
+		t.Fatalf("%+v", r)
+	}
+	d := Disks{Root: t.TempDir()}
+	writeFile(t, filepath.Join(d.Root, "dev/null"), "")
+	for name, want := range map[string]bool{"null": true, "tank": false} {
+		if got, err := d.DevExists(name); err != nil || got != want {
+			t.Errorf("%s: %v %v", name, got, err)
+		}
 	}
 }
