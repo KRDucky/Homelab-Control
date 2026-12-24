@@ -118,6 +118,9 @@ func (d Disks) signature(node, rdev string) (string, error) {
 		return "", unreadable("signatures")
 	}
 	sig, err := fsSignature(f, size)
+	if err == nil && sig == "" {
+		sig, err = laterHeaders(f, size)
+	}
 	if err != nil {
 		return "", unreadable("signatures")
 	}
@@ -155,6 +158,38 @@ func safeLabel(v string) string {
 	return b.String()
 }
 
+// laterHeaders looks past the first 1 MiB for the second copies of headers
+// whose first copy is gone: the LUKS2 secondary header at 1, 2 or 4 MiB, and
+// the backup GPT in the last sector (512 or 4096 bytes), which blkid ignores
+// without a protective MBR, so udev would call such a disk blank.
+func laterHeaders(r io.ReaderAt, size int64) (string, error) {
+	for _, off := range []int64{1 << 20, 2 << 20, 4 << 20} {
+		if size < off+6 {
+			break
+		}
+		b := make([]byte, 6)
+		if _, err := r.ReadAt(b, off); err != nil {
+			return "", err
+		}
+		if string(b) == "SKUL\xba\xbe" {
+			return "a LUKS header", nil
+		}
+	}
+	for _, sector := range []int64{512, 4096} {
+		if size < 2*sector {
+			continue
+		}
+		b := make([]byte, 8)
+		if _, err := r.ReadAt(b, size-sector); err != nil {
+			return "", err
+		}
+		if string(b) == "EFI PART" {
+			return "a backup GPT partition table", nil
+		}
+	}
+	return "", nil
+}
+
 // fsSignature looks in the first 1 MiB for the magic of the filesystems and
 // headers a disk commonly carries: F2FS, ext2/3/4, XFS, Btrfs, LUKS, Linux
 // swap, ReiserFS, JFS, bcache,
@@ -173,6 +208,16 @@ func fsSignature(r io.ReaderAt, size int64) (string, error) {
 	at := func(off int, magic string) bool {
 		return off+len(magic) <= len(b) && string(b[off:off+len(magic)]) == magic
 	}
+	for page := 4096; page <= 65536; page *= 2 { // swap: end of the first page
+		if at(page-10, "SWAPSPACE2") || at(page-10, "SWAP-SPACE") {
+			return "a swap area", nil
+		}
+	}
+	for off := 0x4000; off < len(b); off *= 2 { // LUKS2 secondary header
+		if at(off, "SKUL\xba\xbe") {
+			return "a LUKS header", nil
+		}
+	}
 	switch {
 	case at(0x400, "\x10\x20\xf5\xf2"):
 		return "an F2FS filesystem", nil
@@ -184,8 +229,6 @@ func fsSignature(r io.ReaderAt, size int64) (string, error) {
 		return "a Btrfs filesystem", nil
 	case at(0, "LUKS\xba\xbe"), at(0, "SKUL\xba\xbe"):
 		return "a LUKS header", nil
-	case at(4096-10, "SWAPSPACE2"), at(4096-10, "SWAP-SPACE"):
-		return "a swap area", nil
 	case at(0x10034, "ReIsEr"):
 		return "a ReiserFS filesystem", nil
 	case at(0x8000, "JFS1"):
@@ -200,4 +243,15 @@ func fsSignature(r io.ReaderAt, size int64) (string, error) {
 		return "an MBR or boot sector", nil
 	}
 	return "", nil
+}
+
+func (d Disks) DevExists(name string) (bool, error) {
+	_, err := os.Lstat(d.path("/dev/" + name))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, unreadable("/dev/" + name)
+	}
+	return true, nil
 }

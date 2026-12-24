@@ -40,6 +40,9 @@ type Host interface {
 	// Pin opens byID for the write and checks it is still rdev and that no
 	// other program has it or one of related open (see Disks.Pin).
 	Pin(byID, rdev string, related []string) (*os.File, error)
+	// DevExists reports whether /dev/<name> exists. LVM refuses a volume
+	// group with such a name, but only after pvcreate has written.
+	DevExists(name string) (bool, error)
 	// Run executes one ValidArgv command with stdin on the pinned device dev,
 	// which the command reaches as /dev/fd/3 in place of the by-id path. err is
 	// set only when the command could not be started or did not finish

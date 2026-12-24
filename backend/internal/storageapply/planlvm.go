@@ -193,6 +193,11 @@ func reviewLVM(host Host, req Request) (plan, error) {
 	if slices.Contains(vgs, l.VG) {
 		return plan{}, refuse(CodeConflict, "a volume group named "+l.VG+" already exists")
 	}
+	if taken, err := host.DevExists(l.VG); err != nil {
+		return plan{}, err
+	} else if taken {
+		return plan{}, refuse(CodeConflict, "/dev/"+l.VG+" already exists, so LVM would not accept that group name; choose another")
+	}
 	c, err := capacity.CalculateLVM(capacity.LVMLayout{Profile: lvmProfile[l.Profile], Images: len(l.Disks), PEBytes: LVMExtent, Alloc: "normal", PVs: pvs})
 	if err != nil || c.UsablePE == 0 {
 		return plan{}, refuse(CodePolicy, "these disks leave no room for a "+l.Profile+" volume")
