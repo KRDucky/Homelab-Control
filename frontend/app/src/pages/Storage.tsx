@@ -57,7 +57,7 @@ export function Storage({
    * waitForLimit: after a write the broker may still hold its 30 s probe interval (it
    * keeps disks from being woken often); wait and try again instead of showing stale data.
    */
-  async function probe(keepSelection = false, waitForLimit = 0) {
+  async function probe(keepSelection = false, waitForLimit = 0): Promise<boolean> {
     setProbing(true);
     setProbeMessage('');
     try {
@@ -76,9 +76,11 @@ export function Storage({
           ? 'Probe complete; some devices were skipped or failed and are shown as partial.'
           : 'Probe complete.',
       );
+      return true;
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onUnauthorized();
       setProbeMessage(err instanceof ApiError ? err.message : 'Probe failed.');
+      return false;
     } finally {
       setProbing(false);
     }
@@ -86,7 +88,12 @@ export function Storage({
 
   const data = probed ?? apiData;
   // A write changes what the probe sees; without storage.probe the page can only reload.
-  const afterWrite = () => (canProbe ? void probe(true, PROBE_RETRIES) : reload());
+  // The promise tells the write form whether the new probe arrived.
+  const afterWrite = (): Promise<boolean> | undefined => {
+    if (canProbe) return probe(true, PROBE_RETRIES);
+    reload();
+    return undefined;
+  };
 
   if (!data) {
     return (

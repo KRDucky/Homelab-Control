@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 The Homelab Control Authors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import {
   ApiError,
   applyExt4Format,
@@ -23,13 +23,17 @@ import {
 import { formatBytes } from '../format';
 import type { StorageEdge, StorageNode } from '../storageModel';
 import {
+  checkedOutcome,
   confirmSerial,
   containingDisk,
   LVM_PROFILES,
   lvmCandidates,
   lvmCountProblem,
   looksFormattable,
+  onUncertainWrite,
+  setUncertainWrite,
   suggestMountPath,
+  uncertainWrite,
   validLVMName,
   validMountPath,
   writeTarget,
@@ -54,9 +58,14 @@ const NO_SERIAL =
 type Common = {
   csrf: string;
   onUnauthorized: () => void;
-  /** Called after the helper answered with an outcome; the page probes again. */
-  onWritten?: (() => void) | undefined;
+  /**
+   * Called after a write that may have changed the disk; the page probes again. A promise
+   * says whether the new probe arrived (true) or failed (false).
+   */
+  onWritten?: (() => Promise<boolean> | undefined) | undefined;
 };
+
+type Refresh = 'pending' | 'done' | 'failed' | 'unknown';
 
 /**
  * S2: review a storage write with the helper, then run it after the disk's label serial
@@ -64,6 +73,7 @@ type Common = {
  * before it writes anything.
  */
 function WriteReview({
+  gates,
   reviewLabel,
   runLabel,
   serial,
@@ -74,6 +84,8 @@ function WriteReview({
   onUnauthorized,
   onWritten,
 }: Common & {
+  /** The disks the write goes to: an uncertain result blocks new reviews of each. */
+  gates: string[];
   reviewLabel: string;
   runLabel: string;
   /**
@@ -93,7 +105,30 @@ function WriteReview({
   const [password, setPassword] = useState('');
   const [outcome, setOutcome] = useState<StorageWriteOutcome | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The write may have run but its result is not known (an uncertain outcome, or
+  // no usable answer). No new review of its disks, by any form on the page, until
+  // the person has checked them.
+  const unknown = useSyncExternalStore(
+    onUncertainWrite,
+    () => gates.map(uncertainWrite).find((m) => m !== null) ?? null,
+  );
+  const [refresh, setRefresh] = useState<Refresh>('unknown');
   const [busy, setBusy] = useState(false);
+  const setUnknown = (m: string | null) => {
+    for (const g of gates) setUncertainWrite(g, m);
+  };
+  const written = () => {
+    const p = onWritten?.();
+    if (!p) {
+      setRefresh('unknown');
+      return;
+    }
+    setRefresh('pending');
+    p.then(
+      (ok) => setRefresh(ok ? 'done' : 'failed'),
+      () => setRefresh('failed'),
+    );
+  };
 
   const fail = (e: unknown) => {
     if (e instanceof ApiError && e.status === 401) onUnauthorized();
@@ -124,12 +159,32 @@ function WriteReview({
     if (!plan) return;
     setBusy(true);
     setError(null);
+    let sent = false;
     try {
       if (plan.step_up_required) await stepUp(password, csrf);
-      setOutcome(await apply(plan.token));
-      onWritten?.();
+      sent = true;
+      const got = checkedOutcome(await apply(plan.token));
+      if (!got) {
+        setUnknown(
+          'The write was sent, but its answer was empty or incomplete, so the write may or may not have run.',
+        );
+      } else if (got.outcome === 'uncertain') {
+        setUnknown(got.message);
+        setOutcome(got);
+      } else setOutcome(got);
+      written();
     } catch (e) {
-      fail(e);
+      // A refusal the server answered (4xx other than a lost outcome) means
+      // nothing ran. Anything else after the apply request left may have run.
+      const answered = e instanceof ApiError && e.status < 500 && e.code !== 'outcome_unknown';
+      if (sent && !answered) {
+        setUnknown(
+          e instanceof ApiError && e.code === 'outcome_unknown'
+            ? e.message
+            : 'The request to write was sent, but no answer came back, so the write may or may not have run.',
+        );
+        written();
+      } else fail(e);
     } finally {
       // The token is single-use: any attempt needs a fresh review.
       setPlan(null);
@@ -140,7 +195,32 @@ function WriteReview({
 
   return (
     <div className="storage-write">
-      {!plan && outcome?.outcome !== 'succeeded' && (
+      {unknown && (
+        <div role="alert" className="banner">
+          <p>
+            <strong>Uncertain.</strong> {unknown}{' '}
+            {refresh === 'pending'
+              ? 'The storage view is being read again.'
+              : refresh === 'done'
+                ? 'The storage view has been read again.'
+                : refresh === 'failed'
+                  ? 'Reading the storage view again failed; probe it again.'
+                  : 'Read the storage view again.'}{' '}
+            Check {gates.length > 1 ? 'the disks' : 'the disk'} there before you review anything on{' '}
+            {gates.length > 1 ? 'them' : 'it'} again.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setUnknown(null);
+              setOutcome(null);
+            }}
+          >
+            I have checked the {gates.length > 1 ? 'disks' : 'disk'}
+          </button>
+        </div>
+      )}
+      {!plan && !unknown && outcome?.outcome !== 'succeeded' && (
         <p>
           <button type="button" disabled={busy} onClick={() => void doReview()}>
             {reviewLabel}
@@ -243,14 +323,11 @@ function WriteReview({
       )}
       {outcome && (
         <div role="status">
-          <p>
-            {outcome.outcome === 'succeeded'
-              ? 'Done.'
-              : outcome.outcome === 'failed'
-                ? 'Not done.'
-                : 'Uncertain.'}{' '}
-            {outcome.message}
-          </p>
+          {outcome.outcome !== 'uncertain' && (
+            <p>
+              {outcome.outcome === 'succeeded' ? 'Done.' : 'Not done.'} {outcome.message}
+            </p>
+          )}
           {(outcome.recovery ?? []).map((r) => (
             <p key={r} className="banner" role="alert">
               {r}
@@ -295,7 +372,8 @@ export function PartitionWrite({
   const body = { ...target, disk_bytes: disk.size_bytes ?? 0, parts };
   return (
     <WriteReview
-      key={JSON.stringify(body)}
+      gates={[disk.id]}
+      key={JSON.stringify([body, serial])}
       reviewLabel="Review writing this partition table"
       runLabel="Write partition table"
       serial={serial}
@@ -359,7 +437,8 @@ export function Ext4Format({
             </label>
           </p>
           <WriteReview
-            key={JSON.stringify([target, fs])}
+            gates={[disk?.id ?? node.id]}
+            key={JSON.stringify([target, fs, serial])}
             reviewLabel={`Review formatting as ${name}`}
             runLabel={`Format as ${name}`}
             serial={serial}
@@ -404,6 +483,7 @@ export function MountPanel({
               be removed here.
             </p>
             <WriteReview
+              gates={[disk?.id ?? node.id]}
               key={`unmount-${mounted}`}
               reviewLabel="Review unmounting"
               runLabel="Unmount"
@@ -457,6 +537,7 @@ export function MountPanel({
           </p>
           {pathOk && body && (
             <WriteReview
+              gates={[disk?.id ?? node.id]}
               key={JSON.stringify(body)}
               reviewLabel="Review mounting"
               runLabel="Mount"
@@ -508,6 +589,7 @@ export function LVMCreate({
     );
   }
   const data = candidates.filter((c) => chosen.includes(c.node.id));
+  const erased = [...data, ...(cacheDisk ? [cacheDisk] : [])];
   const countProblem = lvmCountProblem(profile, data.length);
   const namesOk = validLVMName(vg) && validLVMName(lv);
   const body: LVMCreateBody | null =
@@ -605,10 +687,11 @@ export function LVMCreate({
       ) : (
         body && (
           <WriteReview
-            key={JSON.stringify(body)}
+            gates={erased.map((c) => c.node.id)}
+            key={JSON.stringify([body, erased.map((c) => c.serial)])}
             reviewLabel="Review creating this volume group"
-            runLabel={`Erase ${data.length + (cacheDisk ? 1 : 0)} disks and create`}
-            serials={[...data, ...(cacheDisk ? [cacheDisk] : [])].map((c) => c.serial)}
+            runLabel={`Erase ${erased.length} disks and create`}
+            serials={erased.map((c) => c.serial)}
             review={() => planLVMCreate(common.csrf, body)}
             apply={(token) => applyLVMCreate(common.csrf, { ...body, token })}
             {...common}

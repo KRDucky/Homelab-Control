@@ -533,6 +533,13 @@ func TestExt4IdentityAgrees(t *testing.T) {
 	if err := ext4IdentityAgrees(kind, value, "/dev/disk/by-id/virtio-mmvtestdisk01"); err == nil {
 		t.Fatal("virtio path accepted a wwn identity")
 	}
+	// Codex review of #243, finding 2: a suffix udev never builds is no
+	// partition, and the op refuses the path before any identity check.
+	for _, p := range []string{ext4TestByID + "-part01", ext4TestByID + "-part0"} {
+		if _, _, err := ext4FormatRequest(ext4FormatArgs{ByID: p, IdentityKind: "wwn", IdentityValue: ext4TestWWN, Confirm: []string{"format"}}); code(err) != proto.CodeBadRequest || !strings.Contains(err.Error(), "by_id must be") {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
 }
 
 func TestStorageWriteAuditOmitsPath(t *testing.T) {
