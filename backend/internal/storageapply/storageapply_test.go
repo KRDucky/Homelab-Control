@@ -31,7 +31,12 @@ const (
 
 // FakeHost is a Host for tests. Facts returns the device state for the n-th
 // Inspect call (1-based).
+func (h *FakeHost) DevExists(name string) (bool, error) { return name == "null", nil }
+
 type FakeHost struct {
+	NoMountFS
+	// SBs are the superblocks Superblock serves, by offset (zeros elsewhere).
+	SBs      map[int64][]byte
 	mu       sync.Mutex
 	Facts    func(n int) DeviceFact
 	inspects int
@@ -39,8 +44,17 @@ type FakeHost struct {
 	Exit     int
 	RunErr   error
 	ReadBack func() (int, []byte, error)
-	Runs     [][]string
-	Stdins   [][]byte
+	// PinErr refuses the pin; Pins counts pins and Unpinned the closed ones.
+	PinErr error
+	Pins   int
+	// PinArgs is each pin's by-id path, device number and related devices.
+	PinArgs [][]string
+	Devs    []*os.File
+	Runs    [][]string
+	Stdins  [][]byte
+	// RunDevs is the device each run was given; OpenAtRun says it was open.
+	RunDevs   []*os.File
+	OpenAtRun []bool
 	// Entered is closed when the first write starts; the write then waits
 	// for Release.
 	Entered, Release chan struct{}
@@ -62,15 +76,37 @@ func (h *FakeHost) Inspect(string) (DeviceFact, error) {
 
 func (h *FakeHost) Geometry(string) (uint64, uint64, error) { return 512, diskSize, nil }
 
-func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
-	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Package: "x", Installed: !h.Missing}}}
+func (h *FakeHost) Pin(byID, rdev string, related []string) (*os.File, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.Pins++
+	h.PinArgs = append(h.PinArgs, append([]string{byID, rdev}, related...))
+	if h.PinErr != nil {
+		return nil, h.PinErr
+	}
+	f, err := os.Open(os.DevNull)
+	h.Devs = append(h.Devs, f)
+	return f, err
 }
 
-func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration) (int, []byte, error) {
+func (h *FakeHost) Tooling(kind string) storagecap.Tooling {
+	id, pkg := kind, "x"
+	if MountKind(kind) {
+		id = "systemctl"
+	}
+	if t := MkfsTool(kind); t != "" {
+		id, pkg = t, "pkg-of-"+t
+	}
+	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: id, Package: pkg, Installed: !h.Missing}}}
+}
+
+func (h *FakeHost) Run(_ context.Context, argv []string, stdin []byte, _ time.Duration, dev *os.File) (int, []byte, error) {
 	if !ValidArgv(argv) {
 		panic("argv outside the grammar: " + strings.Join(argv, " "))
 	}
 	h.mu.Lock()
+	_, statErr := dev.Stat()
+	h.RunDevs, h.OpenAtRun = append(h.RunDevs, dev), append(h.OpenAtRun, dev != nil && statErr == nil)
 	h.Runs = append(h.Runs, argv)
 	h.Stdins = append(h.Stdins, stdin)
 	first := len(h.Runs) == 1
@@ -169,6 +205,8 @@ func TestValidArgv(t *testing.T) {
 		{"mkfs.ext4", "-q", "--", testByID},
 		{"mkfs.ext4", "-q", "--", testByID + "-part1"},
 		{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/virtio-mmvtestdisk01"},
+		{"mkfs.xfs", "-q", "--", testByID},
+		{"mkfs.btrfs", "-q", "--", testByID + "-part1"},
 	}
 	for _, a := range ok {
 		if !ValidArgv(a) {
@@ -185,7 +223,10 @@ func TestValidArgv(t *testing.T) {
 		{"mkfs.ext4", "-q", "--", "/dev/disk/by-path/pci-0000:00:1f.2-ata-1"},
 		{"mkfs.ext4", "-q", "--", "/dev/disk/by-id/dm-name-vg-lv"},
 		{"mkfs.ext4", "-q", "--", testByID, testByID},
-		{"mkfs.xfs", "-q", "--", testByID},
+		{"mkfs.vfat", "-q", "--", testByID},
+		{"mkfs.xfs", "-f", "--", testByID},
+		{"mkfs.btrfs", "-q", "-f", "--", testByID},
+		{"mkfs.xfs", "-q", "--", "/dev/vda"},
 		{"wipefs", "-a", testByID},
 		{"sh", "-c", "true"},
 		{},
@@ -242,9 +283,9 @@ func TestCommandFailuresAreUncertainAndNotRetried(t *testing.T) {
 		"non-zero": {Exit: 1},
 		"timeout":  {RunErr: ErrTimeout},
 		"no start": {RunErr: os.ErrNotExist},
-		"gone":     {Facts: func(n int) DeviceFact { return map[bool]DeviceFact{true: ready()}[n <= 2] }},
+		"gone":     {Facts: func(n int) DeviceFact { return map[bool]DeviceFact{true: ready()}[n <= 3] }},
 		"mounted": {Facts: func(n int) DeviceFact {
-			return map[bool]DeviceFact{true: ready(), false: {BlockDevice: true, Mounted: true, Rdev: "254:0"}}[n <= 2]
+			return map[bool]DeviceFact{true: ready(), false: {BlockDevice: true, Mounted: true, Rdev: "254:0"}}[n <= 3]
 		}},
 	} {
 		out := reviewThenApply(t, h, mkfsReq())
@@ -266,7 +307,7 @@ func TestReviewRefusesIneligibleDisks(t *testing.T) {
 			t.Errorf("%s: %+v", name, r)
 		}
 	}
-	if r := Review(&FakeHost{Missing: true}, mkfsReq()); r.Code != CodePolicy {
+	if r := Review(&FakeHost{Missing: true}, mkfsReq()); r.Code != CodeUnavailable || r.Digest != "" {
 		t.Errorf("tool missing: %+v", r)
 	}
 	member := &FakeHost{Facts: func(int) DeviceFact {
@@ -291,7 +332,7 @@ func TestReviewRefusesIneligibleDisks(t *testing.T) {
 		t.Errorf("weak identity: %+v", r)
 	}
 	req = mkfsReq()
-	req.Kind = "fs.mkfs.xfs"
+	req.Kind = "fs.mkfs.vfat"
 	if r := Review(&FakeHost{}, req); r.Code != CodeBadRequest {
 		t.Errorf("unknown kind: %+v", r)
 	}
@@ -317,7 +358,8 @@ func TestApplyRunsNothingWhenTheDiskChanged(t *testing.T) {
 		f.Rdev = "254:16"
 		return f
 	}}
-	if out := reviewThenApply(t, h, mkfsReq()); out.Code != CodeConflict || len(h.Runs) != 0 {
+	if out := reviewThenApply(t, h, mkfsReq()); out.Code != CodeConflict || len(h.Runs) != 0 ||
+		strings.Contains(out.Refused, "fstab") || strings.Contains(out.Refused, "layout") {
 		t.Fatalf("%+v", out)
 	}
 	// A different layout than reviewed.
@@ -326,7 +368,7 @@ func TestApplyRunsNothingWhenTheDiskChanged(t *testing.T) {
 	req := gptReq()
 	req.Partition.Parts = []partplan.Slice{{StartBytes: 1 << 20, SizeBytes: 1 << 20, FSType: "ext4"}}
 	req.Mode, req.Digest = ModeApply, r.Digest
-	if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.Runs) != 0 {
+	if out := Apply(context.Background(), h, req); out.Code != CodeConflict || len(h.Runs) != 0 || strings.Contains(out.Refused, "fstab") {
 		t.Fatalf("%+v", out)
 	}
 	// No digest.
@@ -389,7 +431,7 @@ func TestPartitionSymlinkIsBusy(t *testing.T) {
 	if !parts["8:1"] || !parts["8:2"] || parts["8:0"] {
 		t.Fatalf("%#v", parts)
 	}
-	if !mountBusy("36 35 8:1 / /mnt rw - ext4 /dev/vda1 rw\n", "8:0", parts) {
+	if !mountBusy("36 35 8:1 / /mnt rw - ext4 /dev/vda1 rw\n", "8:0", parts, nil) {
 		t.Fatal("mounted symlink partition not busy")
 	}
 	if busy, err := d.swapBusy("Filename Type\n8:2 partition\n", "8:0", parts); err != nil || !busy {
@@ -399,9 +441,9 @@ func TestPartitionSymlinkIsBusy(t *testing.T) {
 
 func TestMountBusy(t *testing.T) {
 	parts := map[string]bool{"254:1": true}
-	if !mountBusy("36 35 254:0 / /mnt rw - ext4 /dev/vda rw\n", "254:0", nil) ||
-		!mountBusy("36 35 254:1 / /mnt rw - ext4 /dev/vda1 rw\n", "254:0", parts) ||
-		mountBusy("36 35 8:0 / / rw - ext4 /dev/sda rw\n", "254:0", parts) {
+	if !mountBusy("36 35 254:0 / /mnt rw - ext4 /dev/vda rw\n", "254:0", nil, nil) ||
+		!mountBusy("36 35 254:1 / /mnt rw - ext4 /dev/vda1 rw\n", "254:0", parts, nil) ||
+		mountBusy("36 35 8:0 / / rw - ext4 /dev/sda rw\n", "254:0", parts, nil) {
 		t.Fatal("mountBusy")
 	}
 }
@@ -441,7 +483,7 @@ func TestInspectRefusesARegularFileAndKernelNodes(t *testing.T) {
 			t.Errorf("%s: %v", node, err)
 		}
 	}
-	if _, err := d.Inspect("/dev/disk/by-id/virtio-absent"); RefusalCode(err) != CodeUnavailable {
+	if _, err := d.Inspect("/dev/disk/by-id/virtio-absent"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Errorf("absent: %v", err)
 	}
 }
@@ -456,7 +498,7 @@ func TestPartitionTargetBusyCheck(t *testing.T) {
 	if err != nil || len(parts) != 0 {
 		t.Fatalf("%v %v", parts, err)
 	}
-	if _, _, err := d.partitions("vdz"); RefusalCode(err) != CodeUnavailable {
+	if _, _, err := d.partitions("vdz"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("unknown disk: %v", err)
 	}
 }
@@ -473,7 +515,7 @@ func TestGeometry(t *testing.T) {
 	if _, _, err := d.Geometry("../x"); RefusalCode(err) != CodePolicy {
 		t.Fatal(err)
 	}
-	if _, _, err := d.Geometry("254:1"); RefusalCode(err) != CodeUnavailable {
+	if _, _, err := d.Geometry("254:1"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatal(err)
 	}
 }
@@ -518,19 +560,21 @@ func TestMemberLabel(t *testing.T) {
 		img  []byte
 		want string
 	}{
-		"blank":            {make([]byte, size), ""},
-		"zfs label 0":      {put(zfsNVOffset+100, []byte("pool_guid")), "ZFS pool"},
-		"zfs label 1":      {put(zfsLabelSize+zfsNVOffset+9, []byte("pool_guid")), "ZFS pool"},
-		"zfs label 3 only": {put(size-zfsLabelSize+zfsNVOffset+77, []byte("pool_guid")), "ZFS pool"},
-		"zfs hot spare":    {put(zfsNVOffset+40, []byte("is_spare")), "ZFS pool"},
-		"zfs l2arc":        {put(zfsLabelSize+zfsNVOffset+40, []byte("is_l2cache")), "ZFS pool"},
-		"lvm sector 1":     {put(512, lvm), "LVM physical volume"},
-		"md 1.2":           {put(4096, le(mdMagic)), "md array"},
-		"md 1.0":           {put(((size/512-16)&^7)*512, le(mdMagic)), "md array"},
-		"md 0.90":          {put(size-64<<10, le(mdMagic)), "md array"},
-		"btrfs":            {put(64<<10+64, []byte("_BHRfS_M")), "Btrfs"},
-		"ext4 is not one":  {put(1024+0x38, []byte{0x53, 0xef}), ""},
-		"name outside nv":  {put(zfsLabelSize-8, []byte("pool_guid")), ""},
+		"blank":             {make([]byte, size), ""},
+		"zfs label 0":       {put(zfsNVOffset+100, []byte("pool_guid")), "ZFS pool"},
+		"zfs label 1":       {put(zfsLabelSize+zfsNVOffset+9, []byte("pool_guid")), "ZFS pool"},
+		"zfs label 3 only":  {put(size-zfsLabelSize+zfsNVOffset+77, []byte("pool_guid")), "ZFS pool"},
+		"zfs hot spare":     {put(zfsNVOffset+40, []byte("is_spare")), "ZFS pool"},
+		"zfs l2arc":         {put(zfsLabelSize+zfsNVOffset+40, []byte("is_l2cache")), "ZFS pool"},
+		"lvm sector 1":      {put(512, lvm), "LVM physical volume"},
+		"md 1.2":            {put(4096, le(mdMagic)), "md array"},
+		"md 1.0":            {put(((size/512-16)&^7)*512, le(mdMagic)), "md array"},
+		"md 0.90":           {put(size-64<<10, le(mdMagic)), "md array"},
+		"btrfs two devices": {btrfsDevices(put(64<<10+64, []byte("_BHRfS_M")), 2), "multi-device Btrfs"},
+		"btrfs no count":    {put(64<<10+64, []byte("_BHRfS_M")), "multi-device Btrfs"},
+		"btrfs one device":  {btrfsDevices(put(64<<10+64, []byte("_BHRfS_M")), 1), ""},
+		"ext4 is not one":   {put(1024+0x38, []byte{0x53, 0xef}), ""},
+		"name outside nv":   {put(zfsLabelSize-8, []byte("pool_guid")), ""},
 	} {
 		got, err := memberLabel(bytes.NewReader(c.img), size)
 		if err != nil || got != c.want {
@@ -563,7 +607,7 @@ func TestMemberReadsTheNodeReadOnly(t *testing.T) {
 	if m, err := d.member("/dev/vda1"); err != nil || m != "LVM physical volume" {
 		t.Fatalf("%q %v", m, err)
 	}
-	if _, err := d.member("/dev/vdz"); RefusalCode(err) != CodeUnavailable {
+	if _, err := d.member("/dev/vdz"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing node: %v", err)
 	}
 }
@@ -627,7 +671,7 @@ func TestPartitionParentDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(root, "sys/class/block/vda1/partition"), "1\n")
-	if _, _, err := d.parentDisk("vda1"); RefusalCode(err) != CodeUnavailable {
+	if _, _, err := d.parentDisk("vda1"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("unlinked partition: %v", err)
 	}
 }
@@ -659,7 +703,7 @@ func TestHoldersDirectoryRequired(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(root, "sys/dev/block/8:1/slaves"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (Disks{Root: root}).hasHolders("8:1"); RefusalCode(err) != CodeUnavailable {
+	if _, err := (Disks{Root: root}).hasHolders("8:1"); err == nil || RefusalCode(err) != CodeUnavailable {
 		t.Fatalf("missing holders: %v", err)
 	}
 }
@@ -755,57 +799,336 @@ func TestInspectReadsTheParentIdentityOfAPartition(t *testing.T) {
 	}
 }
 
-// Codex review of #243 round 1, finding 1 (ported from #239): an exit 0
-// with the same device number is a success only while the disk reports the
-// reviewed identity itself, no other disk reports it, and a partition keeps
-// its reviewed start and size. Each discrepancy is uncertain.
-func TestExitZeroNeedsTheReviewedIdentity(t *testing.T) {
-	key := identityKey("wwn", testWWN)
-	for name, c := range map[string]struct {
-		req    Request
-		before DeviceFact
-		after  func(DeviceFact) DeviceFact
-	}{
-		"ext4, identity gone": {mkfsReq(), ready(), func(f DeviceFact) DeviceFact {
-			f.Identities = []string{identityKey("wwn", "naa.5000cca252c8d2ff")}
-			return f
-		}},
-		"ext4, identity none": {mkfsReq(), ready(), func(f DeviceFact) DeviceFact { f.Identities = nil; return f }},
-		"ext4, identity shared": {mkfsReq(), ready(), func(f DeviceFact) DeviceFact {
-			f.Shared = map[string]string{key: "/dev/sdz"}
-			return f
-		}},
-		"GPT, identity gone": {gptReq(), ready(), func(f DeviceFact) DeviceFact { f.Identities = nil; return f }},
-	} {
-		h := &FakeHost{}
-		h.Facts = func(n int) DeviceFact {
-			if n >= 3 { // review, the review under apply, then the read back
-				return c.after(c.before)
-			}
-			return c.before
+// Each format kind plans exactly its own tool's one argv form, on the pinned
+// path, with the format confirmation.
+func TestReviewPlansEachFormatKind(t *testing.T) {
+	for kind, tool := range map[string]string{KindMkfsExt4: "mkfs.ext4", KindMkfsXFS: "mkfs.xfs", KindMkfsBtrfs: "mkfs.btrfs"} {
+		req := mkfsReq()
+		req.Kind = kind
+		p, err := review(&FakeHost{}, req)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
 		}
-		if c.req.Kind == KindPartitionGPT {
-			h.ReadBack = func() (int, []byte, error) { return 0, nil, errors.New("not reached") }
+		if want := []string{tool, "-q", "--", req.Device.ByID}; !slices.Equal(p.argv, want) || p.tool != tool {
+			t.Errorf("%s: argv %q tool %q", kind, p.argv, p.tool)
 		}
-		out := reviewThenApply(t, h, c.req)
-		if out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "reviewed identity") {
-			t.Errorf("%s: %+v", name, out)
+		if MkfsTool(kind) != tool {
+			t.Errorf("MkfsTool(%s) = %q", kind, MkfsTool(kind))
 		}
 	}
-	// A partition that moved after the write, same number and identity.
-	part := ready()
-	part.Rdev, part.Extent = "254:1", "2048 4096"
-	h := &FakeHost{Facts: func(n int) DeviceFact {
-		if n >= 3 {
-			moved := part
-			moved.Extent = "4096 4096"
-			return moved
+	if MkfsTool(KindMountExt4) != "" || MkfsTool(KindLVMRAIDCreate) != "" {
+		t.Error("MkfsTool names a tool for a kind that formats nothing")
+	}
+}
+
+// Superblock serves SBs by offset and zeros elsewhere (a blank disk).
+func (h *FakeHost) Superblock(_ string, off int64) ([]byte, error) {
+	if b, ok := h.SBs[off]; ok {
+		return b, nil
+	}
+	return make([]byte, superblockSize), nil
+}
+
+// XFS and Btrfs formats are refused at review on a disk that holds any
+// filesystem these tools would refuse to overwrite; nothing runs.
+func TestXFSAndBtrfsRefuseAnExistingFilesystem(t *testing.T) {
+	existing := map[string]map[int64][]byte{
+		"ext4":  {superblockOffset: superblock(ext4Magic, fsTestUUID)},
+		"xfs":   {xfsSuperblockOffset: xfsSuperblock(fsTestUUID)},
+		"btrfs": {btrfsSuperblockOffset: btrfsSuperblock(fsTestUUID)},
+	}
+	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
+		for fs, sbs := range existing {
+			h := &FakeHost{SBs: sbs}
+			req := mkfsReq()
+			req.Kind = kind
+			if r := Review(h, req); r.Code != CodePolicy || !strings.Contains(r.Refused, "holds a "+fs+" filesystem") || !strings.Contains(r.Refused, MkfsTool(kind)) {
+				t.Errorf("%s over %s: %+v", kind, fs, r)
+			}
 		}
-		return part
+	}
+	// ext4 keeps overwriting, as reviewed before (the page warns).
+	h := &FakeHost{SBs: map[int64][]byte{xfsSuperblockOffset: xfsSuperblock(fsTestUUID)}}
+	if r := Review(h, mkfsReq()); r.Refused != "" {
+		t.Errorf("ext4 over xfs: %+v", r)
+	}
+}
+
+// pinHook runs onPin after the pin, before the review held under it.
+type pinHook struct {
+	*FakeHost
+	onPin func()
+}
+
+func (h pinHook) Pin(byID, rdev string, related []string) (*os.File, error) {
+	f, err := h.FakeHost.Pin(byID, rdev, related)
+	if err == nil && h.onPin != nil {
+		h.onPin()
+	}
+	return f, err
+}
+
+// Codex review of #242, finding 4: the check holds at apply. A blank disk is
+// reviewed (a real digest); a filesystem then appears before the apply, or
+// while the disk is pinned. The apply is refused and nothing runs.
+func TestXFSAndBtrfsApplyRefusesAFilesystemThatAppeared(t *testing.T) {
+	existing := map[string]map[int64][]byte{
+		"ext4":  {superblockOffset: superblock(ext4Magic, fsTestUUID)},
+		"xfs":   {xfsSuperblockOffset: xfsSuperblock(fsTestUUID)},
+		"btrfs": {btrfsSuperblockOffset: btrfsSuperblock(fsTestUUID)},
+	}
+	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
+		for fs, sbs := range existing {
+			for _, when := range []string{"before apply", "under the pin"} {
+				fh := &FakeHost{}
+				h := pinHook{FakeHost: fh}
+				req := mkfsReq()
+				req.Kind = kind
+				r := Review(h, req)
+				if r.Refused != "" || r.Digest == "" {
+					t.Fatalf("%s blank review: %+v", kind, r)
+				}
+				if when == "before apply" {
+					fh.SBs = sbs
+				} else {
+					h.onPin = func() { fh.SBs = sbs }
+				}
+				req.Mode, req.Digest = ModeApply, r.Digest
+				out := Apply(context.Background(), h, req)
+				if out.Refused == "" || len(fh.Runs) != 0 {
+					t.Errorf("%s over %s %s: %+v runs %v", kind, fs, when, out, fh.Runs)
+				}
+				if when == "before apply" && (out.Code != CodePolicy || !strings.Contains(out.Refused, "holds a "+fs+" filesystem")) {
+					t.Errorf("%s over %s before apply: %+v", kind, fs, out)
+				}
+			}
+		}
+	}
+}
+
+// btrfsDevices writes a Btrfs superblock's device count into img.
+func btrfsDevices(img []byte, n uint64) []byte {
+	binary.LittleEndian.PutUint64(img[64<<10+0x88:], n)
+	return img
+}
+
+// A missing mkfs tool is refused at review with the package that provides it,
+// before the disk is looked at.
+func TestMissingMkfsToolNamesItsPackage(t *testing.T) {
+	for _, kind := range []string{KindMkfsExt4, KindMkfsXFS, KindMkfsBtrfs} {
+		h := &FakeHost{Missing: true}
+		req := mkfsReq()
+		req.Kind = kind
+		if r := Review(h, req); r.Code != CodeUnavailable || !strings.Contains(r.Refused, "Install the pkg-of-"+MkfsTool(kind)+" package") {
+			t.Errorf("%s: %+v", kind, r)
+		}
+	}
+}
+
+// Btrfs reports an anonymous device number in mountinfo field 3; the disk is
+// still found busy through the mount source.
+func TestMountBusyFindsBtrfsBySource(t *testing.T) {
+	src := func(p string) string { return map[string]string{"/dev/vdc": "254:32", "/dev/vdc1": "254:33"}[p] }
+	line := "40 30 0:52 / /srv/b ro,relatime shared:1 - btrfs /dev/vdc ro,space_cache=v2\n"
+	if !mountBusy(line, "254:32", nil, src) {
+		t.Error("whole-disk btrfs not busy")
+	}
+	if !mountBusy("40 30 0:53 / /srv/c rw - btrfs /dev/vdc1 rw\n", "254:32", map[string]bool{"254:33": true}, src) {
+		t.Error("btrfs partition not busy")
+	}
+	if mountBusy(line, "254:48", nil, src) || mountBusy(line, "254:32", nil, nil) {
+		t.Error("wrong disk or no resolver reported busy")
+	}
+	if got := mountSource(strings.Fields(line), src); got != "254:32" {
+		t.Errorf("source %q", got)
+	}
+	// Codex review of #242, finding 2: an XFS or ext4 line keeps its device
+	// number; its source path is not followed, even when it leads to the disk.
+	for _, l := range []string{
+		"40 30 8:17 / /srv/x rw - xfs /dev/vdc rw\n",
+		"40 30 8:17 / /srv/x rw - ext4 /dev/vdc rw\n",
+		"40 30 8:17 / /srv/x rw - btrfs /dev/vdc rw\n", // not anonymous
+	} {
+		if mountBusy(l, "254:32", nil, src) || mountSource(strings.Fields(l), src) != "" {
+			t.Errorf("followed the source of %q", l)
+		}
+	}
+}
+
+// Council S2-pin finding 2: exit 0 with the same device number is a success
+// only while the disk still reports the reviewed identity and no other disk
+// reports it. Otherwise the result is uncertain, for GPT and ext4 alike.
+func TestApplyIsUncertainWhenTheIdentityChanged(t *testing.T) {
+	key := identityKey("wwn", testWWN)
+	for name, c := range map[string]struct {
+		after DeviceFact
+		words string
+	}{
+		"identity gone": {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", "0x5000c500deadbe99")}}, "no longer reports the reviewed identity"},
+		"no identities": {DeviceFact{BlockDevice: true, Rdev: "254:0"}, "no longer reports the reviewed identity"},
+		"now shared":    {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{key}, Shared: map[string]string{key: "sdz"}}, "another disk also reports the reviewed identity"},
+		// Codex review of #237, finding 2: the reviewed extent is checked too.
+		"moved": {DeviceFact{BlockDevice: true, Rdev: "254:0", Identities: []string{key}, Extent: "4096 1048576"}, "no longer has the reviewed start and size"},
+	} {
+		after := c.after
+		for _, req := range []Request{gptReq(), mkfsReq()} {
+			h := &FakeHost{Facts: func(n int) DeviceFact {
+				if n >= 4 { // review, apply review, pinned review, then after the write
+					return after
+				}
+				return ready()
+			}}
+			res := reviewThenApply(t, h, req)
+			if res.Outcome != OutcomeUncertain || len(h.Runs) != 1 || strings.Contains(res.Message, "still matches") ||
+				!strings.Contains(res.Message, c.words) ||
+				(name == "now shared" || name == "moved") == strings.Contains(res.Message, "no longer reports") {
+				t.Fatalf("%s %s: %+v runs=%d", name, req.Kind, res, len(h.Runs))
+			}
+			if res.ExitCode == nil || *res.ExitCode != 0 {
+				t.Fatalf("%s %s: exit %v", name, req.Kind, res.ExitCode)
+			}
+		}
+	}
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{}
+		if res := reviewThenApply(t, h, req); res.Outcome != OutcomeSucceeded {
+			t.Fatalf("unchanged %s: %+v", req.Kind, res)
+		}
+	}
+}
+
+// The S2-pin identity rule covers the XFS and Btrfs formats too.
+func TestXFSAndBtrfsAreUncertainWhenTheIdentityChanged(t *testing.T) {
+	for _, kind := range []string{KindMkfsXFS, KindMkfsBtrfs} {
+		req := mkfsReq()
+		req.Kind = kind
+		h := &FakeHost{Facts: func(n int) DeviceFact {
+			if n >= 4 { // review, apply review, pinned review, then after the write
+				return DeviceFact{BlockDevice: true, Rdev: "254:0"}
+			}
+			return ready()
+		}}
+		res := reviewThenApply(t, h, req)
+		if res.Outcome != OutcomeUncertain || len(h.Runs) != 1 || !strings.Contains(res.Message, "no longer reports the reviewed identity") {
+			t.Fatalf("%s: %+v runs=%d", kind, res, len(h.Runs))
+		}
+	}
+}
+
+// Codex review of #239, finding 1: the pin checks only the device number, so
+// a disk replaced between the last review and the pin, with the same number
+// and a stale link, must be caught by the review held under the pin. Nothing
+// runs.
+func TestApplyRefusesADiskReplacedBeforeThePin(t *testing.T) {
+	for name, pinned := range map[string]DeviceFact{
+		"other identity": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", "0x5000c500deadbe99")}},
+		"identity shared": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", testWWN)},
+			Shared: map[string]string{identityKey("wwn", testWWN): "sdz"}},
+		"other extent": {BlockDevice: true, Rdev: "254:0", Identities: []string{identityKey("wwn", testWWN)}, Extent: "2048 4096"},
+	} {
+		for _, req := range []Request{gptReq(), mkfsReq()} {
+			pinned := pinned
+			h := &FakeHost{Facts: func(n int) DeviceFact {
+				if n == 3 {
+					return pinned
+				}
+				return ready()
+			}}
+			res := reviewThenApply(t, h, req)
+			if res.Code != CodeConflict || len(h.Runs) != 0 || h.Pins != 1 || !strings.Contains(res.Refused, "nothing was written") {
+				t.Fatalf("%s %s: %+v runs=%d pins=%d", name, req.Kind, res, len(h.Runs), h.Pins)
+			}
+			if _, err := h.Devs[0].Stat(); !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("%s %s: pinned device left open", name, req.Kind)
+			}
+		}
+	}
+}
+
+// Codex review of #239, finding 3: the write and the GPT read-back both get
+// the device the pin returned, still open.
+func TestApplyRunsOnThePinnedDevice(t *testing.T) {
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{}
+		if res := reviewThenApply(t, h, req); res.Outcome != OutcomeSucceeded {
+			t.Fatalf("%s: %+v", req.Kind, res)
+		}
+		want := 1
+		if req.Kind == KindPartitionGPT {
+			want = 2
+		}
+		if len(h.RunDevs) != want || h.Pins != 1 {
+			t.Fatalf("%s: runs %d pins %d", req.Kind, len(h.RunDevs), h.Pins)
+		}
+		for i, d := range h.RunDevs {
+			if d == nil || d != h.Devs[0] || !h.OpenAtRun[i] {
+				t.Fatalf("%s run %d: not the pinned device or not open", req.Kind, i)
+			}
+		}
+	}
+}
+
+// Codex second pass on #239, finding 2: the opener scan checks the related
+// devices of the review before the pin. A partition that appears by the
+// review under the pin changes the digest, so nothing runs.
+func TestApplyRefusesWhenOnlyTheRelatedDevicesChange(t *testing.T) {
+	for _, req := range []Request{gptReq(), mkfsReq()} {
+		h := &FakeHost{Facts: func(n int) DeviceFact {
+			f := ready()
+			if n == 3 {
+				f.Related = []string{"254:1"}
+			}
+			return f
+		}}
+		res := reviewThenApply(t, h, req)
+		if res.Code != CodeConflict || len(h.Runs) != 0 {
+			t.Fatalf("%s: %+v runs=%d", req.Kind, res, len(h.Runs))
+		}
+	}
+	// The order the kernel lists them in does not matter.
+	h := &FakeHost{Facts: func(n int) DeviceFact {
+		f := ready()
+		f.Related = []string{"254:1", "254:2"}
+		if n >= 3 {
+			f.Related = []string{"254:2", "254:1"}
+		}
+		return f
 	}}
-	req := mkfsReq()
-	req.Device.ByID += "-part1"
-	if out := reviewThenApply(t, h, req); out.Outcome != OutcomeUncertain || !strings.Contains(out.Message, "partition moved") {
-		t.Errorf("partition moved: %+v", out)
+	if res := reviewThenApply(t, h, gptReq()); res.Outcome != OutcomeSucceeded {
+		t.Fatalf("reordered: %+v", res)
+	}
+}
+
+// Codex review of #239 round 3, finding 4: Apply pins the reviewed path and
+// device number with the related devices the review saw, for a whole disk
+// (its partitions) and for a partition (the disk and its siblings).
+func TestApplyPinsWithTheReviewedRelatedDevices(t *testing.T) {
+	for name, c := range map[string]struct {
+		req     Request
+		related []string
+	}{
+		"whole disk": {gptReq(), []string{"254:1", "254:2"}},
+		"partition": {func() Request {
+			r := mkfsReq()
+			r.Device.ByID += "-part1"
+			return r
+		}(), []string{"254:0", "254:2"}},
+	} {
+		h := &FakeHost{Facts: func(int) DeviceFact {
+			f := ready()
+			f.Related = c.related
+			if strings.HasSuffix(c.req.Device.ByID, "-part1") {
+				f.Rdev, f.Extent = "254:1", "2048 4096"
+			}
+			return f
+		}}
+		out := reviewThenApply(t, h, c.req)
+		if out.Outcome == "" {
+			t.Fatalf("%s: %+v", name, out)
+		}
+		want := append([]string{c.req.Device.ByID, h.Facts(0).Rdev}, c.related...)
+		if len(h.PinArgs) != 1 || !slices.Equal(h.PinArgs[0], want) {
+			t.Errorf("%s: pinned %v, want %v", name, h.PinArgs, want)
+		}
 	}
 }

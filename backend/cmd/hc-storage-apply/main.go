@@ -31,6 +31,9 @@ const maxRequestBytes = 64 << 10
 var lockPath = "/run/homelab-control-storage-apply/write.lock"
 
 func main() {
+	// ADR 0019 C-3-6: each step of a multi-step kind is in the journal
+	// before it runs (stderr is the journal).
+	storageapply.StepLog = func(s string) { fmt.Fprintln(os.Stderr, "hc-storage-apply: running:", s) }
 	if err := serve(context.Background(), os.Stdin, os.Stdout, newHost()); err != nil {
 		fmt.Fprintln(os.Stderr, "hc-storage-apply:", err)
 		os.Exit(1)
@@ -74,15 +77,27 @@ func newHost() host {
 }
 
 func (h host) Tooling(kind string) storagecap.Tooling {
+	if storageapply.MountKind(kind) {
+		return storagecap.Probe(h.family, []storagecap.Spec{{ID: "systemctl", Package: "systemd", Paths: toolCandidates["systemctl"], Required: true}}, nil)
+	}
+	if kind == storageapply.KindLVMRAIDCreate {
+		return storagecap.Probe(h.family, []storagecap.Spec{{ID: "lvm", Package: "lvm2", Paths: toolCandidates["lvm"], Required: true}}, nil)
+	}
 	id := "mkfs.ext4"
 	pkg := map[string]string{"debian": "e2fsprogs", "fedora": "e2fsprogs", "suse": "e2fsprogs", "arch": "e2fsprogs"}[h.family]
-	if kind == storageapply.KindPartitionGPT {
+	switch kind {
+	case storageapply.KindMkfsXFS:
+		id, pkg = "mkfs.xfs", "xfsprogs" // the same package name on every family
+	case storageapply.KindMkfsBtrfs:
+		id = "mkfs.btrfs"
+		pkg = map[string]string{"debian": "btrfs-progs", "fedora": "btrfs-progs", "suse": "btrfsprogs", "arch": "btrfs-progs"}[h.family]
+	case storageapply.KindPartitionGPT:
 		id = "sfdisk"
 		pkg = map[string]string{"debian": "fdisk", "fedora": "util-linux", "suse": "util-linux", "arch": "util-linux"}[h.family]
 	}
 	return storagecap.Probe(h.family, []storagecap.Spec{{ID: id, Package: pkg, Paths: toolCandidates[id], Required: true}}, nil)
 }
 
-func (host) Run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration) (int, []byte, error) {
-	return run(ctx, argv, stdin, timeout)
+func (host) Run(ctx context.Context, argv []string, stdin []byte, timeout time.Duration, dev *os.File) (int, []byte, error) {
+	return run(ctx, argv, stdin, timeout, dev)
 }

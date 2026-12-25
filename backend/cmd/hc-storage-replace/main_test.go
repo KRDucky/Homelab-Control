@@ -222,3 +222,119 @@ func TestProbeWaitsOutTheInProcessRateLimit(t *testing.T) {
 		t.Fatalf("second probe was not retried after the interval: %+v calls=%d", r, calls)
 	}
 }
+
+// HC-016 (owner 2026-12-21: for NVMe "use whatever identifier works"): an
+// NVMe namespace has no serial of its own. Its controller serial confirms
+// the replacement when no other disk shares it; when another namespace of
+// the same controller does, review refuses before a token is issued.
+func nvmeWorld(t *testing.T, w *world, shared bool) deps {
+	return nvmeWorldWith(t, w, func() bool { return shared }, storageinfo.KindControllerSerial)
+}
+
+// nvmeWorldWith adds a second whole disk whose label serial is also CTRL1
+// (as a controller serial or its own serial, by kind) when sibling()
+// reports true at the time the graph is read.
+func nvmeWorldWith(t *testing.T, w *world, sibling func() bool, kind string) deps {
+	d := w.deps(t)
+	graph := d.graph
+	d.graph = func(ctx context.Context) (storageinfo.Graph, error) {
+		g, err := graph(ctx)
+		for i := range g.Nodes {
+			if g.Nodes[i].Name == "vdx" {
+				g.Nodes[i].PersistentID = "nvme-uuid:uuid.12345678-1234-1234-1234-123456789abc"
+				g.Nodes[i].Identifiers = []storageinfo.Identifier{{Kind: storageinfo.KindControllerSerial, Value: "CTRL1"}, {Kind: "by-id", Value: "virtio-NEW1"}}
+			}
+		}
+		if sibling() {
+			g.Nodes = append(g.Nodes, storageinfo.Node{ID: "d:vdy", Kind: storageinfo.KindBlock, Name: "vdy", DeviceNumber: "252:64",
+				PersistentID: "nvme-uuid:uuid.22345678-1234-1234-1234-123456789abc",
+				Identifiers:  []storageinfo.Identifier{{Kind: kind, Value: "CTRL1"}}})
+		}
+		return g, err
+	}
+	return d
+}
+
+func TestAUniqueControllerSerialConfirmsAnNVMeReplacement(t *testing.T) {
+	w := newWorld()
+	d := nvmeWorld(t, w, false)
+	rev := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, d)
+	if rev.Refused != "" || rev.Digest == "" || rev.Report.New.ConfirmWith != "CTRL1" {
+		t.Fatalf("%+v", rev)
+	}
+	bad := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeApply, Plan: plan, Digest: rev.Digest, ConfirmSerial: "NEW1"}, d)
+	if bad.Refused == "" || len(w.ran) != 0 {
+		t.Fatalf("wrong serial accepted: %+v", bad)
+	}
+	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeApply, Plan: plan, Digest: rev.Digest, ConfirmSerial: "CTRL1"}, d)
+	if res.Refused != "" || len(w.ran) != 1 {
+		t.Fatalf("%+v ran=%q", res, w.ran)
+	}
+}
+
+func TestReviewRefusesASharedControllerSerial(t *testing.T) {
+	w := newWorld()
+	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, nvmeWorld(t, w, true))
+	if !strings.Contains(res.Refused, "no label serial that tells it apart") || res.Digest != "" || len(w.ran) != 0 {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// Review finding m4: a sibling namespace that appears between review and
+// apply makes the controller serial ambiguous, so apply refuses; and a
+// controller serial equal to another disk's own serial never confirms.
+func TestApplyRefusesWhenASiblingAppearsAfterReview(t *testing.T) {
+	w := newWorld()
+	appeared := false
+	d := nvmeWorldWith(t, w, func() bool { return appeared }, storageinfo.KindControllerSerial)
+	rev := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, d)
+	if rev.Refused != "" || rev.Digest == "" {
+		t.Fatalf("%+v", rev)
+	}
+	appeared = true
+	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeApply, Plan: plan, Digest: rev.Digest, ConfirmSerial: "CTRL1"}, d)
+	if res.Refused == "" || len(w.ran) != 0 {
+		t.Fatalf("%+v ran=%q", res, w.ran)
+	}
+}
+
+func TestAControllerSerialEqualToAnotherDisksSerialDoesNotConfirm(t *testing.T) {
+	w := newWorld()
+	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, nvmeWorldWith(t, w, func() bool { return true }, storageinfo.KindSerial))
+	if !strings.Contains(res.Refused, "no label serial that tells it apart") || res.Digest != "" {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// Codex review of #232, finding 5: the digest binds the confirming serial.
+// Only the controller serial changes between review and apply (unique both
+// times); the stale digest is refused and nothing runs.
+func TestTheDigestBindsTheControllerSerial(t *testing.T) {
+	w := newWorld()
+	serial := "CTRL1"
+	d := w.deps(t)
+	graph := d.graph
+	d.graph = func(ctx context.Context) (storageinfo.Graph, error) {
+		g, err := graph(ctx)
+		for i := range g.Nodes {
+			if g.Nodes[i].Name == "vdx" {
+				g.Nodes[i].PersistentID = "nvme-uuid:uuid.12345678-1234-1234-1234-123456789abc"
+				g.Nodes[i].Identifiers = []storageinfo.Identifier{{Kind: storageinfo.KindControllerSerial, Value: serial}, {Kind: "by-id", Value: "virtio-NEW1"}}
+			}
+		}
+		return g, err
+	}
+	rev := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, d)
+	if rev.Refused != "" || rev.Digest == "" {
+		t.Fatalf("%+v", rev)
+	}
+	serial = "CTRL2"
+	res := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeApply, Plan: plan, Digest: rev.Digest, ConfirmSerial: "CTRL2"}, d)
+	if res.Refused == "" || len(w.ran) != 0 {
+		t.Fatalf("stale digest accepted: %+v ran=%q", res, w.ran)
+	}
+	again := handle(context.Background(), replaceexec.Request{Version: 1, Mode: replaceexec.ModeReview, Plan: plan}, d)
+	if again.Digest == rev.Digest {
+		t.Fatal("the digest does not change with the controller serial")
+	}
+}

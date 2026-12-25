@@ -487,6 +487,7 @@ type Ext4FormatPlan struct {
 	ExpiresAt            time.Time `json:"expires_at"`
 	IdentityKind         string    `json:"identity_kind"`
 	Rdev                 string    `json:"rdev"`
+	Filesystem           string    `json:"filesystem"`
 	Effect               string    `json:"effect"`
 	Consequences         []string  `json:"consequences"`
 	Warnings             []string  `json:"warnings"`
@@ -513,6 +514,63 @@ type PartitionWritePlan struct {
 // means the partition child exited 0 and the device rdev still matched. It
 // does not read the partition table back and it does not format a filesystem.
 type PartitionWriteOutcome struct {
+	OperationID string    `json:"operation_id"`
+	Action      string    `json:"action"`
+	Outcome     string    `json:"outcome"`
+	Message     string    `json:"message"`
+	Recovery    []string  `json:"recovery,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
+	FinishedAt  time.Time `json:"finished_at"`
+}
+
+// StorageMountPlan is the result of storage.mount.plan and
+// storage.unmount.plan. Nothing is mounted, unmounted or written. The token is
+// bound to the disk (mount) or the mount point (unmount), the mount point and
+// the current /etc/fstab.
+type StorageMountPlan struct {
+	Action               string    `json:"action"`
+	Risk                 string    `json:"risk"`
+	StepUpRequired       bool      `json:"step_up_required"`
+	ConfirmationRequired bool      `json:"confirmation_required"`
+	Token                string    `json:"token"`
+	ExpiresAt            time.Time `json:"expires_at"`
+	Path                 string    `json:"path"`
+	MountUnit            string    `json:"mount_unit"`
+	FstabLine            string    `json:"fstab_line"`
+	FSType               string    `json:"fs_type,omitempty"`
+	FSUUID               string    `json:"fs_uuid,omitempty"`
+	Effect               string    `json:"effect"`
+	Consequences         []string  `json:"consequences"`
+	Warnings             []string  `json:"warnings"`
+}
+
+// LVMCreatePlan is the result of storage.lvm.create.plan. Nothing is
+// written. The token is bound to every disk's identity, the names, the profile
+// and the size hc-storage-apply computed.
+type LVMCreatePlan struct {
+	Action               string    `json:"action"`
+	Risk                 string    `json:"risk"`
+	StepUpRequired       bool      `json:"step_up_required"`
+	ConfirmationRequired bool      `json:"confirmation_required"`
+	Token                string    `json:"token"`
+	ExpiresAt            time.Time `json:"expires_at"`
+	VG                   string    `json:"vg"`
+	LV                   string    `json:"lv"`
+	Profile              string    `json:"profile"`
+	Disks                int       `json:"disks"`
+	UsableBytes          uint64    `json:"usable_bytes"`
+	Extents              uint64    `json:"extents"`
+	CacheBytes           uint64    `json:"cache_bytes,omitempty"`
+	Effect               string    `json:"effect"`
+	Consequences         []string  `json:"consequences"`
+	Warnings             []string  `json:"warnings"`
+}
+
+// StorageMountOutcome is the result of storage.mount.apply and
+// storage.unmount.apply. Succeeded for a mount means the reviewed disk was
+// read back at the mount point; for an unmount, that nothing is mounted there
+// and the managed line is gone.
+type StorageMountOutcome struct {
 	OperationID string    `json:"operation_id"`
 	Action      string    `json:"action"`
 	Outcome     string    `json:"outcome"`

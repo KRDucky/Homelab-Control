@@ -27,7 +27,11 @@ type DeviceFact struct {
 	// partitions ("ZFS pool", "LVM physical volume", "md array", "Btrfs"),
 	// imported or not. Empty when none was found.
 	Member string
-	Rdev   string
+	// Signature names a filesystem, encryption header, swap area or
+	// partition table on the device itself ("an ext4 filesystem", "a GPT
+	// partition table"...). Empty when the first 1 MiB holds none of them.
+	Signature string
+	Rdev      string
 	// Extent is "start size" in 512-byte sectors for a partition, from sysfs;
 	// empty for a whole disk. It binds a format plan to the partition's place.
 	Extent string
@@ -35,6 +39,9 @@ type DeviceFact struct {
 	// in sysfs; Shared maps keys another disk also reports to that disk.
 	Identities []string
 	Shared     map[string]string
+	// Related are the device numbers another program must not have open during
+	// the write: a whole disk's partitions, or a partition's disk.
+	Related []string
 }
 
 // Disks reads devices under Root ("" is the real host; tests use a fixture
@@ -88,9 +95,6 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 	return d.inspectNode(byID, filepath.Base(resolved), rdev)
 }
 
-// partSuffix is the partition number a by-id name ends in ("-part2").
-var partSuffix = PartSuffix
-
 // inspectNode reads the facts of the block device name (device number rdev)
 // that byID resolved to. Split from Inspect so a sysfs fixture can drive it.
 func (d Disks) inspectNode(byID, name, rdev string) (DeviceFact, error) {
@@ -111,7 +115,11 @@ func (d Disks) inspectNode(byID, name, rdev string) (DeviceFact, error) {
 	if err != nil {
 		return DeviceFact{}, err
 	}
-	fact := DeviceFact{BlockDevice: true, Mounted: mounted, HasHolders: holders, Member: member, Rdev: rdev}
+	sig, err := d.signature("/dev/"+name, rdev)
+	if err != nil {
+		return DeviceFact{}, err
+	}
+	fact := DeviceFact{BlockDevice: true, Mounted: mounted, HasHolders: holders, Member: member, Signature: sig, Rdev: rdev, Related: sortedKeys(parts)}
 	// A partition also inherits its disk's state: a whole-disk md member with
 	// metadata at the end, or a disk held by multipath, still shows its
 	// partitions, which have no holder and no label of their own. Sibling
@@ -133,6 +141,7 @@ func (d Disks) inspectNode(byID, name, rdev string) (DeviceFact, error) {
 		if err != nil {
 			return DeviceFact{}, unreadable("parent disk")
 		}
+		fact.Related = []string{strings.TrimSpace(prdev)}
 		pm, ph, err := d.busy(strings.TrimSpace(prdev), nil)
 		if err != nil {
 			return DeviceFact{}, err
@@ -160,7 +169,7 @@ func (d Disks) inspectNode(byID, name, rdev string) (DeviceFact, error) {
 // matchesName checks that name is what byID says it is: a whole disk for a
 // name without -partN, partition N for one with it.
 func (d Disks) matchesName(byID, name string, isPart bool) error {
-	m := partSuffix.FindStringSubmatch(byID)
+	m := PartSuffix.FindStringSubmatch(byID)
 	switch {
 	case m == nil && anyPartSuffix.MatchString(byID):
 		// -part0 or -part01 is no name udev builds; never read it as a disk.
@@ -276,7 +285,7 @@ func (d Disks) busy(rdev string, parts map[string]bool) (mounted, holders bool, 
 	if err != nil {
 		return false, false, unreadable("swap")
 	}
-	if mountBusy(mountinfo, rdev, parts) {
+	if mountBusy(mountinfo, rdev, parts, d.sourceRdev) {
 		mounted = true
 	}
 	swapBusy, err := d.swapBusy(swaps, rdev, parts)
@@ -294,14 +303,49 @@ func (d Disks) busy(rdev string, parts map[string]bool) (mounted, holders bool, 
 	return mounted, holders, nil
 }
 
-func mountBusy(mountinfo, self string, parts map[string]bool) bool {
+// mountBusy is true when a mountinfo line names self or one of parts, either
+// as its device number (field 3) or as its mount source: Btrfs reports an
+// anonymous device number in field 3, so its disk is found only by the source.
+func mountBusy(mountinfo, self string, parts map[string]bool, source func(string) string) bool {
 	for _, line := range strings.Split(mountinfo, "\n") {
 		fields := strings.Fields(line)
-		if len(fields) >= 3 && (fields[2] == self || parts[fields[2]]) {
+		if len(fields) < 3 {
+			continue
+		}
+		if fields[2] == self || parts[fields[2]] {
+			return true
+		}
+		if r := mountSource(fields, source); r != "" && (r == self || parts[r]) {
 			return true
 		}
 	}
 	return false
+}
+
+// mountSource is the device number of a Btrfs mount's source (the second
+// field after the "-" separator, a /dev path), or "". Only a Btrfs line with
+// an anonymous device number (major 0) is resolved this way: every other
+// filesystem names its block device in field 3, and that number is
+// authoritative, whatever its source path leads to now.
+func mountSource(fields []string, source func(string) string) string {
+	if len(fields) < 3 || !strings.HasPrefix(fields[2], "0:") || source == nil {
+		return ""
+	}
+	for i, f := range fields {
+		if f == "-" && i+2 < len(fields) && fields[i+1] == "btrfs" && strings.HasPrefix(fields[i+2], "/dev/") {
+			return source(unescapeFstab(fields[i+2]))
+		}
+	}
+	return ""
+}
+
+// sourceRdev returns the block device number a /dev path leads to, or "".
+func (d Disks) sourceRdev(path string) string {
+	r, ok, err := rdevOf(d.path(path))
+	if err != nil || !ok {
+		return ""
+	}
+	return r
 }
 
 func (d Disks) swapBusy(body, self string, parts map[string]bool) (bool, error) {

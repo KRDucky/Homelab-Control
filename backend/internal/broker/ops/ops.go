@@ -68,6 +68,9 @@ type Env struct {
 	// Writes is the plan/apply framework (tokens, locks, journal); nil when
 	// the operation journal could not be opened (write ops then refuse).
 	Writes *writes.Framework
+	// UnitFiles keeps the unit-file list between services.systemd.list calls;
+	// nil reads it every time.
+	UnitFiles *UnitFileCache
 	// Units overrides the systemd controller (tests); nil = systemctl.
 	Units UnitController
 	// Enablement overrides the unit-file controller (tests); nil = systemctl.
@@ -465,7 +468,7 @@ func Registry() map[string]Op {
 			Handle:      ext4FormatPlan, AuditArgs: ext4FormatAuditArgs,
 			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
 		{Name: "ext4.format.apply", Scope: "ext4.format", Privilege: PrivNone, Timeout: 10 * time.Minute, Admission: AdmissionControlApply,
-			Description: "Format one reviewed by-id disk with mkfs.ext4 -q through hc-storage-apply. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec. No -F",
+			Description: "Format one reviewed by-id disk with mkfs.ext4, mkfs.xfs or mkfs.btrfs -q through hc-storage-apply. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec. No -F",
 			Handle:      ext4FormatApply, AuditArgs: ext4FormatAuditArgs,
 			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
 		{Name: "storage.partition.plan", Scope: "storage.partition", Privilege: PrivNone, Timeout: 30 * time.Second, Admission: AdmissionControlPlan,
@@ -476,6 +479,35 @@ func Registry() map[string]Op {
 			Description: "Write one reviewed GPT layout with sfdisk through hc-storage-apply. Requires the plan token, password re-entry, and a fresh block-device check immediately before exec; reads the table back. No format",
 			Handle:      partApplyApply, AuditArgs: partApplyAuditArgs,
 			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:<identity>"}},
+		// Persistent ext4 mounts under /mnt and /srv (S4): one managed
+		// /etc/fstab line, mounted by systemd. storage.mount is its own scope;
+		// partition and format do not grant it, and it grants neither.
+		{Name: "storage.mount.plan", Scope: "storage.mount", Privilege: PrivNone, Timeout: 30 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review a persistent mount of one ext4 by-id disk or partition under /mnt or /srv through hc-storage-apply. Nothing is mounted or written",
+			Handle:      storageMountPlan, AuditArgs: mountAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDisruptive}, LockDomain: "storage-apply:<identity>"}},
+		{Name: "storage.mount.apply", Scope: "storage.mount", Privilege: PrivNone, Timeout: 4 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Add the reviewed /etc/fstab line (backup kept) and mount it with systemctl start through hc-storage-apply. Requires the plan token and password re-entry; reads the mount back and rolls back a mount that does not come up",
+			Handle:      storageMountApply, AuditArgs: mountAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDisruptive}, LockDomain: "storage-apply:<identity>"}},
+		{Name: "storage.unmount.plan", Scope: "storage.mount", Privilege: PrivNone, Timeout: 30 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review removing a mount that Homelab Control added under /mnt or /srv. Nothing is unmounted or written",
+			Handle:      storageUnmountPlan, AuditArgs: unmountAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDisruptive}, LockDomain: "storage-apply:mount:<path>"}},
+		{Name: "storage.unmount.apply", Scope: "storage.mount", Privilege: PrivNone, Timeout: 3 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Unmount a reviewed managed mount with systemctl stop and remove its /etc/fstab line (backup kept) through hc-storage-apply. Requires the plan token and password re-entry; fstab is not changed while the path is still mounted",
+			Handle:      storageUnmountApply, AuditArgs: unmountAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDisruptive}, LockDomain: "storage-apply:mount:<path>"}},
+		// LVM RAID create (S3): erases every named disk. storage.lvm is its own
+		// scope; no other storage scope grants it.
+		{Name: "storage.lvm.create.plan", Scope: "storage.lvm", Privilege: PrivNone, Timeout: 40 * time.Second, Admission: AdmissionControlPlan,
+			Description: "Review creating an LVM RAID volume group (raid1, raid5, raid6, raid10) on blank whole by-id disks, optionally with one SSD cache, through hc-storage-apply. Nothing is written",
+			Handle:      lvmCreatePlan, AuditArgs: lvmCreateAuditArgs,
+			Write: &WriteSpec{Phase: "plan", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:lvm:<vg>"}},
+		{Name: "storage.lvm.create.apply", Scope: "storage.lvm", Privilege: PrivNone, Timeout: 27 * time.Minute, Admission: AdmissionControlApply,
+			Description: "Run the reviewed LVM create (pvcreate, vgcreate, lvcreate, optional cache) through hc-storage-apply. Requires the plan token and password re-entry; reads the volume group and the volume back; stops at the first failure",
+			Handle:      lvmCreateApply, AuditArgs: lvmCreateAuditArgs,
+			Write: &WriteSpec{Phase: "apply", Risks: []string{RiskDestructive}, LockDomain: "storage-apply:lvm:<vg>"}},
 	}
 	m := make(map[string]Op, len(ops))
 	for _, o := range ops {

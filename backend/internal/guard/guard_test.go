@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -346,13 +347,18 @@ func TestRootExecConfined(t *testing.T) {
 // runs in hc-storage-apply; the broker runner has no mkfs template.
 var ext4FormatTemplateFiles = map[string]bool{
 	"internal/storageapply/grammar.go":  true, // mkfs.ext4 -q -- <by-id>, the closed grammar
-	"internal/storageapply/plan.go":     true, // names the tool in outcome messages
+	"internal/api/xfs.go":               true, // comment: the read-only page has no mkfs.xfs
+	"internal/api/f2fs.go":              true, // comment: the read-only page has no mkfs.f2fs
 	"internal/storageapply/protocol.go": true, // documents the kind
+	"internal/storageapply/fsdetect.go": true, // why XFS/Btrfs formats refuse an existing filesystem
 	"cmd/hc-storage-apply/main.go":      true, // tooling probe
 	"cmd/hc-storage-apply/run.go":       true, // trusted binary paths
 	"internal/broker/ops/ext4format.go": true, // describes the op; runs nothing
 	"internal/broker/ops/ops.go":        true, // op descriptions; runs nothing
 }
+
+// mkfsNameRE matches every format tool the helper may run.
+var mkfsNameRE = regexp.MustCompile(`mkfs\.(ext[234]|xfs|btrfs|vfat|exfat|ntfs|f2fs)\b`)
 
 // TestUnusedStorageRootTemplateConfined is T1 (PR #74 security review),
 // updated when ext4.format became the caller and again when the format moved
@@ -382,8 +388,8 @@ func TestUnusedStorageRootTemplateConfined(t *testing.T) {
 			return err
 		}
 		s := string(b)
-		if strings.Contains(s, "RootMkfsExt4") || strings.Contains(s, "mkfs.ext4") {
-			t.Errorf("%s mentions mkfs.ext4; only hc-storage-apply may run it (ADR 0019)", rel)
+		if strings.Contains(s, "RootMkfsExt4") || mkfsNameRE.MatchString(s) {
+			t.Errorf("%s mentions a mkfs tool; only hc-storage-apply may run one (ADR 0019)", rel)
 		}
 		return nil
 	})
@@ -392,7 +398,7 @@ func TestUnusedStorageRootTemplateConfined(t *testing.T) {
 	}
 	for f := range ext4FormatTemplateFiles {
 		b, err := os.ReadFile(filepath.Join(root, f))
-		if err != nil || (!strings.Contains(string(b), "RootMkfsExt4") && !strings.Contains(string(b), "mkfs.ext4")) {
+		if err != nil || (!strings.Contains(string(b), "RootMkfsExt4") && !mkfsNameRE.Match(b)) {
 			t.Errorf("%s is an ext4 format template file but does not name the template", f)
 		}
 	}
@@ -908,21 +914,49 @@ func TestStorageApplyHelperConfined(t *testing.T) {
 	for _, l := range strings.Split(string(unit), "\n") {
 		lines[strings.TrimSpace(l)] = true
 	}
-	for _, want := range []string{"CapabilityBoundingSet=CAP_SYS_ADMIN", "NoNewPrivileges=yes", "DevicePolicy=closed",
+	// CAP_SYS_PTRACE and CAP_DAC_READ_SEARCH only read other processes' fd links
+	// (ADR 0019, C-3-1 pin); ~@debug must keep the ptrace system calls denied.
+	for _, want := range []string{"CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH",
+		"AmbientCapabilities=CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_DAC_READ_SEARCH",
+		"SystemCallFilter=~@mount @swap @reboot @module @obsolete @debug @cpu-emulation @clock", "NoNewPrivileges=yes", "DevicePolicy=closed",
 		"PrivateNetwork=yes", "IPAddressDeny=any", "ProtectSystem=strict", "RuntimeDirectoryPreserve=yes",
-		"ConditionPathExists=/etc/homelab-control/storage-apply.enabled", "RefuseManualStart=yes"} {
+		"ConditionPathExists=/etc/homelab-control/storage-apply.enabled", "RefuseManualStart=yes",
+		// The mount kinds write /etc/fstab and make mount points (Codex review of #240, finding 9).
+		"ReadWritePaths=/etc /mnt /srv",
+		// Every rule LVM needs must be present, not only allowed (Codex review
+		// of #241 round 2, finding 7): without them the helper fails after
+		// writing PV or VG metadata.
+		"DeviceAllow=block-sd rw", "DeviceAllow=block-blkext rw", "DeviceAllow=block-virtblk rw",
+		"DeviceAllow=block-device-mapper rw", "DeviceAllow=/dev/mapper/control rw",
+		"ReadWritePaths=-/run/lvm -/run/lock/lvm -/run/dmeventd-server -/run/dmeventd-client",
+		"ExecStartPre=-+/usr/sbin/modprobe -q -a dm-raid dm-cache dm-cache-smq",
+		"ExecStart=/usr/lib/homelab-control/hc-storage-apply", "LimitMEMLOCK=128M"} {
 		if !lines[want] {
 			t.Errorf("hc-storage-apply unit lacks %q", want)
 		}
 	}
+	// LVM (lvm.raid.create) creates device-mapper devices: dm block devices and
+	// /dev/mapper/control, nothing else.
 	allowed := map[string]bool{"DeviceAllow=block-sd rw": true, "DeviceAllow=block-blkext rw": true, "DeviceAllow=block-virtblk rw": true,
-		"DeviceAllow=block-device-mapper r": true}
+		"DeviceAllow=block-device-mapper rw": true, "DeviceAllow=/dev/mapper/control rw": true}
+	writable := map[string]bool{"ReadWritePaths=/etc /mnt /srv": true,
+		"ReadWritePaths=-/run/lvm -/run/lock/lvm -/run/dmeventd-server -/run/dmeventd-client": true}
 	for l := range lines {
 		if strings.HasPrefix(l, "DeviceAllow=") && !allowed[l] {
 			t.Errorf("unreviewed device rule: %s", l)
 		}
-		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") || strings.HasPrefix(l, "ReadWritePaths=") {
+		// Mounts write /etc/fstab and mount points; LVM its run-time state.
+		if strings.HasPrefix(l, "ReadWritePaths=") && !writable[l] {
+			t.Errorf("unreviewed writable path: %s", l)
+		}
+		if strings.HasPrefix(l, "[Install]") || strings.HasPrefix(l, "PrivateDevices=yes") {
 			t.Errorf("hc-storage-apply unit must not set %s", l)
+		}
+		// The only command that runs outside the sandbox ("+") loads the three
+		// in-tree modules LVM RAID and cache need; nothing else may run there.
+		if strings.HasPrefix(l, "ExecStart") && l != "ExecStart=/usr/lib/homelab-control/hc-storage-apply" &&
+			l != "ExecStartPre=-+/usr/sbin/modprobe -q -a dm-raid dm-cache dm-cache-smq" {
+			t.Errorf("unreviewed command in the hc-storage-apply unit: %s", l)
 		}
 	}
 	sock, err := os.ReadFile(filepath.Join(root, "..", "packaging/common/homelab-control-storage-apply.socket"))

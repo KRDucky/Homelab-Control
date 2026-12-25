@@ -35,7 +35,7 @@ func (req partitionApplyRequest) args() map[string]any {
 }
 
 func partitionApplyAudit(req partitionApplyRequest) string {
-	if req.IdentityKind == "" {
+	if !auditIdentityKinds[req.IdentityKind] {
 		return "invalid args"
 	}
 	n := len(req.Parts)
@@ -97,6 +97,7 @@ func (s *Server) handlePartitionApplyApply(w http.ResponseWriter, r *http.Reques
 	args := req.args()
 	args["token"] = req.Token
 	var out types.PartitionWriteOutcome
+	brokerWriteDeadline(w, "storage.partition.apply")
 	err := s.broker.CallWithArgs(context.WithoutCancel(r.Context()), "storage.partition.apply", args, actor, &out)
 	if err != nil {
 		var pe *proto.Error

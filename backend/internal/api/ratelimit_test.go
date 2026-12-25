@@ -187,7 +187,7 @@ func TestStepUpSaturationNoHashing(t *testing.T) {
 func TestRateLimitConfig(t *testing.T) {
 	// The zero Config used by newHarness selects the production defaults.
 	h := newHarness(t)
-	if h.srv.userLimit.Burst != 30 || h.srv.userLimit.Refill != 5*time.Second {
+	if h.srv.userLimit.Burst != 30 || h.srv.userLimit.Refill != 2*time.Second {
 		t.Fatalf("defaults: burst %d refill %v", h.srv.userLimit.Burst, h.srv.userLimit.Refill)
 	}
 	// Custom values are honored; non-positive values fall back to defaults.
@@ -199,8 +199,18 @@ func TestRateLimitConfig(t *testing.T) {
 		t.Fatalf("custom: burst %d refill %v", custom.userLimit.Burst, custom.userLimit.Refill)
 	}
 	fallback := New(Config{RateLimitBurst: -1, RateLimitRefill: 0}, users, audit.New(&buf), col, nil)
-	if fallback.userLimit.Burst != 30 || fallback.userLimit.Refill != 5*time.Second {
+	if fallback.userLimit.Burst != 30 || fallback.userLimit.Refill != 2*time.Second {
 		t.Fatalf("fallback: burst %d refill %v", fallback.userLimit.Burst, fallback.userLimit.Refill)
+	}
+}
+
+// Three visible Overview tabs of one account (overview every 10 s, capabilities
+// every 30 s each) must stay inside the default limit indefinitely.
+func TestDefaultRateLimitSustainsThreeOverviewTabs(t *testing.T) {
+	h := newHarness(t)
+	refill := h.srv.userLimit.Refill.Seconds()
+	if demand := 3 * (1.0/10 + 1.0/30); demand > 1/refill {
+		t.Fatalf("three tabs need %.3f requests/s; the default refills %.3f/s", demand, 1/refill)
 	}
 }
 

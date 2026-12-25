@@ -9,17 +9,14 @@ import { formatBytes } from '../format';
 import { Section } from '../ui';
 import { DriveBays } from './DriveBays';
 import { PartitionPlan } from './PartitionPlan';
-import { Ext4Format } from './StorageWrite';
+import { Ext4Format, LVMCreate, MountPanel } from './StorageWrite';
 import { carrySelection, retryRateLimited } from '../storageWrite';
 import { DriveSwap } from './DriveSwap';
 import { ReplacePlan } from './ReplacePlan';
 import { explain, useData } from '../useData';
 import {
-  DRIVE_LABEL_KEY,
   driveLabel,
   pvDeviceLinkText,
-  savedDriveLabel,
-  type DriveLabelPreference,
   type StorageInventory,
   type StorageNode,
   type StorageSMART,
@@ -45,10 +42,8 @@ export function Storage({
     live,
     reload,
   } = useData(fetchStorage, { onUnauthorized, intervalMs: 60_000 });
-  const [preference, setPreference] = useState<DriveLabelPreference>(savedDriveLabel);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<{ id: string; at: string } | null>(null);
-  const [preferenceNote, setPreferenceNote] = useState('');
   const [probed, setProbed] = useState<StorageInventory | null>(null);
   const [probing, setProbing] = useState(false);
   const [probeMessage, setProbeMessage] = useState('');
@@ -141,18 +136,8 @@ export function Storage({
   };
   const nodeLabel = (id: string) => {
     const node = nodes.get(id);
-    return node ? driveLabel(node, preference).value : 'Unobserved resource';
+    return node ? driveLabel(node, hardware).value : 'Unobserved resource';
   };
-
-  function changePreference(value: DriveLabelPreference) {
-    setPreference(value);
-    try {
-      localStorage.setItem(DRIVE_LABEL_KEY, value);
-      setPreferenceNote('Drive label preference saved in this browser.');
-    } catch {
-      setPreferenceNote('Preference applies to this page; browser storage is unavailable.');
-    }
-  }
 
   return (
     <div className="page">
@@ -185,17 +170,6 @@ export function Storage({
             {probing ? 'Probing…' : 'Probe storage'}
           </button>
         )}
-        <div className="inline-field">
-          <label htmlFor="storage-drive-label">Identify drives by</label>
-          <select
-            id="storage-drive-label"
-            value={preference}
-            onChange={(event) => changePreference(event.target.value === 'wwn' ? 'wwn' : 'serial-id')}
-          >
-            <option value="serial-id">Serial / ID</option>
-            <option value="wwn">WWN</option>
-          </select>
-        </div>
         <label className="inline-field">
           Find a resource
           <input
@@ -207,7 +181,7 @@ export function Storage({
         </label>
       </div>
       <p className="muted" role="status">
-        {probeMessage || preferenceNote}
+        {probeMessage}
       </p>
       {canProbe && (
         <p className="muted">
@@ -217,8 +191,8 @@ export function Storage({
       )}
       <Section title="Storage resources" id="storage-resources" live={live} meta={meta}>
         <p className="muted">
-          Collected {new Date(data.collected_at).toLocaleString()}. Display preference never changes
-          persistent identity or bay assignments.
+          Collected {new Date(data.collected_at).toLocaleString()}. Drives are named by the serial on their
+          label; persistent identity and bay assignments are keyed by WWN, NVMe UUID or serial.
         </p>
         <p className="muted">
           {data.snapshot_persisted
@@ -234,9 +208,9 @@ export function Storage({
               id: 'identity',
               label: 'Identifier',
               rowHeader: true,
-              sortValue: (node) => driveLabel(node, preference).value,
+              sortValue: (node) => driveLabel(node, hardware).value,
               render: (node) => {
-                const label = driveLabel(node, preference);
+                const label = driveLabel(node, hardware);
                 return (
                   <>
                     <button
@@ -506,7 +480,7 @@ export function Storage({
                 render: (slot) => {
                   const node = slot.node_id ? nodes.get(slot.node_id) : undefined;
                   if (slot.match === 'matched' && node)
-                    return <span className="mono">{driveLabel(node, preference).value}</span>;
+                    return <span className="mono">{driveLabel(node, hardware).value}</span>;
                   return SLOT_MATCH_TEXT[slot.match];
                 },
               },
@@ -528,18 +502,35 @@ export function Storage({
         csrf={csrf}
         nodes={graph.nodes}
         canManage={scopes.includes('layout.manage')}
-        preference={preference}
         onUnauthorized={onUnauthorized}
         hardware={hardware}
         onLayout={setLayout}
       />
+      {scopes.includes('storage.lvm') && (
+        <Section
+          title="Create an LVM RAID volume group"
+          id="storage-lvm-create"
+          meta={{
+            status: 'ok',
+            sources: [...new Set(graph.nodes.flatMap((n) => n.evidence.map((e) => e.source)))],
+          }}
+        >
+          <LVMCreate
+            nodes={graph.nodes}
+            edges={edges}
+            csrf={csrf}
+            onUnauthorized={onUnauthorized}
+            onWritten={afterWrite}
+          />
+        </Section>
+      )}
       {current && (
         <Section
           title="Selected resource"
           id="selected-storage-resource"
           meta={{ status: 'ok', sources: current.evidence.map((evidence) => evidence.source) }}
         >
-          <h3 className="subhead mono">{driveLabel(current, preference).value}</h3>
+          <h3 className="subhead mono">{driveLabel(current, hardware).value}</h3>
           {(current.kind === 'block' || current.kind === 'disk') && (
             <PartitionPlan
               key={current.id}
@@ -556,6 +547,18 @@ export function Storage({
             (current.kind === 'block' || current.kind === 'disk' || current.kind === 'partition') && (
               <Ext4Format
                 key={`ext4-${current.id}`}
+                node={current}
+                nodes={nodes}
+                edges={edges}
+                csrf={csrf}
+                onUnauthorized={onUnauthorized}
+                onWritten={afterWrite}
+              />
+            )}
+          {scopes.includes('storage.mount') &&
+            (current.kind === 'block' || current.kind === 'disk' || current.kind === 'partition') && (
+              <MountPanel
+                key={`mount-${current.id}`}
                 node={current}
                 nodes={nodes}
                 edges={edges}

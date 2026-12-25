@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -31,16 +32,20 @@ const testDiskBytes = 8 << 20
 
 // applyHost is a fake storageapply.Host: fact(n) is the device state at the
 // n-th inspection.
+func (*applyHost) DevExists(string) (bool, error) { return false, nil }
+
 type applyHost struct {
-	mu       sync.Mutex
-	fact     func(n int) storageapply.DeviceFact
-	n        int
-	exit     int
-	runErr   error
-	readBack []byte
-	writes   [][]string
-	entered  chan struct{}
-	release  chan struct{}
+	storageapply.MountFS // NoMountFS unless a mount test sets it
+	mu                   sync.Mutex
+	fact                 func(n int) storageapply.DeviceFact
+	n                    int
+	exit                 int
+	runErr               error
+	readBack             []byte
+	writes               [][]string
+	entered              chan struct{}
+	release              chan struct{}
+	pinErr               error // Pin refuses (C-3-1: another opener)
 }
 
 func readyFact() storageapply.DeviceFact {
@@ -61,12 +66,31 @@ func (h *applyHost) Inspect(string) (storageapply.DeviceFact, error) {
 func (h *applyHost) Geometry(string) (uint64, uint64, error) { return 512, testDiskBytes, nil }
 
 func (h *applyHost) Tooling(kind string) storagecap.Tooling {
+	if storageapply.MountKind(kind) {
+		kind = "systemctl"
+	}
+	if t := storageapply.MkfsTool(kind); t != "" {
+		kind = t
+	}
 	return storagecap.Tooling{Family: "debian", Required: []storagecap.ToolItem{{ID: kind, Installed: true}}}
 }
 
-func (h *applyHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duration) (int, []byte, error) {
+func (h *applyHost) Pin(string, string, []string) (*os.File, error) {
+	if h.pinErr != nil {
+		return nil, h.pinErr
+	}
+	return os.Open(os.DevNull)
+}
+
+func (h *applyHost) Run(_ context.Context, argv []string, _ []byte, _ time.Duration, _ *os.File) (int, []byte, error) {
 	if !storageapply.ValidArgv(argv) {
 		panic("argv outside the grammar")
+	}
+	if argv[0] == "systemctl" {
+		if m, ok := h.MountFS.(*memMounts); ok {
+			return m.systemctl(argv), nil, nil
+		}
+		panic("systemctl without a mount fixture")
 	}
 	if argv[1] == "--json" {
 		if h.readBack != nil {
@@ -113,7 +137,7 @@ func newApplyEnv(t *testing.T) *applyEnv {
 		t.Fatal(err)
 	}
 	lock := filepath.Join(t.TempDir(), "write.lock")
-	e := &applyEnv{host: &applyHost{}}
+	e := &applyEnv{host: &applyHost{MountFS: storageapply.NoMountFS{}}}
 	e.env = &Env{
 		Writes: fw,
 		Actor:  proto.Actor{User: "alice", Session: "sess-a", RequestID: "r1", StepUpAt: time.Now().Unix()},
@@ -497,7 +521,7 @@ func TestExt4IdentityAgrees(t *testing.T) {
 		{"serial", "WD-WCAY12345678", "/dev/disk/by-id/ata-VBOX_HARDDISK_WD-WCAY12345678"},
 	}
 	for _, c := range ok {
-		kind, value, err := canonicalExt4Identity(c.kind, c.value)
+		kind, value, err := canonicalExt4Identity(c.kind, c.value, c.byID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -505,24 +529,128 @@ func TestExt4IdentityAgrees(t *testing.T) {
 			t.Fatalf("%s %s: %v", c.kind, c.byID, err)
 		}
 	}
-	kind, value, _ := canonicalExt4Identity("wwn", ext4TestWWN)
+	kind, value, _ := canonicalExt4Identity("wwn", ext4TestWWN, ext4TestByID)
 	if err := ext4IdentityAgrees(kind, value, "/dev/disk/by-id/virtio-mmvtestdisk01"); err == nil {
 		t.Fatal("virtio path accepted a wwn identity")
 	}
 	// Codex review of #243, finding 2: a suffix udev never builds is no
 	// partition, and the op refuses the path before any identity check.
 	for _, p := range []string{ext4TestByID + "-part01", ext4TestByID + "-part0"} {
-		if _, _, err := ext4FormatRequest(ext4FormatArgs{ByID: p, IdentityKind: "wwn", IdentityValue: ext4TestWWN, Confirm: []string{"format"}}); err == nil {
-			t.Errorf("accepted %s", p)
+		if _, _, err := ext4FormatRequest(ext4FormatArgs{ByID: p, IdentityKind: "wwn", IdentityValue: ext4TestWWN, Confirm: []string{"format"}}); code(err) != proto.CodeBadRequest || !strings.Contains(err.Error(), "by_id must be") {
+			t.Errorf("%s: %v", p, err)
 		}
 	}
 }
 
 func TestStorageWriteAuditOmitsPath(t *testing.T) {
-	if got := ext4FormatAuditArgs(ext4Raw(ext4TestByID, "wwn", ext4TestWWN)); got != "kind=wwn" {
+	if got := ext4FormatAuditArgs(ext4Raw(ext4TestByID, "wwn", ext4TestWWN)); got != "kind=wwn fs=ext4" {
 		t.Fatal(got)
 	}
 	if got := partApplyAuditArgs(partRaw(partSlice())); got != "kind=wwn slices=1" {
 		t.Fatal(got)
+	}
+}
+
+// A pin refusal at apply (another program opened the disk after the review)
+// is a journaled failure whose recovery says nothing ran: the generic
+// "may be partially formatted" text would be wrong. VM finding 53944d94.
+func TestApplyRefusalSaysNothingRan(t *testing.T) {
+	e := newApplyEnv(t)
+	plan := ext4Plan(t, e)
+	e.host.pinErr = errors.New("another program (pid 7 (sleep)) has the disk open; close it and review again. Nothing was written")
+	out := ext4Apply(t, e, plan.Token)
+	if out.Outcome != OutcomeFailed || !strings.Contains(out.Message, "has the disk open") {
+		t.Fatalf("%+v", out)
+	}
+	if len(out.Recovery) != 1 || out.Recovery[0] != refusedRecovery {
+		t.Errorf("recovery %q", out.Recovery)
+	}
+	if e.host.ran() != 0 {
+		t.Error("the format ran")
+	}
+}
+
+func fsRaw(fs string, token string) json.RawMessage {
+	if token == "" {
+		b, _ := json.Marshal(ext4FormatArgs{Filesystem: fs, ByID: ext4TestByID, IdentityKind: "wwn", IdentityValue: ext4TestWWN, Confirm: []string{"format"}})
+		return b
+	}
+	b, _ := json.Marshal(ext4FormatApplyArgs{Filesystem: fs, ByID: ext4TestByID, IdentityKind: "wwn", IdentityValue: ext4TestWWN, Confirm: []string{"format"}, Token: token})
+	return b
+}
+
+// XFS and Btrfs go through the same op: each runs its own tool's one argv
+// and the audit names the filesystem.
+func TestFormatXFSAndBtrfsThroughTheHelper(t *testing.T) {
+	for fs, tool := range map[string]string{"xfs": "mkfs.xfs", "btrfs": "mkfs.btrfs"} {
+		e := newApplyEnv(t)
+		blank := newMemMounts()
+		blank.blank = true
+		e.host.MountFS = blank
+		got, err := ext4FormatPlan(context.Background(), e.env, fsRaw(fs, ""))
+		if err != nil {
+			t.Fatalf("%s plan: %v", fs, err)
+		}
+		p := got.(Ext4FormatPlan)
+		if p.Filesystem != fs || !strings.Contains(p.Effect, "as ") || !strings.Contains(strings.Join(p.Consequences, " "), tool) {
+			t.Fatalf("%s plan: %+v", fs, p)
+		}
+		res, err := ext4FormatApply(context.Background(), e.env, fsRaw(fs, p.Token))
+		if err != nil || res.(Ext4FormatOutcome).Outcome != OutcomeSucceeded {
+			t.Fatalf("%s apply: %v %+v", fs, err, res)
+		}
+		if e.host.ran() != 1 || strings.Join(e.host.writes[0], " ") != tool+" -q -- "+ext4TestByID {
+			t.Fatalf("%s writes %v", fs, e.host.writes)
+		}
+		if a := ext4FormatAuditArgs(fsRaw(fs, p.Token)); a != "kind=wwn fs="+fs {
+			t.Errorf("%s audit %q", fs, a)
+		}
+	}
+}
+
+// A token reviewed for XFS never formats ext4 (or the other way round): the
+// helper's digest names the kind, so the apply is refused and nothing runs.
+func TestFormatTokenIsBoundToTheFilesystem(t *testing.T) {
+	e := newApplyEnv(t)
+	blank := newMemMounts()
+	blank.blank = true
+	e.host.MountFS = blank
+	got, err := ext4FormatPlan(context.Background(), e.env, fsRaw("xfs", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := got.(Ext4FormatPlan).Token
+	if res, err := ext4FormatApply(context.Background(), e.env, fsRaw("ext4", tok)); err == nil && res.(Ext4FormatOutcome).Outcome == OutcomeSucceeded {
+		t.Fatalf("an XFS token formatted ext4: %+v", res)
+	}
+	if e.host.ran() != 0 {
+		t.Fatalf("mkfs ran: %v", e.host.writes)
+	}
+}
+
+func TestFormatRefusesAnUnknownFilesystem(t *testing.T) {
+	e := newApplyEnv(t)
+	for _, fs := range []string{"vfat", "EXT4", "ext4 ", "ntfs"} {
+		if _, err := ext4FormatPlan(context.Background(), e.env, fsRaw(fs, "")); code(err) != proto.CodeBadRequest {
+			t.Errorf("%q: %v", fs, err)
+		}
+	}
+	if ext4FormatAuditArgs(fsRaw("vfat", "t")) != "invalid args" {
+		t.Error("audit accepted an unknown filesystem")
+	}
+}
+
+// Codex review of #239 round 3, finding 5: the broker waits for the tool's
+// own timeout, the whole open-file check and a minute for reviews, read-back
+// and the answer, so a slow check never turns a finished write into a lost
+// answer.
+func TestStorageWriteBudgetsCoverThePin(t *testing.T) {
+	for _, c := range []struct {
+		w    storageWrite
+		tool time.Duration
+	}{{ext4Write, storageapply.MkfsTimeout}, {partWrite, storageapply.PartitionTimeout + storageapply.ReadBackTimeout}} {
+		if c.w.budget < c.tool+storageapply.PinBudget()+time.Minute {
+			t.Errorf("%s: budget %v < tool %v + pin %v + 1m", c.w.op, c.w.budget, c.tool, storageapply.PinBudget())
+		}
 	}
 }

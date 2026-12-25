@@ -72,7 +72,7 @@ type Config struct {
 	RateLimitBurst int
 	// RateLimitRefill is the authenticated per-user token-bucket refill
 	// interval (one token per interval). Zero or negative selects the
-	// production default (5 seconds).
+	// production default (2 seconds).
 	RateLimitRefill time.Duration
 }
 
@@ -169,7 +169,7 @@ func New(cfg Config, users auth.Accounts, audit *audit.Logger, collector *hostin
 	}
 	refill := cfg.RateLimitRefill
 	if refill <= 0 {
-		refill = 5 * time.Second
+		refill = 2 * time.Second
 	}
 	s := &Server{
 		cfg: cfg, users: users, sessions: auth.NewSessionManager(), throttle: auth.NewThrottle(),
@@ -304,6 +304,12 @@ func (s *Server) routes() {
 	s.handle("POST /api/v1/storage/replace/apply", auth.ScopeStorageReplace, s.handleReplaceApply)
 	s.handle("POST /api/v1/storage/partition/plan", auth.ScopeStoragePartition, s.handlePartitionApplyPlan)
 	s.handle("POST /api/v1/storage/partition/apply", auth.ScopeStoragePartition, s.handlePartitionApplyApply)
+	s.handle("POST /api/v1/storage/mount/plan", auth.ScopeStorageMount, s.handleMountPlan)
+	s.handle("POST /api/v1/storage/mount/apply", auth.ScopeStorageMount, s.handleMountApply)
+	s.handle("POST /api/v1/storage/unmount/plan", auth.ScopeStorageMount, s.handleUnmountPlan)
+	s.handle("POST /api/v1/storage/unmount/apply", auth.ScopeStorageMount, s.handleUnmountApply)
+	s.handle("POST /api/v1/storage/lvm/create/plan", auth.ScopeStorageLVM, s.handleLVMCreatePlan)
+	s.handle("POST /api/v1/storage/lvm/create/apply", auth.ScopeStorageLVM, s.handleLVMCreateApply)
 	s.handle("GET /api/v1/files/roots", auth.ScopeFilesRead, s.handleFilesRoots)
 	s.handle("GET /api/v1/files/entries", auth.ScopeFilesRead, s.handleFilesEntries)
 	// File-manager read/write slice (2026-11-20): content read/download keep

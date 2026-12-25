@@ -33,7 +33,7 @@ def show_detailed_report(page):
     """The dashboard is the landing view; legacy inventory assertions live in its report tab.
 
     A 429 leaves the report empty until the page's next poll. The wait covers
-    one refill (one token each 5s) plus that 10s poll.
+    one refill (one token each 2s) plus that 10s poll.
     """
     page.get_by_role("tab", name="Detailed host report").click()
     heading = page.locator("h1.faceplate-host")

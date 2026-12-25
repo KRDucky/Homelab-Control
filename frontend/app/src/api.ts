@@ -734,8 +734,20 @@ export interface StorageWritePlan {
   confirmation_required: boolean;
   token: string;
   expires_at: string;
-  identity_kind: string;
+  identity_kind?: string;
   slice_count?: number;
+  /** Mount plans: the mount point, systemd unit and the exact /etc/fstab line. */
+  path?: string;
+  mount_unit?: string;
+  fstab_line?: string;
+  fs_uuid?: string;
+  /** Mount plans: the filesystem the helper read from the superblock. */
+  fs_type?: string;
+  /** Format plans: the filesystem the helper will make. */
+  filesystem?: string;
+  /** LVM create plans: the size the helper computed from the disks' extents. */
+  usable_bytes?: number;
+  cache_bytes?: number;
   effect: string;
   consequences: string[];
   warnings: string[] | null;
@@ -774,16 +786,92 @@ export function applyPartitionWrite(
 }
 
 /** Review formatting a disk or partition as ext4. ext4.format. Nothing is formatted. */
-export function planExt4Format(csrf: string, body: StorageWriteTarget): Promise<StorageWritePlan> {
-  return postJSON<StorageWritePlan>('/api/v1/ext4/format/plan', csrf, { ...body, confirm: ['format'] });
+/** The filesystems ext4.format can make (S4); btrfs is a single-device filesystem. */
+export type FormatFilesystem = 'ext4' | 'xfs' | 'btrfs';
+
+export function planExt4Format(
+  csrf: string,
+  body: StorageWriteTarget,
+  filesystem: FormatFilesystem = 'ext4',
+): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/ext4/format/plan', csrf, {
+    ...body,
+    filesystem,
+    confirm: ['format'],
+  });
 }
 
 /** Format a reviewed target as ext4. ext4.format and a fresh step-up. */
 export function applyExt4Format(
   csrf: string,
   body: StorageWriteTarget & { token: string },
+  filesystem: FormatFilesystem = 'ext4',
 ): Promise<StorageWriteOutcome> {
-  return postJSON<StorageWriteOutcome>('/api/v1/ext4/format/apply', csrf, { ...body, confirm: ['format'] });
+  return postJSON<StorageWriteOutcome>('/api/v1/ext4/format/apply', csrf, {
+    ...body,
+    filesystem,
+    confirm: ['format'],
+  });
+}
+
+/** S4: a persistent ext4 mount under /mnt or /srv. storage.mount. */
+export type MountBody = StorageWriteTarget & { path: string; read_only: boolean };
+
+/** Review mounting a disk or partition. Nothing is mounted. */
+export function planMount(csrf: string, body: MountBody): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/storage/mount/plan', csrf, { ...body, confirm: ['mount'] });
+}
+
+/** Add the reviewed fstab line and mount it. storage.mount and a fresh step-up. */
+export function applyMount(csrf: string, body: MountBody & { token: string }): Promise<StorageWriteOutcome> {
+  return postJSON<StorageWriteOutcome>('/api/v1/storage/mount/apply', csrf, { ...body, confirm: ['mount'] });
+}
+
+/** Review removing a mount Homelab Control added. Nothing is unmounted. */
+export function planUnmount(csrf: string, path: string): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/storage/unmount/plan', csrf, { path, confirm: ['unmount'] });
+}
+
+/** Unmount it and remove its fstab line. storage.mount and a fresh step-up. */
+export function applyUnmount(csrf: string, path: string, token: string): Promise<StorageWriteOutcome> {
+  return postJSON<StorageWriteOutcome>('/api/v1/storage/unmount/apply', csrf, {
+    path,
+    confirm: ['unmount'],
+    token,
+  });
+}
+
+/** S3: an LVM RAID volume group on blank whole disks. storage.lvm. */
+export interface LVMCreateBody {
+  vg: string;
+  lv: string;
+  profile: 'raid1' | 'raid5' | 'raid6' | 'raid10';
+  disks: StorageWriteTarget[];
+  cache?: StorageWriteTarget;
+  writeback: boolean;
+}
+
+function lvmConfirm(body: LVMCreateBody): string[] {
+  return body.writeback ? ['format', 'lvm-writeback'] : ['format'];
+}
+
+/** Review creating it. Nothing is written. */
+export function planLVMCreate(csrf: string, body: LVMCreateBody): Promise<StorageWritePlan> {
+  return postJSON<StorageWritePlan>('/api/v1/storage/lvm/create/plan', csrf, {
+    ...body,
+    confirm: lvmConfirm(body),
+  });
+}
+
+/** Erase the disks and create it. storage.lvm and a fresh step-up. */
+export function applyLVMCreate(
+  csrf: string,
+  body: LVMCreateBody & { token: string },
+): Promise<StorageWriteOutcome> {
+  return postJSON<StorageWriteOutcome>('/api/v1/storage/lvm/create/apply', csrf, {
+    ...body,
+    confirm: lvmConfirm(body),
+  });
 }
 
 // M9: guided drive replacement plan. Read-only; nothing is run.
@@ -806,6 +894,10 @@ export interface ReplaceDisk {
   node: string;
   by_id?: string;
   serial?: string;
+  /** NVMe controller serial printed on the label, when the disk reports no serial of its own. */
+  controller_serial?: string;
+  /** The label serial a replacement is confirmed with: the disk's own, else a controller serial no other disk shares. */
+  confirm_with?: string;
   persistent_id?: string;
   size_bytes?: number;
 }
@@ -825,7 +917,7 @@ export interface ReplacePlanRequest {
   technology: 'zfs' | 'md' | 'btrfs';
   target: string;
   member: string;
-  /** The replacement disk's /dev/disk/by-id name, or its persistent identity (serial:... or wwn:...). */
+  /** The replacement disk's /dev/disk/by-id name, or its persistent identity (wwn:..., nvme-uuid:... or serial:...). */
   new: string;
 }
 
@@ -1188,6 +1280,8 @@ export interface LayoutAssignment {
   confidence: 'unverified';
   assigned_by: string;
   assigned_at: string;
+  /** Label serial recorded at assignment (HC-016); display only, absent for older rows. */
+  serial?: string;
 }
 export interface LayoutCell {
   row: number;

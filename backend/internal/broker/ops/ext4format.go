@@ -38,10 +38,39 @@ var ext4Write = storageWrite{
 	op: ext4FormatOpName, action: ext4FormatAction, kind: storageapply.KindMkfsExt4, verb: "formatted",
 	recovery: []string{"Do not retry blindly. The disk may be partially formatted. Inspect it, then review a new plan.",
 		"On the host, do not run mkfs again until the device identity and mounts have been checked."},
-	budget: storageapply.MkfsTimeout + time.Minute,
+	budget: storageapply.MkfsTimeout + storageapply.PinBudget() + time.Minute,
+}
+
+// formatFilesystems are the filesystems ext4.format can make (S4). The op
+// keeps its name; an empty filesystem is ext4, as before the field existed.
+// Each has its own helper kind, so a token reviewed for one cannot apply
+// another: the helper's digest names the kind.
+var formatFilesystems = map[string]struct {
+	write storageWrite
+	label string
+}{
+	storageapply.FSExt4:  {ext4Write, "ext4"},
+	storageapply.FSXFS:   {withKind(ext4Write, storageapply.KindMkfsXFS), "XFS"},
+	storageapply.FSBtrfs: {withKind(ext4Write, storageapply.KindMkfsBtrfs), "Btrfs (one device)"},
+}
+
+func withKind(w storageWrite, kind string) storageWrite {
+	w.kind = kind
+	return w
+}
+
+func formatFilesystem(fs string) (string, error) {
+	if fs == "" {
+		fs = storageapply.FSExt4
+	}
+	if _, ok := formatFilesystems[fs]; !ok {
+		return "", &proto.Error{Code: proto.CodeBadRequest, Message: "filesystem must be ext4, xfs or btrfs"}
+	}
+	return fs, nil
 }
 
 type ext4FormatArgs struct {
+	Filesystem    string   `json:"filesystem,omitempty"`
 	ByID          string   `json:"by_id"`
 	IdentityKind  string   `json:"identity_kind"`
 	IdentityValue string   `json:"identity_value"`
@@ -49,6 +78,7 @@ type ext4FormatArgs struct {
 }
 
 type ext4FormatApplyArgs struct {
+	Filesystem    string   `json:"filesystem,omitempty"`
 	ByID          string   `json:"by_id"`
 	IdentityKind  string   `json:"identity_kind"`
 	IdentityValue string   `json:"identity_value"`
@@ -57,10 +87,8 @@ type ext4FormatApplyArgs struct {
 }
 
 var (
-	ext4WWNValueRE  = regexp.MustCompile(`^(?:naa\.[0-9a-fA-F]{16}|0x[0-9a-fA-F]{16}|0x[0-9a-fA-F]{32}|[0-9a-fA-F]{16}|[0-9a-fA-F]{32})$`)
-	ext4UUIDValueRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	ext4SerialRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$`)
-	ext4PartSuffix  = regexp.MustCompile(`^-part[1-9][0-9]{0,2}$`) // storageapply.PartSuffix
+	ext4SerialRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$`)
+	ext4PartSuffix = regexp.MustCompile(`^-part[1-9][0-9]{0,2}$`) // storageapply.PartSuffix
 )
 
 func ext4FormatAuditArgs(raw json.RawMessage) string {
@@ -68,42 +96,46 @@ func ext4FormatAuditArgs(raw json.RawMessage) string {
 	if proto.DecodeArgs(raw, &a) != nil {
 		return "invalid args"
 	}
-	kind, _, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue)
+	kind, _, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue, a.ByID)
 	if err != nil {
 		return "invalid args"
 	}
-	return "kind=" + string(kind)
+	fs, err := formatFilesystem(a.Filesystem)
+	if err != nil {
+		return "invalid args"
+	}
+	return "kind=" + string(kind) + " fs=" + fs
 }
 
-func canonicalExt4Identity(kind, value string) (storagecap.IdentityKind, string, error) {
+// canonicalExt4Identity validates the persist identity with the shared
+// storagecap rules (HC-016) and returns its canonical spelling, the same one
+// the storage inventory uses, so every spelling of one disk is one journal
+// target, lock and state digest. byID only says whether a bare WWN value is
+// the EUI an nvme-eui path names; ext4IdentityAgrees checks the path itself.
+func canonicalExt4Identity(kind, value, byID string) (storagecap.IdentityKind, string, error) {
 	k := storagecap.IdentityKind(kind)
 	if !k.Strongest() {
 		return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "persist identity must be wwn, nvme-uuid, or serial"}
 	}
-	switch k {
-	case storagecap.IdentityWWN:
-		if !ext4WWNValueRE.MatchString(value) {
-			return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "wwn identity is not a 16- or 32-digit hex value"}
-		}
-		value = strings.ToLower(value)
-	case storagecap.IdentityNVMeUUID:
-		if !ext4UUIDValueRE.MatchString(value) {
-			return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "nvme-uuid identity is not a UUID"}
-		}
-		value = strings.ToLower(value)
-	default:
-		if !ext4SerialRE.MatchString(value) {
-			return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "serial identity is not an acceptable disk serial"}
-		}
+	if k == storagecap.IdentitySerial && !ext4SerialRE.MatchString(value) {
+		return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "serial identity is not an acceptable disk serial"}
 	}
-	return k, value, nil
+	canonical, ok := storagecap.CanonicalIdentity(k, value, strings.HasPrefix(ext4ByIDBase(byID), "nvme-eui."))
+	if !ok {
+		msg := "wwn identity is not a world-wide name (a non-zero NAA type 2, 5 or 6, or EUI designator)"
+		if k == storagecap.IdentityNVMeUUID {
+			msg = "nvme-uuid identity is not a non-zero UUID"
+		}
+		return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: msg}
+	}
+	return k, canonical, nil
 }
 
 func ext4FormatRequest(a ext4FormatArgs) (storagecap.IdentityKind, string, error) {
 	if !storageapply.ValidByID(a.ByID) {
 		return "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "by_id must be one /dev/disk/by-id path of a disk or partition"}
 	}
-	kind, value, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue)
+	kind, value, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue, a.ByID)
 	if err != nil {
 		return "", "", err
 	}
@@ -119,18 +151,20 @@ func ext4FormatRequest(a ext4FormatArgs) (storagecap.IdentityKind, string, error
 // ext4IdentityAgrees requires the by-id basename to name the same disk as the
 // persist identity. A virtio path with some other disk's WWN is refused.
 func ext4IdentityAgrees(kind storagecap.IdentityKind, value, byID string) error {
-	base := filepath.Base(byID)
-	if i := strings.LastIndex(base, "-part"); i > 0 && ext4PartSuffix.MatchString(base[i:]) {
-		base = base[:i]
-	}
+	base := ext4ByIDBase(byID)
 	var ok bool
 	switch {
 	case strings.HasPrefix(base, "wwn-0x"):
-		ok = kind == storagecap.IdentityWWN && ext4WWNHex(value) == strings.ToLower(strings.TrimPrefix(base, "wwn-0x"))
+		// udev's wwn-0x names come from NAA designators (ATA IDENTIFY WWN,
+		// SCSI VPD 0x83 NAA). Only a valid NAA identity names such a path,
+		// so a locally assigned (type 3) value read as EUI, or an explicit
+		// eui. spelling, is refused (HC-016 review).
+		ok = kind == storagecap.IdentityWWN && strings.HasPrefix(value, "naa.") &&
+			storagecap.WWNHex(value) == strings.ToLower(strings.TrimPrefix(base, "wwn-0x"))
 	case strings.HasPrefix(base, "nvme-eui."):
-		ok = kind == storagecap.IdentityWWN && ext4WWNHex(value) == strings.ToLower(strings.TrimPrefix(base, "nvme-eui."))
+		ok = kind == storagecap.IdentityWWN && value == "eui."+strings.ToLower(strings.TrimPrefix(base, "nvme-eui."))
 	case strings.HasPrefix(base, "nvme-uuid."):
-		ok = kind == storagecap.IdentityNVMeUUID && value == strings.ToLower(strings.TrimPrefix(base, "nvme-uuid."))
+		ok = kind == storagecap.IdentityNVMeUUID && value == "uuid."+strings.ToLower(strings.TrimPrefix(base, "nvme-uuid."))
 	case strings.HasPrefix(base, "ata-"), strings.HasPrefix(base, "scsi-"), strings.HasPrefix(base, "virtio-"):
 		rest := base[strings.IndexByte(base, '-')+1:]
 		ok = kind == storagecap.IdentitySerial && ext4SerialInName(rest, value)
@@ -141,10 +175,13 @@ func ext4IdentityAgrees(kind storagecap.IdentityKind, value, byID string) error 
 	return nil
 }
 
-func ext4WWNHex(value string) string {
-	value = strings.ToLower(value)
-	value = strings.TrimPrefix(value, "naa.")
-	return strings.TrimPrefix(value, "0x")
+// ext4ByIDBase is the by-id name without its directory and -partN suffix.
+func ext4ByIDBase(byID string) string {
+	base := filepath.Base(byID)
+	if i := strings.LastIndex(base, "-part"); i > 0 && ext4PartSuffix.MatchString(base[i:]) {
+		base = base[:i]
+	}
+	return base
 }
 
 func ext4SerialInName(rest, serial string) bool {
@@ -167,21 +204,27 @@ func ext4Device(a ext4FormatArgs) (storageapply.Request, string, error) {
 func ext4FormatPlan(ctx context.Context, env *Env, raw json.RawMessage) (any, error) {
 	var a ext4FormatArgs
 	if err := proto.DecodeArgs(raw, &a); err != nil {
-		return nil, &proto.Error{Code: proto.CodeBadRequest, Message: "arguments must be by_id, identity_kind, identity_value, and confirm"}
+		return nil, &proto.Error{Code: proto.CodeBadRequest, Message: "arguments must be filesystem, by_id, identity_kind, identity_value, and confirm"}
+	}
+	fs, err := formatFilesystem(a.Filesystem)
+	if err != nil {
+		return nil, err
 	}
 	req, target, err := ext4Device(a)
 	if err != nil {
 		return nil, err
 	}
-	res, tok, b, err := ext4Write.plan(ctx, env, req, target)
+	f := formatFilesystems[fs]
+	res, tok, b, err := f.write.plan(ctx, env, req, target)
 	if err != nil {
 		return nil, err
 	}
+	tool := storageapply.MkfsTool(f.write.kind)
 	return Ext4FormatPlan{
 		Action: ext4FormatAction, Risk: RiskDestructive, StepUpRequired: true, ConfirmationRequired: true,
-		Token: tok, ExpiresAt: b.Expires, IdentityKind: req.Device.IdentityKind, Rdev: res.Facts.Rdev,
-		Effect:       "Format this disk as ext4. Existing contents are destroyed.",
-		Consequences: []string{"There is no undo.", "The disk is checked again immediately before mkfs.ext4 runs.", "A format that is killed is not retried."},
+		Token: tok, ExpiresAt: b.Expires, IdentityKind: req.Device.IdentityKind, Rdev: res.Facts.Rdev, Filesystem: fs,
+		Effect:       "Format this disk as " + f.label + ". Existing contents are destroyed.",
+		Consequences: []string{"There is no undo.", "The disk is checked again immediately before " + tool + " runs.", "A format that is killed is not retried."},
 		Warnings:     []string{"ext4.read does not authorize this.", "The format runs in the storage write helper (homelab-control-storage-apply.socket)."},
 	}, nil
 }
@@ -191,11 +234,15 @@ func ext4FormatApply(ctx context.Context, env *Env, raw json.RawMessage) (any, e
 	if err := proto.DecodeArgs(raw, &a); err != nil {
 		return nil, &proto.Error{Code: proto.CodeBadRequest, Message: "arguments must be the reviewed fields plus token"}
 	}
+	fs, err := formatFilesystem(a.Filesystem)
+	if err != nil {
+		return nil, err
+	}
 	req, target, err := ext4Device(ext4FormatArgs{ByID: a.ByID, IdentityKind: a.IdentityKind, IdentityValue: a.IdentityValue, Confirm: a.Confirm})
 	if err != nil {
 		return nil, err
 	}
-	o, err := ext4Write.apply(ctx, env, req, target, a.Token)
+	o, err := formatFilesystems[fs].write.apply(ctx, env, req, target, a.Token)
 	if err != nil {
 		return nil, err
 	}

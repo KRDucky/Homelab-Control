@@ -16,6 +16,7 @@ import {
 import {
   btrfsRebuild,
   diskIdentities,
+  diskLabels,
   isPresent,
   labelSerial,
   mdRebuild,
@@ -24,6 +25,8 @@ import {
   type RebuildState,
 } from '../driveSwap';
 import { formatBytes } from '../format';
+import { pollWhileVisible } from '../poll';
+import { isNVMeNamespace, removalCheck } from '../storageModel';
 import type { StorageInventory, StorageNode } from '../storageModel';
 import { ReplaceReport, RunReplacement } from './ReplacePlan';
 
@@ -34,6 +37,8 @@ interface Saved {
   membership: ReplaceMembership;
   /** Persistent identities present when the user was asked to insert the new drive. */
   baseline: string[];
+  /** Label serial of each baseline drive, so a missing one is named by its label (absent in older saves). */
+  labels?: Record<string, string>;
   /** The new drive's persistent identity once the user confirmed it. */
   newId?: string;
   newSerial?: string;
@@ -61,19 +66,43 @@ function save(old: StorageNode, s: Saved | null) {
 
 const TECH_NAME = { zfs: 'ZFS pool', md: 'RAID array', btrfs: 'Btrfs filesystem' } as const;
 
-/** Runs fn now and every ms while active; returns a "check now" trigger. */
-function usePoll(fn: () => Promise<void>, ms: number, active: boolean) {
-  const ref = useRef(fn);
+/**
+ * Runs fn now, then every ms while active and the tab is visible; returns a
+ * "check now" trigger. onHide runs when the tab is hidden, to withdraw what
+ * must not be shown again unchecked; fresh() is false for a check that began
+ * before that, whose answer must then be ignored.
+ */
+function usePoll(
+  fn: (fresh: () => boolean) => Promise<void>,
+  ms: number,
+  active: boolean,
+  onHide?: () => void,
+) {
+  const ref = useRef({ fn, onHide });
+  const hides = useRef(0);
   useEffect(() => {
-    ref.current = fn;
+    ref.current = { fn, onHide };
   });
+  const check = useCallback(() => {
+    const at = hides.current;
+    void ref.current.fn(() => at === hides.current);
+  }, []);
   useEffect(() => {
     if (!active) return undefined;
-    void ref.current();
-    const id = setInterval(() => void ref.current(), ms);
-    return () => clearInterval(id);
-  }, [ms, active]);
-  return useCallback(() => void ref.current(), []);
+    const hidden = () => {
+      if (document.visibilityState !== 'hidden') return;
+      hides.current += 1;
+      ref.current.onHide?.();
+    };
+    document.addEventListener('visibilitychange', hidden);
+    if (document.visibilityState !== 'hidden') check();
+    const stop = pollWhileVisible(check, ms);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [ms, active, check]);
+  return check;
 }
 
 /**
@@ -133,6 +162,7 @@ export function DriveSwap({
           phase: 'install',
           membership: found.memberships[0] as ReplaceMembership,
           baseline: diskIdentities(inv),
+          labels: diskLabels(inv),
         });
       }
     } catch (e) {
@@ -293,12 +323,13 @@ function missingDrives(inv: StorageInventory, baseline: string[], except?: strin
   return baseline.filter((id) => id !== except && !now.includes(id));
 }
 
-function WrongDrive({ ids }: { ids: string[] }) {
+function WrongDrive({ ids, labels }: { ids: string[]; labels: Record<string, string> | undefined }) {
   if (ids.length === 0) return null;
   return (
     <p className="banner" role="alert">
-      Stop: a drive that must stay in disappeared ({ids.map((id) => id.replace(/^serial:/, '')).join(', ')}).
-      Put it back in the same place now. Do not remove anything else.
+      Stop: a drive that must stay in disappeared (
+      {ids.map((id) => labels?.[id] ?? id.replace(/^serial:/, '')).join(', ')}). Put it back in the same place
+      now. Do not remove anything else.
     </p>
   );
 }
@@ -348,7 +379,9 @@ function InstallStep({
           still needed for the rebuild.
         </p>
       )}
-      {inv && <WrongDrive ids={missingDrives(inv, state.baseline, old.persistent_id)} />}
+      {inv && (
+        <WrongDrive ids={missingDrives(inv, state.baseline, old.persistent_id)} labels={state.labels} />
+      )}
       {inv && appeared.length === 0 && (
         <p role="status">
           Waiting for a new drive to appear…{' '}
@@ -478,7 +511,7 @@ function RebuildStep({
   const [checked, setChecked] = useState<Date | null>(null);
   const { technology, target } = state.membership;
   const check = usePoll(
-    async () => {
+    async (fresh) => {
       try {
         let r: RebuildState;
         if (technology === 'zfs') {
@@ -491,14 +524,17 @@ function RebuildStep({
           const inv = await getBtrfs(csrf);
           r = btrfsRebuild(inv.status?.report?.filesystems.find((f) => f.uuid === target));
         }
+        if (!fresh()) return;
         setRebuild(r);
         setChecked(new Date());
       } catch (e) {
+        if (!fresh()) return;
         onFail(e);
       }
     },
     pollMs,
     true,
+    () => setRebuild(null), // "finished" must be checked again on return
   );
   return (
     <div>
@@ -557,19 +593,72 @@ function RemoveStep({
 }) {
   const [inv, setInv] = useState<StorageInventory | null>(null);
   const check = usePoll(
-    async () => {
+    async (fresh) => {
       try {
         const now = await getStorage(csrf);
+        if (!fresh()) return;
         setInv(now);
-        if (old.persistent_id && !isPresent(now, old.persistent_id)) onGone();
+        // An incomplete inventory may just have missed the drive.
+        if (now.graph.status === 'ok' && old.persistent_id && !isPresent(now, old.persistent_id)) onGone();
       } catch (e) {
+        if (!fresh()) return;
+        setInv(null); // a failed refresh withdraws the removal instruction
         onFail(e);
       }
     },
     pollMs,
     true,
+    () => setInv(null), // so does leaving the tab: it is checked again on return
   );
+  const unlisted = inv !== null && old.persistent_id !== undefined && !isPresent(inv, old.persistent_id);
+  if (unlisted) {
+    return (
+      <div>
+        <p role="status">
+          The old drive <code>{labelSerial(old)}</code> is not listed any more, but the storage inventory is
+          incomplete, so this page cannot confirm that it was removed.
+        </p>
+        <button type="button" onClick={check}>
+          Check now
+        </button>{' '}
+        <button type="button" onClick={onGone}>
+          I have removed it: finish
+        </button>
+      </div>
+    );
+  }
   const baseline = [...state.baseline, ...(state.newId ? [state.newId] : [])];
+  // No removal instruction without a current inventory. Pulling an NVMe drive
+  // disconnects every namespace of its controller, so that one must also be
+  // complete and show it holds none.
+  const removal = inv ? removalCheck(inv, old) : null;
+  if (removal === null || removal.state !== 'clear') {
+    return (
+      <div>
+        {removal === null ? (
+          <p role="status">
+            {isNVMeNamespace(old)
+              ? 'Checking whether the drive holds other namespaces before you remove it…'
+              : 'Checking the storage inventory before you remove the drive…'}
+          </p>
+        ) : removal.state === 'incomplete' ? (
+          <p role="alert">
+            <strong>Do not remove the drive yet.</strong> The storage inventory is incomplete, so it cannot
+            show whether this NVMe drive holds other namespaces. Check again when it is complete.
+          </p>
+        ) : (
+          <p role="alert">
+            <strong>Do not remove the drive yet.</strong> It also holds{' '}
+            {removal.siblings.map((n) => n.name).join(', ')}, other namespaces on the same physical drive.
+            Removing it disconnects them too. Move their data off and stop using them first, then check again.
+          </p>
+        )}
+        <button type="button" onClick={check}>
+          Check now
+        </button>
+      </div>
+    );
+  }
   return (
     <div>
       <p>
@@ -580,7 +669,15 @@ function RemoveStep({
         {bay ? `, bay ${bay} (manual assignment, unverified)` : ''}. Check the serial on its label before you
         pull it. Leave <code>{state.newSerial}</code> in place.
       </p>
-      {inv && <WrongDrive ids={missingDrives(inv, baseline, old.persistent_id)} />}
+      {inv && (
+        <WrongDrive
+          ids={missingDrives(inv, baseline, old.persistent_id)}
+          labels={{
+            ...state.labels,
+            ...(state.newId && state.newSerial ? { [state.newId]: state.newSerial } : {}),
+          }}
+        />
+      )}
       <p role="status">
         Waiting for the old drive to disappear…{' '}
         <button type="button" onClick={check}>

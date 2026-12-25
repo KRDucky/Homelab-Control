@@ -38,7 +38,7 @@ var partWrite = storageWrite{
 	op: partApplyOpName, action: partApplyAction, kind: storageapply.KindPartitionGPT, verb: "partitioned",
 	recovery: []string{"Do not retry blindly. The partition table may be partial. Inspect the disk, then review a new plan.",
 		"On the host, do not run sfdisk again until the device identity and mounts have been checked."},
-	budget: storageapply.PartitionTimeout + 2*time.Minute,
+	budget: storageapply.PartitionTimeout + storageapply.PinBudget() + 2*time.Minute,
 }
 
 type partApplyArgs struct {
@@ -65,7 +65,7 @@ func partApplyAuditArgs(raw json.RawMessage) string {
 	if proto.DecodeArgs(raw, &a) != nil {
 		return "invalid args"
 	}
-	kind, _, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue)
+	kind, _, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue, a.ByID)
 	if err != nil {
 		return "invalid args"
 	}
@@ -76,7 +76,7 @@ func partApplyRequest(a partApplyArgs) (storagecap.IdentityKind, string, string,
 	if !storageapply.ValidWholeDiskByID(a.ByID) {
 		return "", "", "", &proto.Error{Code: proto.CodeBadRequest, Message: "by_id must be one whole-disk /dev/disk/by-id path"}
 	}
-	kind, value, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue)
+	kind, value, err := canonicalExt4Identity(a.IdentityKind, a.IdentityValue, a.ByID)
 	if err != nil {
 		return "", "", "", err
 	}

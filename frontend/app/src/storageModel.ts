@@ -158,6 +158,8 @@ export interface StorageController {
   sas_address?: string;
   model?: string;
   firmware?: string;
+  /** Firmware name of the PCI slot holding an NVMe controller, when reported. */
+  slot?: string;
   hosts?: string[];
 }
 export interface EnclosureSlot {
@@ -212,77 +214,152 @@ export interface StorageInventory {
     notes: string[];
   };
 }
-export type DriveLabelPreference = 'serial-id' | 'wwn';
-export const DRIVE_LABEL_KEY = 'hc.storage.drive-label.v1';
+// Identifier kinds in display order. A disk is named to a person by the serial
+// printed on its label (owner decision 2026-12-21: "The Disk identity should
+// always be shown as the Serial number to the user"): the device serial, the
+// NVMe controller serial, then the by-id name (which carries the serial).
+// World-wide names and vendor-derived wwid forms are shown only as fallbacks.
+const LABEL_PRIMARY = ['serial', 'controller-serial', 'by-id'];
+const LABEL_ORDER = [
+  'serial',
+  'controller-serial',
+  'by-id',
+  'wwn',
+  'nvme-uuid',
+  't10-vendor-id',
+  'nvme-vendor-id',
+  'wwid-unclassified',
+  'partuuid',
+  'dm-uuid',
+  'md-uuid',
+];
 
-// Identifier kinds in display order. Only "wwn" (NAA/EUI designators) is a
-// world-wide name; vendor-derived wwid forms are shown only as fallbacks.
-const LABEL_ORDER: Record<DriveLabelPreference, { primary: string[]; order: string[] }> = {
-  'serial-id': {
-    primary: ['serial', 'controller-serial', 'by-id'],
-    order: [
-      'serial',
-      'controller-serial',
-      'by-id',
-      'wwn',
-      'nvme-uuid',
-      't10-vendor-id',
-      'nvme-vendor-id',
-      'wwid-unclassified',
-      'partuuid',
-      'dm-uuid',
-      'md-uuid',
-    ],
-  },
-  wwn: {
-    primary: ['wwn'],
-    order: [
-      'wwn',
-      'nvme-uuid',
-      'serial',
-      'controller-serial',
-      'by-id',
-      't10-vendor-id',
-      'nvme-vendor-id',
-      'wwid-unclassified',
-      'partuuid',
-      'dm-uuid',
-      'md-uuid',
-    ],
-  },
-};
+/**
+ * The identifier a disk is named by, in LABEL_ORDER. A by-id name that
+ * carries the serial (ata-, scsi-, nvme-<model>_<serial>, virtio-) is
+ * preferred over the designator-only wwn-, nvme-eui. and nvme-uuid. names.
+ */
+function labelIdentifier(node: StorageNode): StorageIdentifier | undefined {
+  const usable = (node.identifiers ?? []).filter((i) => !i.ambiguous && i.value);
+  const designatorOnly = (v: string) => /^(wwn-|nvme-eui\.|nvme-uuid\.)/.test(v);
+  for (const kind of LABEL_ORDER) {
+    const matches = usable.filter((i) => i.kind === kind);
+    const id = kind === 'by-id' ? (matches.find((i) => !designatorOnly(i.value)) ?? matches[0]) : matches[0];
+    if (id) return id;
+  }
+  return undefined;
+}
+
+/**
+ * The serial printed on the drive's label: how a disk is named to a person
+ * (owner decision 2026-12-21). The same rule as driveLabel (device serial,
+ * NVMe controller serial, a by-id name carrying the serial, ...), falling
+ * back to the persistent identity, else the kernel name. Display only.
+ */
+export function labelSerial(node: StorageNode): string {
+  return labelIdentifier(node)?.value ?? node.persistent_id ?? node.name;
+}
+
+/**
+ * How an NVMe drive without a serial of its own is found (owner 2026-12-21:
+ * "use whatever identifier works. Probably Make and Model and slot"): the
+ * controller's model, the PCI slot (its firmware name, else the PCI
+ * address) and the controller serial, which U.2/U.3 drives carry on their
+ * label. Undefined when the disk has its own serial or no NVMe controller.
+ */
+export function nvmeName(node: StorageNode, hardware?: StorageHardware): string | undefined {
+  if (labelIdentifier(node)?.kind === 'serial') return undefined;
+  const controllerID = hardware?.links.find((l) => l.node === node.id)?.controller_id;
+  const controller = hardware?.controllers.find((c) => c.id === controllerID && c.kind === 'nvme');
+  if (!controller) return undefined;
+  const serial = (node.identifiers ?? []).find(
+    (i) => i.kind === 'controller-serial' && !i.ambiguous && i.value,
+  )?.value;
+  // Namespaces of one controller share model, slot and serial: name the
+  // namespace too. The slot name is the firmware's, not a verified location.
+  const shared = (hardware?.links ?? []).filter((l) => l.controller_id === controller.id).length > 1;
+  const parts = [
+    controller.model,
+    controller.slot
+      ? `firmware slot ${controller.slot}`
+      : controller.pci_address
+        ? `PCI ${controller.pci_address}`
+        : undefined,
+    serial ? `S/N ${serial}` : undefined,
+    shared ? `namespace ${node.name}` : undefined,
+  ].filter(Boolean);
+  return parts.length ? parts.join(' · ') : undefined;
+}
+
+/** Whether node is an NVMe namespace: by its kernel name, a controller serial
+ * (ambiguous or not) or a hardware link to an NVMe controller. */
+export function isNVMeNamespace(node: StorageNode, hardware?: StorageHardware): boolean {
+  if (/^nvme\d+n\d+$/.test(node.name)) return true;
+  if ((node.identifiers ?? []).some((i) => i.kind === 'controller-serial')) return true;
+  const link = hardware?.links.find((l) => l.node === node.id);
+  return !!hardware?.controllers.some((c) => c.id === link?.controller_id && c.kind === 'nvme');
+}
+
+export type RemovalCheck =
+  { state: 'clear' } | { state: 'incomplete' } | { state: 'siblings'; siblings: StorageNode[] };
+
+/**
+ * Whether pulling node's physical drive takes nothing else with it. Pulling an
+ * NVMe drive disconnects every namespace of its controller, so for an NVMe
+ * namespace the inventory must be complete and show no other namespace that
+ * shares its controller: by kernel controller name, by any controller serial
+ * (ambiguous included) or by hardware link. This does not depend on which
+ * identifier is shown as the label.
+ */
+export function removalCheck(inv: StorageInventory, node: StorageNode): RemovalCheck {
+  const hardware = inv.graph.hardware;
+  if (!isNVMeNamespace(node, hardware)) return { state: 'clear' };
+  if (inv.graph.status !== 'ok') return { state: 'incomplete' };
+  const ctlName = /^(nvme\d+)n\d+$/.exec(node.name)?.[1];
+  const serials = new Set(
+    (node.identifiers ?? []).filter((i) => i.kind === 'controller-serial' && i.value).map((i) => i.value),
+  );
+  const ctlID = hardware?.links.find((l) => l.node === node.id)?.controller_id;
+  const siblings = inv.graph.nodes.filter(
+    (n) =>
+      n.id !== node.id &&
+      n.kind === node.kind &&
+      ((ctlName !== undefined && new RegExp(`^${ctlName}n\\d+$`).test(n.name)) ||
+        (n.identifiers ?? []).some((i) => i.kind === 'controller-serial' && serials.has(i.value)) ||
+        (ctlID !== undefined && hardware?.links.some((l) => l.node === n.id && l.controller_id === ctlID))),
+  );
+  return siblings.length ? { state: 'siblings', siblings } : { state: 'clear' };
+}
 
 /** Display choice only: persistent associations never depend on this label. */
-export function driveLabel(node: StorageNode, preference: DriveLabelPreference) {
+export function driveLabel(node: StorageNode, hardware?: StorageHardware) {
   if (!node.device_number) return { value: node.name, kind: node.kind, warning: '' };
-  const { primary, order } = LABEL_ORDER[preference];
+  const primary = LABEL_PRIMARY;
   const identifiers = node.identifiers ?? [];
   const duplicate = identifiers.some((id) => primary.includes(id.kind) && id.ambiguous);
-  for (const kind of order) {
-    const id = identifiers.find((item) => item.kind === kind && !item.ambiguous && item.value);
-    if (id) {
-      return {
-        value: id.value,
-        kind,
-        warning: duplicate
-          ? 'Preferred identifier is duplicated; verify the alternative identifiers.'
-          : !primary.includes(kind)
-            ? 'Preferred identifier unavailable; showing an alternative.'
-            : '',
-      };
-    }
+  const nvme = nvmeName(node, hardware);
+  if (nvme) {
+    return {
+      value: nvme,
+      kind: 'NVMe model and slot',
+      warning: duplicate ? 'Preferred identifier is duplicated; verify the alternative identifiers.' : '',
+    };
+  }
+  const id = labelIdentifier(node);
+  if (id) {
+    return {
+      value: id.value,
+      kind: id.kind,
+      warning: duplicate
+        ? 'Preferred identifier is duplicated; verify the alternative identifiers.'
+        : !primary.includes(id.kind)
+          ? 'Preferred identifier unavailable; showing an alternative.'
+          : '',
+    };
   }
   return {
     value: node.name,
     kind: 'volatile name',
     warning: 'No unique persistent identifier. Do not use this name for drive mapping.',
   };
-}
-
-export function savedDriveLabel(): DriveLabelPreference {
-  try {
-    return localStorage.getItem(DRIVE_LABEL_KEY) === 'wwn' ? 'wwn' : 'serial-id';
-  } catch {
-    return 'serial-id';
-  }
 }

@@ -32,7 +32,26 @@ const (
 	KindPartitionGPT = "partition.gpt"
 	// KindMkfsExt4 formats one by-id path (mkfs.ext4 -q -- <by-id>).
 	KindMkfsExt4 = "fs.mkfs.ext4"
+	// KindMkfsXFS formats one by-id path (mkfs.xfs -q -- <by-id>).
+	KindMkfsXFS = "fs.mkfs.xfs"
+	// KindMkfsBtrfs formats one by-id path as a single-device Btrfs
+	// (mkfs.btrfs -q -- <by-id>).
+	KindMkfsBtrfs = "fs.mkfs.btrfs"
+	// KindMountExt4 adds one managed /etc/fstab line for an ext4, XFS or
+	// Btrfs disk or partition (the helper reads which from the superblocks)
+	// and has systemd mount it (systemctl start -- <path>.mount). The name
+	// predates XFS and Btrfs and is kept on the wire.
+	KindMountExt4 = "fs.mount.ext4"
+	// KindUnmount stops a managed mount and removes its /etc/fstab line.
+	KindUnmount = "fs.unmount"
+	// KindLVMRAIDCreate creates PVs on blank whole disks, one tagged volume
+	// group and one RAID logical volume, and can attach one blank SSD as a
+	// cache volume (S3).
+	KindLVMRAIDCreate = "lvm.raid.create"
 )
+
+// MountKind reports whether kind changes mounts rather than writing a disk.
+func MountKind(kind string) bool { return kind == KindMountExt4 || kind == KindUnmount }
 
 // Refusal codes. The broker maps them to its own error codes.
 const (
@@ -56,6 +75,32 @@ type Partition struct {
 	Parts     []partplan.Slice `json:"parts"`
 }
 
+// Mount is the mount point of KindMountExt4 and KindUnmount.
+type Mount struct {
+	Path     string `json:"path"`
+	ReadOnly bool   `json:"read_only,omitempty"`
+}
+
+// LVM is the reviewed layout of KindLVMRAIDCreate.
+type LVM struct {
+	VG      string   `json:"vg"`
+	LV      string   `json:"lv"`
+	Profile string   `json:"profile"` // raid1, raid5, raid6, raid10
+	Disks   []Device `json:"disks"`
+	// Cache is an optional blank SSD attached as an LVM cache volume.
+	Cache     *Device `json:"cache,omitempty"`
+	Writeback bool    `json:"writeback,omitempty"`
+}
+
+// LVMFacts is what review computed for KindLVMRAIDCreate.
+type LVMFacts struct {
+	Extents     uint64   `json:"extents"`
+	UsableBytes uint64   `json:"usable_bytes"`
+	DiskPE      []uint64 `json:"disk_pe"`
+	CachePE     uint64   `json:"cache_pe,omitempty"`
+	LVUUID      string   `json:"lv_uuid,omitempty"`
+}
+
 // Request asks the helper to review or apply one action. Apply carries the
 // digest the review returned; the helper applies only when a fresh review
 // gives the same digest.
@@ -65,6 +110,8 @@ type Request struct {
 	Kind      string     `json:"kind"`
 	Device    Device     `json:"device"`
 	Partition *Partition `json:"partition,omitempty"`
+	Mount     *Mount     `json:"mount,omitempty"`
+	LVM       *LVM       `json:"lvm,omitempty"`
 	Digest    string     `json:"digest,omitempty"`
 }
 
@@ -73,6 +120,13 @@ type Facts struct {
 	Rdev       string `json:"rdev,omitempty"`
 	SectorSize uint64 `json:"sector_size,omitempty"`
 	DiskBytes  uint64 `json:"disk_bytes,omitempty"`
+	// Mount kinds: the filesystem UUID, the systemd unit and the fstab line.
+	FSType    string `json:"fs_type,omitempty"`
+	FSUUID    string `json:"fs_uuid,omitempty"`
+	MountUnit string `json:"mount_unit,omitempty"`
+	FstabLine string `json:"fstab_line,omitempty"`
+	// lvm.raid.create.
+	LVM *LVMFacts `json:"lvm,omitempty"`
 }
 
 // Result is the helper's answer.
@@ -100,3 +154,8 @@ const (
 	OutcomeFailed    = "failed"
 	OutcomeUncertain = "uncertain"
 )
+
+// MkfsTool is the format command of a format kind, or "" for any other kind.
+func MkfsTool(kind string) string {
+	return map[string]string{KindMkfsExt4: "mkfs.ext4", KindMkfsXFS: "mkfs.xfs", KindMkfsBtrfs: "mkfs.btrfs"}[kind]
+}

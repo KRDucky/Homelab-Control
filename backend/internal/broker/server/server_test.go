@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -753,5 +754,36 @@ func TestDeclaredRootTemplatesGetARestrictedHandle(t *testing.T) {
 	}
 	if got == nil || got == full || !errors.Is(refused, runner.ErrNotAllowed) {
 		t.Fatalf("handle %p (full %p), undeclared template: %v", got, full, refused)
+	}
+}
+
+// Every apply, successful or not, must drop the kept unit-file list, or the
+// Services page could offer Enable for a unit that was just enabled.
+func TestApplyInvalidatesUnitFiles(t *testing.T) {
+	f := start(t)
+	c := &ops.UnitFileCache{}
+	f.srv.Env.UnitFiles = c
+	gen := func() uint64 { return reflect.ValueOf(c).Elem().FieldByName("gen").Uint() }
+	// Replace handlers only; the real registry supplies names and classes.
+	for name, op := range f.srv.registry {
+		op.Handle = func(context.Context, *ops.Env, json.RawMessage) (any, error) { return struct{}{}, nil }
+		if name == "services.enablement.apply" {
+			op.Handle = func(context.Context, *ops.Env, json.RawMessage) (any, error) { return nil, errors.New("partial") }
+		}
+		if name == "services.unit.apply" {
+			op.Handle = func(context.Context, *ops.Env, json.RawMessage) (any, error) { panic("x") }
+		}
+		f.srv.registry[name] = op
+	}
+	for name, op := range f.srv.registry {
+		before := gen()
+		_, _ = call(t, f, name, op.Scope)
+		want := before
+		if strings.HasSuffix(name, ".apply") {
+			want++
+		}
+		if gen() != want {
+			t.Errorf("%s: generation %d -> %d, want %d", name, before, gen(), want)
+		}
 	}
 }

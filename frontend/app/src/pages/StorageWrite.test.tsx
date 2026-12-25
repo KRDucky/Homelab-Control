@@ -166,8 +166,66 @@ it('formats a partition with the -partN name and the disk identity', async () =>
     by_id: '/dev/disk/by-id/virtio-HCTESTA01-part1',
     identity_kind: 'serial',
     identity_value: 'HCTESTA01',
+    filesystem: 'ext4',
     confirm: ['format'],
   });
+});
+
+it('formats as XFS when chosen, through review and apply', async () => {
+  const calls: { url: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+      if (url.endsWith('/format/plan')) return json({ ...plan, step_up_required: false, filesystem: 'xfs' });
+      return json({
+        operation_id: 'op-2',
+        action: 'format',
+        outcome: 'succeeded',
+        message: 'mkfs.xfs exited 0.',
+      });
+    }),
+  );
+  const blank = disk; // no filesystem_type: a blank disk
+  render(
+    <Ext4Format
+      node={blank}
+      nodes={new Map([[disk.id, blank]])}
+      edges={[]}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText('Filesystem'), { target: { value: 'xfs' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review formatting as XFS' }));
+  const run = await screen.findByRole('button', { name: 'Format as XFS' });
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.click(run);
+  expect(await screen.findByText(/mkfs.xfs exited 0/)).toBeTruthy();
+  expect(calls.map((c) => [c.url.replace(/^.*\/api\/v1/, ''), c.body.filesystem])).toEqual([
+    ['/ext4/format/plan', 'xfs'],
+    ['/ext4/format/apply', 'xfs'],
+  ]);
+});
+
+it('offers only ext4 over an existing filesystem', () => {
+  const signed: StorageNode = { ...disk, filesystem_type: 'ext4' };
+  render(
+    <Ext4Format
+      node={signed}
+      nodes={new Map([[disk.id, signed]])}
+      edges={[]}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  const opts = Array.from((screen.getByLabelText('Filesystem') as HTMLSelectElement).options);
+  expect(opts.map((o) => [o.value, o.disabled])).toEqual([
+    ['ext4', false],
+    ['xfs', true],
+    ['btrfs', true],
+  ]);
+  expect(screen.getByText(/XFS and Btrfs do not overwrite an existing filesystem/)).toBeTruthy();
 });
 
 it('does not offer to format a mounted partition', () => {
@@ -365,9 +423,100 @@ it('treats a failed sudo password as nothing run', async () => {
   expect(screen.getByRole('button', { name: 'Review writing this partition table' })).toBeTruthy();
 });
 
-// Codex review of #237, finding 5: cancelling forgets the password and the
-// typed serial.
-it('forgets the password and serial when the review is cancelled', async () => {
+it('blocks a sibling form already on the page when a write to its disk is uncertain', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/partition/plan')) return json({ ...plan, step_up_required: false });
+      return Promise.reject(new TypeError('network down'));
+    }),
+  );
+  render(
+    <>
+      <PartitionWrite disk={disk} parts={parts} csrf="c" onUnauthorized={() => undefined} />
+      <Ext4Format
+        node={disk}
+        nodes={new Map([[disk.id, disk]])}
+        edges={[]}
+        csrf="c"
+        onUnauthorized={() => undefined}
+      />
+    </>,
+  );
+  expect(screen.getByRole('button', { name: 'Review formatting as ext4' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  fireEvent.change(await screen.findByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
+  expect(await screen.findAllByRole('button', { name: 'I have checked the disk' })).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: 'Review formatting as ext4' })).toBeNull();
+});
+
+it('drops an open review when the serial to type changes', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json(plan)),
+  );
+  const wwn = {
+    kind: 'by-id',
+    value: 'wwn-0x5000c500deadbe01',
+    source: 'probe',
+    scope: 'device' as const,
+    ambiguous: false,
+  };
+  const withSerial = (value: string): StorageNode => ({
+    ...disk,
+    identifiers: [{ kind: 'serial', value, source: 'sysfs', scope: 'device', ambiguous: false }, wwn],
+  });
+  const form = (d: StorageNode) => (
+    <PartitionWrite disk={d} parts={parts} csrf="c" onUnauthorized={() => undefined} />
+  );
+  const { rerender } = render(form(withSerial('HCTESTA01')));
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  rerender(form(withSerial('HCTESTB02')));
+  expect(screen.queryByText('Preview · nothing has been changed yet')).toBeNull();
+});
+
+it('offers no write for a disk whose serial is ambiguous', () => {
+  const d: StorageNode = {
+    ...disk,
+    identifiers: [
+      { kind: 'serial', value: 'HCTESTA01', source: 'sysfs', scope: 'device', ambiguous: true },
+      { kind: 'by-id', value: 'wwn-0x5000c500a1b2c3d4', source: 'probe', scope: 'device', ambiguous: false },
+    ],
+  };
+  render(<PartitionWrite disk={d} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  expect(screen.getByRole('status').textContent).toMatch(/does not report exactly one serial/);
+  expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
+});
+
+it('withholds the write when the disk has no serial of its own to type', () => {
+  const noSerial: StorageNode = {
+    ...disk,
+    persistent_id: 'wwn:naa.5000c500deadbe01',
+    identifiers: [
+      { kind: 'serial', value: 'CTRL01', source: 'nvme', scope: 'controller', ambiguous: false },
+      { kind: 'by-id', value: 'wwn-0x5000c500deadbe01', source: 'probe', scope: 'device', ambiguous: false },
+    ],
+  };
+  render(<PartitionWrite disk={noSerial} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  expect(screen.getByText(/does not report exactly one serial of its own/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
+  cleanup();
+  render(
+    <Ext4Format
+      node={noSerial}
+      nodes={new Map([[noSerial.id, noSerial]])}
+      edges={[]}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  expect(screen.getByText(/does not report exactly one serial of its own/)).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Review formatting as ext4' })).toBeNull();
+});
+
+it('forgets the typed serial and the sudo password on Cancel and on a new review', async () => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => json(plan)),
@@ -376,43 +525,13 @@ it('forgets the password and serial when the review is cancelled', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
   await screen.findByText('Preview · nothing has been changed yet');
   fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
-  fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'pw' } });
+  fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'secret' } });
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
   await screen.findByText('Preview · nothing has been changed yet');
   expect((screen.getByLabelText(/Type the serial/) as HTMLInputElement).value).toBe('');
   expect((screen.getByLabelText('Your sudo password') as HTMLInputElement).value).toBe('');
+  expect((screen.getByRole('button', { name: 'Write partition table' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  );
 });
-
-// Codex review of #237, finding 4: the typed confirmation needs a serial the
-// disk reports as its own; no fallback to the by-id name or WWN.
-for (const [name, identifiers] of [
-  [
-    'no serial',
-    [{ kind: 'wwn', value: 'naa.5000c500a1b2c3d4', source: 'sysfs', scope: 'device', ambiguous: false }],
-  ],
-  [
-    'an ambiguous serial',
-    [{ kind: 'serial', value: 'HCTESTA01', source: 'sysfs', scope: 'device', ambiguous: true }],
-  ],
-] as const) {
-  it(`offers no write for a disk with ${name}`, () => {
-    const d: StorageNode = {
-      ...disk,
-      persistent_id: 'wwn:naa.5000c500a1b2c3d4',
-      identifiers: [
-        ...identifiers,
-        {
-          kind: 'by-id',
-          value: 'wwn-0x5000c500a1b2c3d4',
-          source: 'probe',
-          scope: 'device',
-          ambiguous: false,
-        },
-      ],
-    };
-    render(<PartitionWrite disk={d} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
-    expect(screen.getByRole('status').textContent).toMatch(/no serial of its own/);
-    expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
-  });
-}
