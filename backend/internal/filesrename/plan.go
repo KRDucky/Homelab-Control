@@ -188,7 +188,11 @@ func (r *Result) refuse(reason string) { r.Out, r.Status, r.Reason = r.In, Refus
 // Plan accepts at most MaxSteps and returns nil, ErrBadStep for invalid rules
 // or versions before processing rows. Callers bound names and occupied counts.
 // Bound fuzzy work across the batch as each fuzzy step scans each viable name.
-// Exclude moving sources from occupied unless deliberately reserving them.
+//
+// Normally, occupied lists only names outside the supplied batch. Include
+// a batch name only to reserve it deliberately. With numbering, even an
+// unchanged source must then find a numbered alternative. Without numbering,
+// an unchanged source may keep its reserved name.
 //
 // In version 1, slash, backslash and NUL in otherwise valid rule text cause
 // row refusals only when emitted, including in intermediate names. An unsafe
@@ -198,8 +202,7 @@ func (r *Result) refuse(reason string) { r.Out, r.Status, r.Reason = r.In, Refus
 // Applied means the final name differs.
 // Results stay in input order. With numbering, occupied and earlier assigned
 // names win, even if a later source was untouched. No prior match is needed.
-// Without numbering an unchanged source may keep its occupied name. Numbering
-// explicitly treats occupied entries as copies, even for unchanged sources.
+// Without numbering, input order decides competing claims even with Sort.
 func Plan(names, occupied []string, steps []Step, o Options) ([]Result, error) {
 	if len(steps) > MaxSteps || (o.Version != 0 && o.Version != RuleVersion) {
 		return nil, ErrBadStep

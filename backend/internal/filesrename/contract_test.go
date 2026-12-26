@@ -6,12 +6,46 @@ package filesrename
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"homelab-control/backend/internal/filesinfo"
 )
+
+func TestIntermediateSlashRefused(t *testing.T) {
+	steps := []Step{{Op: "suffix", Text: "/"}, {Op: "remove", Position: 4, Count: 1}}
+	rows, err := Plan([]string{"note"}, nil, steps, Options{})
+	want := []Result{{In: "note", Out: "note", Status: Refused, Reason: ErrBadName.Error()}}
+	if err != nil || !slices.Equal(rows, want) {
+		t.Fatalf("got %+v, %v, want %+v", rows, err, want)
+	}
+}
+
+func TestSortKeepsInputCollisionPriority(t *testing.T) {
+	steps := []Step{{Op: "template", Template: "cover.jpg"}}
+	rows, err := Plan([]string{"z.jpg", "a.jpg"}, nil, steps, Options{Sort: true})
+	want := []Result{
+		{In: "z.jpg", Out: "cover.jpg", Status: Applied},
+		{In: "a.jpg", Out: "a.jpg", Status: Refused, Reason: "name collision"},
+	}
+	if err != nil || !slices.Equal(rows, want) {
+		t.Fatalf("got %+v, %v, want %+v", rows, err, want)
+	}
+}
+
+func TestSortNumbersEqualNamesStably(t *testing.T) {
+	names := []string{"log.txt", "log.txt"}
+	rows, err := Plan(names, []string{"log.txt"}, []Step{{Op: "number"}}, Options{Sort: true})
+	want := []Result{
+		{In: "log.txt", Out: "log (1).txt", Status: Applied},
+		{In: "log.txt", Out: "log (2).txt", Status: Applied},
+	}
+	if err != nil || !slices.Equal(rows, want) {
+		t.Fatalf("got %+v, %v, want %+v", rows, err, want)
+	}
+}
 
 func TestNumberStartSkipsReservations(t *testing.T) {
 	names := []string{"z", "a", "b"}
@@ -197,6 +231,36 @@ func BenchmarkPlanScale(b *testing.B) {
 					}
 				}
 			})
+		}
+	}
+}
+
+// Run with HC_RENAME_STRESS=1 go test -run '^$' -bench '^BenchmarkRepeatedFuzzy$' -benchtime=1x -benchmem
+func BenchmarkRepeatedFuzzy(b *testing.B) {
+	if os.Getenv("HC_RENAME_STRESS") != "1" {
+		b.Skip("set HC_RENAME_STRESS=1 for the repeated fuzzy benchmark")
+	}
+	// Tied regions keep every name at 255 bytes for all 32 scans.
+	names := make([]string, 1000)
+	prefix := strings.Repeat("a", 252)
+	for i := range names {
+		names[i] = fmt.Sprintf("%s%03d", prefix, i)
+	}
+	needle := strings.Repeat("a", 128)
+	steps := make([]Step, 32)
+	for i := range steps {
+		steps[i] = Step{Op: "find-replace", Mode: "fuzzy", Find: needle, Replace: "x", MaxDist: 2}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		rows, err := Plan(names, nil, steps, Options{})
+		if err != nil || len(rows) != len(names) {
+			b.Fatal(len(rows), err)
+		}
+		for i, r := range rows {
+			if r.Status != Unapplied || r.Out != names[i] {
+				b.Fatalf("unexpected fuzzy result at row %d: %+v", i, r)
+			}
 		}
 	}
 }
