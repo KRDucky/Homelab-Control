@@ -14,6 +14,12 @@ files that use them, the files they use and the linked tests. It is the evidence
 review that docs/project/08-TESTING-AND-ACCEPTANCE.md requires; a person or agent still has to read
 it and confirm findings against the source. It does not execute code or prove behaviour.
 
+For a two-parent test merge, pass the exact base parent as --base (HEAD^1 for GitHub
+base-first test refs). The other parent is reported as headCommit. This rule cannot infer
+branch intent: after merging main into a feature branch, --base HEAD^1 labels main as head.
+If a stale or moved ref resolves to neither parent, the label falls back to the first parent,
+as it does for merges with more than two parents. The diff always uses the supplied base.
+
 The index is of HEAD exactly: a modified working tree, or a HEAD other than --expect, is an error.
 Exit status: 0 complete or not applicable, 1 incomplete (a changed source file in a language
 Graphify parses has no node in the graph), 2 usage or index error.
@@ -202,7 +208,8 @@ def build_graph(src, out, commit):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--base", required=True, help="commit the change is compared with")
+    ap.add_argument("--base", required=True,
+                    help="diff base; use the exact base parent for test merges (HEAD^1 for GitHub base-first refs)")
     ap.add_argument("--out", required=True, type=Path)
     ap.add_argument("--expect", help="commit that must be checked out (the commit under test)")
     a = ap.parse_args(argv)
@@ -215,7 +222,7 @@ def main(argv=None):
             raise SystemExit("graphify_review: the working tree differs from HEAD; the index would not be of the tested commit")
         parents = git("rev-list", "--parents", "-n1", "HEAD").split()[1:]
         head = parents[0] if len(parents) > 1 else commit
-        # GitHub test merges put the base first. Otherwise retain the first-parent convention.
+        # Only an exact first-parent base on a two-parent merge changes the default label.
         if len(parents) == 2 and parents[0] == base:
             head = parents[1]
         tree = git("rev-parse", "HEAD^{tree}").strip()

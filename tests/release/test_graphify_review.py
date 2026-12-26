@@ -28,14 +28,15 @@ def load(path, name):
 review = load("scripts/graphify_review.py", "graphify_review")
 
 
+def git(*args):
+    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                           "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", *args],
+                          check=True, capture_output=True, text=True).stdout.strip()
+
+
 class Impact(unittest.TestCase):
     @mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, clear=True)
     def test_tracked_compat_source_reaches_diff_and_archive(self):
-        def git(*args):
-            subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
-                            "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", *args],
-                           check=True, capture_output=True)
-
         path = Path("compat/reader.go")
 
         def extract(src, out, commit):
@@ -51,34 +52,43 @@ class Impact(unittest.TestCase):
             path.write_text("package fixture\nfunc Read() {}\n", encoding="utf-8")
             git("add", "-f", str(path))
             git("commit", "-qm", "reader")
-            commit = review.git("rev-parse", "HEAD").strip()
-            tree = review.git("rev-parse", "HEAD^{tree}").strip()
-            base = review.git("rev-parse", "HEAD^").strip()
-            feature, other = "a" * 40, "b" * 40
-            real_git = review.git
+            with mock.patch.object(review, "build_graph", extract):
+                self.assertEqual(review.main(["--base", "HEAD^", "--out", "report"]), 0)
+            report = json.loads(Path("report/impact.json").read_text(encoding="utf-8"))
+            self.assertEqual([f["path"] for f in report["files"]], [str(path)])
 
-            # Simulate only the parent list. Resolve the abbreviated base and archive the actual fixture.
-            def fixture_git(*args):
-                if parents is not None and args[0] == "rev-list":
-                    return " ".join([commit, *parents])
-                return real_git(*args)
-
-            for parents, expected in [
-                (None, commit),
-                ([base, feature], feature),
-                ([feature, base], feature),
-                ([other, feature], other),
-                ([base, feature, other], base),
+    @mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}, clear=True)
+    def test_two_parent_merge_reports_head_relative_to_exact_base(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, contextlib.chdir(tmp):
+            git("init", "-q")
+            # Share one tree so only ancestry changes between cases.
+            Path("README").touch()
+            git("add", "-f", "README")
+            tree = git("write-tree")
+            root = git("commit-tree", tree, "-m", "root")
+            base = git("commit-tree", tree, "-p", root, "-m", "base")
+            feature = git("commit-tree", tree, "-p", root, "-m", "feature")
+            other = git("commit-tree", tree, "-p", root, "-m", "other")
+            merge = git("commit-tree", tree, "-p", base, "-p", feature, "-m", "test merge")
+            multi = git("commit-tree", tree, "-p", base, "-p", feature, "-p", other, "-m", "multi")
+            graph = ([], [], {"nodes": 0, "edges": 0, "files": 0}, "fixture")
+            for commit, ref, expected_base, expected_head in [
+                (merge, "HEAD^1", base, feature),
+                (merge, "HEAD^2", feature, base),
+                (merge, root, root, base),
+                (merge, other, other, base),
+                (multi, "HEAD^1", base, base),
+                (feature, "HEAD^", root, feature),
             ]:
-                with (self.subTest(parents=parents), mock.patch.object(review, "git", fixture_git),
-                      mock.patch.object(review, "build_graph", extract)):
-                    self.assertEqual(review.main(["--base", base[:12], "--expect", commit, "--out", "report"]), 0)
+                with self.subTest(commit=commit, ref=ref), mock.patch.object(review, "build_graph", return_value=graph):
+                    git("update-ref", "HEAD", commit)
+                    self.assertEqual(review.main(["--base", ref, "--expect", commit, "--out", "report"]), 0)
                     report = json.loads(Path("report/impact.json").read_text(encoding="utf-8"))
-                    self.assertEqual([f["path"] for f in report["files"]], [str(path)])
                     self.assertEqual((report["indexedCommit"], report["indexedTree"]), (commit, tree))
-                    self.assertEqual((report["headCommit"], report["baseCommit"]), (expected, base))
-                    self.assertIn(f"Head commit: `{expected}`; base: `{base}`",
-                                  Path("report/IMPACT.md").read_text(encoding="utf-8"))
+                    self.assertEqual((report["headCommit"], report["baseCommit"]), (expected_head, expected_base))
+                    markdown = Path("report/IMPACT.md").read_text(encoding="utf-8")
+                    self.assertIn(f"Indexed commit: `{commit}` (tree `{tree}`)", markdown)
+                    self.assertIn(f"Head commit: `{expected_head}`; base: `{expected_base}`", markdown)
 
     NODES = [
         {"id": "a_run", "label": "Run", "source_file": "backend/a/a.go"},
