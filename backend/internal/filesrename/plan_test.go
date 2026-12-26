@@ -210,3 +210,134 @@ func distance(a, b string) int {
 	}
 	return 1 + min(distance(a[1:], b), distance(a, b[1:]), distance(a[1:], b[1:]))
 }
+
+func TestCanceledEdits(t *testing.T) {
+	check(t, "a.txt", "a.txt", Unapplied, Step{Op: "prefix", Text: "x"}, Step{Op: "remove", Count: 1})
+}
+
+func TestNumberRestoresName(t *testing.T) {
+	got, err := Plan([]string{"a (1)"}, []string{"a"}, []Step{{Op: "find-replace", Find: " (1)"}, {Op: "number"}}, Options{})
+	if err != nil || len(got) != 1 || got[0] != (Result{In: "a (1)", Out: "a (1)", Status: Unapplied}) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestOversizeTemplate(t *testing.T) {
+	got, err := Plan([]string{strings.Repeat("a", 250)}, nil, []Step{{Op: "template", Template: strings.Repeat("{name:upper}", 100)}}, Options{})
+	if err != ErrBadStep || got != nil {
+		t.Fatalf("got %d rows, error %v", len(got), err)
+	}
+}
+
+func BenchmarkTemplateWork(b *testing.B) {
+	names := make([]string, 10)
+	for i := range names {
+		names[i] = strings.Repeat("a", 250)
+	}
+	for _, tc := range []struct {
+		label  string
+		fields int
+	}{{"overflow", 80}, {"oversize", 100}} {
+		steps := []Step{{Op: "template", Template: strings.Repeat("{name:upper}", tc.fields)}}
+		b.Run(tc.label, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				Plan(names, nil, steps, Options{})
+			}
+		})
+	}
+}
+
+func TestRulePreflight(t *testing.T) {
+	text := strings.Repeat("界", 85)
+	pattern := strings.Repeat("x", MaxTemplateBytes)
+	for _, step := range []Step{
+		{Op: "prefix", Text: text + "x"},
+		{Op: "find-replace", Find: "x", Replace: text + "x"},
+		{Op: "find-replace", Find: strings.Repeat("a", MaxFindBytes+1)},
+		{Op: "extension", Action: "set", Extension: text},
+		{Op: "number", Separator: text + "x"},
+		{Op: "number", Width: 256},
+		{Op: "template", Template: pattern + "x"},
+		{Op: "template", Template: strings.Repeat("a", 256) + "{bad}"},
+		{Op: "template", Template: "{i:0256}{n:0q}"},
+		{Op: "template", Template: "}"},
+		{Op: "suffix", Text: "\xff"},
+	} {
+		got, err := Plan([]string{"a"}, nil, []Step{{Op: "prefix", Text: "b"}, step}, Options{Sort: true})
+		if got != nil || err != ErrBadStep {
+			t.Fatalf("%s: got %+v, %v", step.Op, got, err)
+		}
+	}
+	for _, step := range []Step{
+		{Op: "prefix", Text: text},
+		{Op: "find-replace", Find: strings.Repeat("a", MaxFindBytes), Replace: text},
+		{Op: "extension", Action: "set", Extension: strings.Repeat("x", 254)},
+		{Op: "number", Width: 255, Separator: text},
+		{Op: "template", Template: pattern},
+	} {
+		if _, err := Plan(nil, nil, []Step{step}, Options{Version: RuleVersion}); err != nil {
+			t.Fatalf("%s: %v", step.Op, err)
+		}
+	}
+	steps := slices.Repeat([]Step{{Op: "template", Template: "{name}"}}, MaxSteps)
+	check(t, "é", "é", Unapplied, steps...)
+	if got, err := Plan(nil, nil, append(steps, steps[0]), Options{}); got != nil || err != ErrBadStep {
+		t.Fatal(got, err)
+	}
+	for _, v := range []int{-1, RuleVersion + 1} {
+		if got, err := Plan(nil, nil, nil, Options{Version: v}); got != nil || err != ErrBadStep {
+			t.Fatal(got, err)
+		}
+	}
+}
+
+func TestFinalStatusAndOrder(t *testing.T) {
+	strip := Step{Op: "find-replace", Find: "copy of "}
+	number := Step{Op: "number"}
+	for _, tc := range []struct {
+		names  []string
+		sorted bool
+		want   []string
+	}{
+		{[]string{"copy of report.txt", "report.txt"}, false, []string{"report.txt", "report (1).txt"}},
+		{[]string{"report.txt", "copy of report.txt"}, false, []string{"report.txt", "report (1).txt"}},
+		{[]string{"report.txt", "copy of report.txt"}, true, []string{"report (1).txt", "report.txt"}},
+		{[]string{"a", "a", "a (1)"}, false, []string{"a", "a (1)", "a (1) (1)"}},
+	} {
+		got, err := Plan(tc.names, nil, []Step{strip, number}, Options{Sort: tc.sorted, Version: 1})
+		if err != nil || len(got) != len(tc.want) {
+			t.Fatal(got, err)
+		}
+		for i, name := range tc.want {
+			status := Unapplied
+			if name != tc.names[i] {
+				status = Applied
+			}
+			if got[i] != (Result{In: tc.names[i], Out: name, Status: status}) {
+				t.Fatal(tc, got)
+			}
+		}
+	}
+}
+
+func TestUnicodeAndRollback(t *testing.T) {
+	check(t, "É界.TXT", "é界.txt", Applied, Step{Op: "template", Template: "{name:lower}"})
+	check(t, "é界", "é界", Unapplied, Step{Op: "prefix", Text: "λ"}, Step{Op: "remove", Count: 1})
+	check(t, "é", "é", Refused, Step{Op: "template", Template: "{i:0256}"})
+	full := strings.Repeat("界", 85)
+	check(t, full, full, Refused, Step{Op: "template", Template: "{name}{name:upper}"})
+	got, err := Plan([]string{full}, []string{full}, []Step{{Op: "number"}}, Options{})
+	if err != nil || len(got) != 1 || got[0] != (Result{In: full, Out: full, Status: Refused, Reason: "numbered name unavailable"}) {
+		t.Fatal(got, err)
+	}
+	got, err = Plan([]string{"a", "xa"}, []string{"xxa"}, []Step{{Op: "prefix", Text: "x"}}, Options{})
+	if err != nil || len(got) != 2 || got[0].Reason != "source retained" || got[1].Reason != "name collision" {
+		t.Fatal(got, err)
+	}
+	for _, r := range got {
+		if r.Out != r.In || r.Status != Refused {
+			t.Fatal(r)
+		}
+	}
+}

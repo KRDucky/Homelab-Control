@@ -32,6 +32,32 @@ const (
 	ErrBadName problem = "invalid filename"
 )
 
+// Version 1 bounds rule work before any batch allocation. Sizes are UTF-8 bytes.
+// A fuzzy needle may be longer than a valid filename by the edit distance.
+const (
+	RuleVersion      = 1
+	MaxSteps         = 32
+	MaxTextBytes     = 255
+	MaxTemplateBytes = 1024
+	MaxFindBytes     = 1024
+)
+
+// Step describes one operation. Prefix, suffix and insert use Text. Insert
+// and remove use a zero-based rune Position. Remove deletes Count runes.
+// Extension uses Action "set" (Extension without a dot) or "remove".
+// Find-replace uses Find and Replace. Mode defaults to "literal" (all
+// matches unless FirstOnly). "fuzzy" requires a unique best region within
+// MaxDist (0..2) and Threshold (0..1). Ties leave the name unchanged.
+//
+// Template fields are {name}, {stem}, {ext} (including its dot), {i}
+// (one-based input index) and {n} (one-based assignment rank, including
+// refused rows). Use {{ and }} for literal braces, :upper or :lower for
+// simple Unicode case conversion, and e.g. {n:03} for zero padding.
+// Number must be last. It adds Separator (default space) and a parenthesized
+// counter before the extension, starting at max(1, Start), padded to Width.
+//
+// Text, Replace and Separator allow MaxTextBytes, Extension 254 bytes,
+// Find MaxFindBytes and Template MaxTemplateBytes. Width is at most 255.
 type Step struct {
 	Op              Op
 	Find, Replace   string
@@ -49,7 +75,12 @@ type Step struct {
 	Template        string
 }
 
-type Options struct{ Sort bool }
+type Options struct {
+	// Sort assigns ranks and numbers in stable byte order of source names.
+	Sort bool
+	// Version zero selects version 1 for existing callers.
+	Version int
+}
 type Result struct {
 	In, Out string
 	Status  Status
@@ -64,6 +95,15 @@ func validName(s string) error {
 }
 
 func (s Step) valid() bool {
+	if len(s.Template) > MaxTemplateBytes || len(s.Find) > MaxFindBytes ||
+		len(s.Text) > MaxTextBytes || len(s.Replace) > MaxTextBytes || len(s.Extension) > 254 || len(s.Separator) > MaxTextBytes {
+		return false
+	}
+	for _, text := range [...]string{s.Template, s.Find, s.Text, s.Replace, s.Extension, s.Separator} {
+		if !utf8.ValidString(text) {
+			return false
+		}
+	}
 	switch s.Op {
 	case "prefix", "suffix", "insert":
 		return s.Text != ""
@@ -72,12 +112,12 @@ func (s Step) valid() bool {
 	case "extension":
 		return s.Action == "remove" || s.Action == "set" && s.Extension != "" && s.Extension[0] != '.'
 	case "number":
-		return s.Start >= 0 && s.Width >= 0
+		return s.Start >= 0 && s.Width >= 0 && s.Width <= 255
 	case "template":
-		_, err := render(s.Template, "", 0, 0)
-		return err != ErrBadStep
+		_, err := render(s.Template, "", 0, 0, true)
+		return err == nil
 	case "find-replace":
-		if s.Find == "" || !utf8.ValidString(s.Find) {
+		if s.Find == "" {
 			return false
 		}
 		return s.Mode == "" || s.Mode == "literal" || s.Mode == "fuzzy" && s.MaxDist >= 0 && s.MaxDist <= 2 && s.Threshold >= 0 && s.Threshold <= 1
@@ -111,9 +151,6 @@ func (s Step) apply(name string, i, n int) (string, error) {
 		if pos < 0 || pos > len(r) || count > len(r)-pos {
 			return "", problem("range outside name")
 		}
-		if len(text) > 255 {
-			return "", ErrBadName
-		}
 		return string(r[:pos]) + text + string(r[pos+count:]), nil
 	case "extension":
 		stem, ext := split(name)
@@ -122,9 +159,6 @@ func (s Step) apply(name string, i, n int) (string, error) {
 				return name, nil
 			}
 			return stem, nil
-		}
-		if len(s.Extension) > 254 {
-			return "", ErrBadName
 		}
 		return stem + "." + s.Extension, nil
 	case "find-replace":
@@ -143,19 +177,27 @@ func (s Step) apply(name string, i, n int) (string, error) {
 		}
 		return strings.Replace(name, s.Find, s.Replace, matches), nil
 	case "template":
-		return render(s.Template, name, i, n)
+		return render(s.Template, name, i, n, false)
 	}
 	return "", ErrBadStep
 }
 
 func (r *Result) refuse(reason string) { r.Out, r.Status, r.Reason = r.In, Refused, reason }
 
-// Plan validates the entire pipeline first. A refusal rolls back that source.
+// Plan accepts at most MaxSteps and returns nil, ErrBadStep for invalid rules
+// or versions before processing rows. Callers bound names and occupied counts.
+// A refusal rolls back that source. Applied means the final name differs.
+// Results stay in input order. With numbering, occupied and earlier assigned
+// names win, even if a later source was untouched. No prior match is needed.
 // Without numbering an unchanged source may keep its occupied name. Numbering
 // explicitly treats occupied entries as copies, even for unchanged sources.
 func Plan(names, occupied []string, steps []Step, o Options) ([]Result, error) {
+	if len(steps) > MaxSteps || (o.Version != 0 && o.Version != RuleVersion) {
+		return nil, ErrBadStep
+	}
 	var number *Step
-	for j, s := range steps {
+	for j := range steps {
+		s := &steps[j]
 		if !s.valid() {
 			return nil, ErrBadStep
 		}
@@ -163,7 +205,7 @@ func Plan(names, occupied []string, steps []Step, o Options) ([]Result, error) {
 			if j != len(steps)-1 {
 				return nil, ErrBadStep
 			}
-			number = &s
+			number = s
 			steps = steps[:j]
 		}
 	}
@@ -199,10 +241,7 @@ func Plan(names, occupied []string, steps []Step, o Options) ([]Result, error) {
 				r.refuse(ErrBadName.Error())
 				break
 			}
-			if out != r.Out {
-				r.Status = Applied
-				r.Out = out
-			}
+			r.Out = out
 		}
 		if r.Status == Refused || (number == nil && r.In == r.Out) {
 			used[name] = true
@@ -227,12 +266,15 @@ func Plan(names, occupied []string, steps []Step, o Options) ([]Result, error) {
 			if number == nil {
 				r.refuse("name collision")
 			} else if out, ok := number.available(r.Out, used, next); ok {
-				r.Out, r.Status = out, Applied
+				r.Out = out
 			} else {
 				r.refuse("numbered name unavailable")
 			}
 		}
 		if r.Status != Refused {
+			if r.Out != r.In {
+				r.Status = Applied
+			}
 			used[r.Out] = true
 			owners[r.Out] = i
 			continue
@@ -256,9 +298,6 @@ func (s Step) available(name string, used map[string]bool, next map[string]int) 
 	sep := s.Separator
 	if sep == "" {
 		sep = " "
-	}
-	if len(sep) > 255 || s.Width > 255 {
-		return "", false
 	}
 	stem, ext := split(name)
 	for n := max(1, s.Start, next[name]); n > 0; n++ {

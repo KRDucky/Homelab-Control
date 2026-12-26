@@ -25,10 +25,9 @@ func decimal(n, width int) string {
 
 // {i} is the original one-based index. {n} counts from one in assignment
 // order. Numeric fields accept a zero-padded width, for example {i:03}.
-func render(pattern, name string, i, n int) (string, error) {
+func render(pattern, name string, i, n int, validateOnly bool) (string, error) {
 	stem, ext := split(name)
 	var b strings.Builder
-	overflow := false
 	for len(pattern) > 0 {
 		var value string
 		switch {
@@ -65,7 +64,9 @@ func render(pattern, name string, i, n int) (string, error) {
 					}
 					hasMod = false
 				}
-				value = decimal(num, width)
+				if !validateOnly {
+					value = decimal(num, width)
+				}
 			default:
 				return "", ErrBadStep
 			}
@@ -86,19 +87,23 @@ func render(pattern, name string, i, n int) (string, error) {
 			}
 			value, pattern = pattern[:end], pattern[end:]
 		}
-		// Keep parsing after overflow so malformed fields still fail preflight.
-		if len(value) > 255-b.Len() {
-			overflow = true
-		} else {
-			b.WriteString(value)
+		// Preflight walks the entire syntax, even after an oversized literal.
+		// Rows use validated syntax and stop at the first impossible output.
+		if validateOnly {
+			continue
 		}
-	}
-	if overflow {
-		return "", ErrBadName
+		if len(value) > 255-b.Len() {
+			return "", ErrBadName
+		}
+		b.WriteString(value)
 	}
 	return b.String(), nil
 }
 
+// Preset returns fresh steps. Lowercase and uppercase transform the whole
+// name, spaces-to-underscores replaces ASCII spaces, strip-extension removes
+// the last extension, and numbered-copies adds a number on collision only.
+// Web-safe lowercases and replaces spaces with hyphens, without URL escaping.
 func Preset(name string) ([]Step, error) {
 	switch name {
 	case "lowercase":
