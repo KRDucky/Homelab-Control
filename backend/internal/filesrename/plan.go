@@ -53,8 +53,9 @@ const (
 // (one-based input index) and {n} (one-based assignment rank, including
 // refused rows). Use {{ and }} for literal braces, :upper or :lower for
 // simple Unicode case conversion, and e.g. {n:03} for zero padding.
-// Number must be last. It adds Separator (default space) and a parenthesized
-// counter before the extension, starting at max(1, Start), padded to Width.
+// Number must be last. Only on collision, it inserts Separator (default
+// space) and a parenthesized counter before the extension. The counter
+// starts at max(1, Start), padded to Width, and skips reserved names.
 //
 // Text, Replace and Separator allow MaxTextBytes, Extension 254 bytes,
 // Find MaxFindBytes and Template MaxTemplateBytes. Width is at most 255.
@@ -186,7 +187,15 @@ func (r *Result) refuse(reason string) { r.Out, r.Status, r.Reason = r.In, Refus
 
 // Plan accepts at most MaxSteps and returns nil, ErrBadStep for invalid rules
 // or versions before processing rows. Callers bound names and occupied counts.
-// A refusal rolls back that source. Applied means the final name differs.
+// Bound fuzzy work across the batch as each fuzzy step scans each viable name.
+// Exclude moving sources from occupied unless deliberately reserving them.
+//
+// In version 1, slash, backslash and NUL in otherwise valid rule text cause
+// row refusals only when emitted, including in intermediate names. An unsafe
+// separator matters only on collision and yields "numbered name unavailable".
+// A refused row keeps its source. If this reclaims an earlier target, Plan
+// refuses that assignment and its dependents without retrying numbering.
+// Applied means the final name differs.
 // Results stay in input order. With numbering, occupied and earlier assigned
 // names win, even if a later source was untouched. No prior match is needed.
 // Without numbering an unchanged source may keep its occupied name. Numbering
