@@ -61,31 +61,40 @@ class Impact(unittest.TestCase):
     def test_two_parent_merge_reports_head_relative_to_exact_base(self):
         with tempfile.TemporaryDirectory(dir=".") as tmp, contextlib.chdir(tmp):
             git("init", "-q")
-            # Share one tree so only ancestry changes between cases.
+
+            def tree_with(*paths):
+                git("read-tree", "--empty")
+                for path in paths:
+                    Path(path).touch()
+                git("add", "-f", "README", *paths)
+                return git("write-tree")
+
             Path("README").touch()
-            git("add", "-f", "README")
-            tree = git("write-tree")
-            root = git("commit-tree", tree, "-m", "root")
-            base = git("commit-tree", tree, "-p", root, "-m", "base")
-            feature = git("commit-tree", tree, "-p", root, "-m", "feature")
-            other = git("commit-tree", tree, "-p", root, "-m", "other")
-            merge = git("commit-tree", tree, "-p", base, "-p", feature, "-m", "test merge")
-            multi = git("commit-tree", tree, "-p", base, "-p", feature, "-p", other, "-m", "multi")
+            root = git("commit-tree", tree_with(), "-m", "root")
+            base = git("commit-tree", tree_with("base"), "-p", root, "-m", "base")
+            feature = git("commit-tree", tree_with("feature"), "-p", root, "-m", "feature")
+            other = git("commit-tree", tree_with("other"), "-p", root, "-m", "other")
+            merge = git("commit-tree", tree_with("base", "feature"), "-p", base, "-p", feature, "-m", "merge")
+            multi = git("commit-tree", tree_with("base", "feature", "other"),
+                        "-p", base, "-p", feature, "-p", other, "-m", "multi")
             graph = ([], [], {"nodes": 0, "edges": 0, "files": 0}, "fixture")
-            for commit, ref, expected_base, expected_head in [
-                (merge, "HEAD^1", base, feature),
-                (merge, "HEAD^2", feature, base),
-                (merge, root, root, base),
-                (merge, other, other, base),
-                (multi, "HEAD^1", base, base),
-                (feature, "HEAD^", root, feature),
+            for commit, ref, expected_base, expected_head, paths in [
+                (merge, "HEAD^1", base, feature, ["feature"]),
+                (merge, "HEAD^2", feature, base, ["base"]),
+                (merge, root, root, base, ["base", "feature"]),
+                (merge, other, other, base, ["base", "feature", "other"]),
+                (multi, "HEAD^1", base, base, ["feature", "other"]),
+                (feature, "HEAD^", root, feature, ["feature"]),
             ]:
                 with self.subTest(commit=commit, ref=ref), mock.patch.object(review, "build_graph", return_value=graph):
                     git("update-ref", "HEAD", commit)
+                    git("read-tree", "--reset", "-u", commit)
+                    tree = git("rev-parse", "HEAD^{tree}")
                     self.assertEqual(review.main(["--base", ref, "--expect", commit, "--out", "report"]), 0)
                     report = json.loads(Path("report/impact.json").read_text(encoding="utf-8"))
                     self.assertEqual((report["indexedCommit"], report["indexedTree"]), (commit, tree))
                     self.assertEqual((report["headCommit"], report["baseCommit"]), (expected_head, expected_base))
+                    self.assertEqual([f["path"] for f in report["files"]], paths)
                     markdown = Path("report/IMPACT.md").read_text(encoding="utf-8")
                     self.assertIn(f"Indexed commit: `{commit}` (tree `{tree}`)", markdown)
                     self.assertIn(f"Head commit: `{expected_head}`; base: `{expected_base}`", markdown)
