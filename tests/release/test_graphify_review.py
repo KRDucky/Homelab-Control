@@ -51,10 +51,34 @@ class Impact(unittest.TestCase):
             path.write_text("package fixture\nfunc Read() {}\n", encoding="utf-8")
             git("add", "-f", str(path))
             git("commit", "-qm", "reader")
-            with mock.patch.object(review, "build_graph", extract):
-                self.assertEqual(review.main(["--base", "HEAD^", "--out", "report"]), 0)
-            report = json.loads(Path("report/impact.json").read_text(encoding="utf-8"))
-            self.assertEqual([f["path"] for f in report["files"]], [str(path)])
+            commit = review.git("rev-parse", "HEAD").strip()
+            tree = review.git("rev-parse", "HEAD^{tree}").strip()
+            base = review.git("rev-parse", "HEAD^").strip()
+            feature, other = "a" * 40, "b" * 40
+            real_git = review.git
+
+            # Simulate only the parent list. Resolve the abbreviated base and archive the actual fixture.
+            def fixture_git(*args):
+                if parents is not None and args[0] == "rev-list":
+                    return " ".join([commit, *parents])
+                return real_git(*args)
+
+            for parents, expected in [
+                (None, commit),
+                ([base, feature], feature),
+                ([feature, base], feature),
+                ([other, feature], other),
+                ([base, feature, other], base),
+            ]:
+                with (self.subTest(parents=parents), mock.patch.object(review, "git", fixture_git),
+                      mock.patch.object(review, "build_graph", extract)):
+                    self.assertEqual(review.main(["--base", base[:12], "--expect", commit, "--out", "report"]), 0)
+                    report = json.loads(Path("report/impact.json").read_text(encoding="utf-8"))
+                    self.assertEqual([f["path"] for f in report["files"]], [str(path)])
+                    self.assertEqual((report["indexedCommit"], report["indexedTree"]), (commit, tree))
+                    self.assertEqual((report["headCommit"], report["baseCommit"]), (expected, base))
+                    self.assertIn(f"Head commit: `{expected}`; base: `{base}`",
+                                  Path("report/IMPACT.md").read_text(encoding="utf-8"))
 
     NODES = [
         {"id": "a_run", "label": "Run", "source_file": "backend/a/a.go"},

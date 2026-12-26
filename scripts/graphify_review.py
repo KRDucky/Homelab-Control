@@ -214,7 +214,10 @@ def main(argv=None):
         if git("status", "--porcelain", "--untracked-files=no").strip():
             raise SystemExit("graphify_review: the working tree differs from HEAD; the index would not be of the tested commit")
         parents = git("rev-list", "--parents", "-n1", "HEAD").split()[1:]
-        head = parents[0] if len(parents) > 1 else commit  # a pull request build tests head merged with base
+        head = parents[0] if len(parents) > 1 else commit
+        # GitHub test merges put the base first. Otherwise retain the first-parent convention.
+        if len(parents) == 2 and parents[0] == base:
+            head = parents[1]
         tree = git("rev-parse", "HEAD^{tree}").strip()
     except subprocess.CalledProcessError as e:
         print(f"graphify_review: git failed: {e.stderr.strip()}", file=sys.stderr)
