@@ -78,13 +78,14 @@ class Impact(unittest.TestCase):
             multi = git("commit-tree", tree_with("base", "feature", "other"),
                         "-p", base, "-p", feature, "-p", other, "-m", "multi")
             graph = ([], [], {"nodes": 0, "edges": 0, "files": 0}, "fixture")
-            for commit, ref, expected_base, expected_head, paths in [
-                (merge, "HEAD^1", base, feature, ["feature"]),
-                (merge, "HEAD^2", feature, base, ["base"]),
-                (merge, root, root, base, ["base", "feature"]),
-                (merge, other, other, base, ["base", "feature", "other"]),
-                (multi, "HEAD^1", base, base, ["feature", "other"]),
-                (feature, "HEAD^", root, feature, ["feature"]),
+            for commit, ref, expected_base, expected_head, changes in [
+                (merge, "HEAD^1", base, feature, [("A", "feature")]),
+                (merge, "HEAD^2", feature, base, [("A", "base")]),
+                (merge, root, root, base, [("A", "base"), ("A", "feature")]),
+                (merge, other, other, base, [("A", "base"), ("A", "feature"), ("D", "other")]),
+                (multi, "HEAD^1", base, base, [("A", "feature"), ("A", "other")]),
+                (multi, "HEAD^2", feature, base, [("A", "base"), ("A", "other")]),
+                (feature, "HEAD^", root, feature, [("A", "feature")]),
             ]:
                 with self.subTest(commit=commit, ref=ref), mock.patch.object(review, "build_graph", return_value=graph):
                     git("update-ref", "HEAD", commit)
@@ -94,7 +95,7 @@ class Impact(unittest.TestCase):
                     report = json.loads(Path("report/impact.json").read_text(encoding="utf-8"))
                     self.assertEqual((report["indexedCommit"], report["indexedTree"]), (commit, tree))
                     self.assertEqual((report["headCommit"], report["baseCommit"]), (expected_head, expected_base))
-                    self.assertEqual([f["path"] for f in report["files"]], paths)
+                    self.assertEqual([(f["status"], f["path"]) for f in report["files"]], changes)
                     markdown = Path("report/IMPACT.md").read_text(encoding="utf-8")
                     self.assertIn(f"Indexed commit: `{commit}` (tree `{tree}`)", markdown)
                     self.assertIn(f"Head commit: `{expected_head}`; base: `{expected_base}`", markdown)
