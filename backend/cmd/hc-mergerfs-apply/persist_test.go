@@ -173,7 +173,7 @@ func TestPersistRollbackKeepsAnotherWritersLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { writeSnapraid = backupAndWrite })
+	t.Cleanup(func() { writeSnapraid = safefile.Replace })
 	for _, interleave := range []bool{false, true} {
 		root := t.TempDir()
 		if err := os.MkdirAll(root+"/etc", 0o755); err != nil {
@@ -181,7 +181,7 @@ func TestPersistRollbackKeepsAnotherWritersLine(t *testing.T) {
 		}
 		fstab := root + "/etc/fstab"
 		other := "UUID=3f1c2a9e-4401-4b7a-8c3d-001122334455 /mnt/data ext4 defaults,nofail,x-homelab-control 0 2\n"
-		writeSnapraid = func(string, string, []byte) error {
+		writeSnapraid = func(string, string, []byte, []byte, int64) error {
 			if interleave {
 				b, _ := os.ReadFile(fstab)
 				if err := safefile.Replace(fstab, "", b, append(b, other...), 1<<20); err != nil {
@@ -254,5 +254,153 @@ func TestPersistUndoesAnUnflushedFstab(t *testing.T) {
 	}
 	if _, err := os.Stat(root + mergerfsapply.SnapraidPath); !os.IsNotExist(err) {
 		t.Errorf("snapraid.conf was written: %v", err)
+	}
+}
+
+func persistRequest() mergerfsapply.Request {
+	return mergerfsapply.Request{
+		Version: 1, Action: mergerfsapply.ActionPersist, Mountpoint: "/mnt/pool",
+		Branches: []string{"/mnt/a", "/mnt/b"}, Policy: "mfs",
+		Parity: []string{"/mnt/p/parity"}, Content: []string{"/var/snapraid/content", "/mnt/a/content"},
+	}
+}
+
+func TestPersistSnapraidSnapshot(t *testing.T) {
+	const managed = mergerfsapply.SnapraidManagedHeader + "\n# prior\n"
+	const original = "# administrator mounts\n"
+	const backup = "previous backup"
+	for _, tc := range []struct {
+		name          string
+		before, after []byte // nil means absent
+		conflict      bool
+	}{
+		{"create", nil, nil, false},
+		{"update", []byte(managed), []byte(managed), false},
+		{"empty", []byte{}, []byte{}, false},
+		{"foreign creation", nil, []byte("data photos /mnt/photos/\n"), true},
+		{"empty creation", nil, []byte{}, true},
+		{"empty removed", []byte{}, nil, true},
+		{"edited", []byte(managed), []byte(managed + "exclude *.tmp\n"), true},
+		{"removed", []byte(managed), nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			if err := os.Mkdir(root+"/etc", 0700); err != nil {
+				t.Fatal(err)
+			}
+			tab, snap, bak := root+mergerfsapply.FstabPath, root+mergerfsapply.SnapraidPath, root+mergerfsapply.SnapraidBak
+			put := func(path string, data []byte) {
+				t.Helper()
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(path string, want []byte, mode os.FileMode) {
+				t.Helper()
+				got, err := os.ReadFile(path)
+				if want == nil && os.IsNotExist(err) {
+					return
+				}
+				if err != nil || want == nil || string(got) != string(want) {
+					t.Fatalf("%s: got %q (%v), want %q", path, got, err, want)
+				}
+				if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != mode {
+					t.Fatalf("%s: %v %v, want %o", path, fi, err, mode)
+				}
+			}
+			put(tab, []byte(original))
+			put(bak, []byte(backup))
+			if tc.before != nil {
+				put(snap, tc.before)
+			}
+			if tc.conflict {
+				t.Cleanup(func() { replaceFstab = safefile.Replace })
+				replaceFstab = func(path, backup string, expected, data []byte, max int64) error {
+					if err := safefile.Replace(path, backup, expected, data, max); err != nil {
+						return err
+					}
+					if tc.after != nil {
+						put(snap, tc.after)
+					} else if err := os.Remove(snap); err != nil {
+						t.Fatal(err)
+					}
+					return nil
+				}
+				res, _ := execute(t.Context(), persistRequest(), root)
+				if res.OK || !strings.Contains(res.Summary, "snapraid.conf changed") {
+					t.Fatalf("%+v", res)
+				}
+				check(tab, []byte(original), 0600)
+				check(snap, tc.after, 0600)
+				check(bak, []byte(backup), 0600)
+				// An administrator restores a managed definition before a fresh save.
+				replaceFstab = safefile.Replace
+				put(snap, []byte(managed))
+				tc.before = []byte(managed)
+			}
+			res, _ := execute(t.Context(), persistRequest(), root)
+			if !res.OK {
+				t.Fatalf("%+v", res)
+			}
+			spec, err := mergerfsapply.Validate(persistRequest())
+			if err != nil {
+				t.Fatal(err)
+			}
+			conf, err := spec.SnapraidConf()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.before == nil {
+				check(snap, []byte(conf), 0644)
+				check(bak, []byte(backup), 0600)
+			} else {
+				check(snap, []byte(conf), 0600)
+				check(bak, tc.before, 0600)
+			}
+		})
+	}
+}
+
+func TestPersistSnapraidFlushFailure(t *testing.T) {
+	t.Cleanup(func() { writeSnapraid = safefile.Replace })
+	for _, edit := range []bool{false, true} {
+		root := t.TempDir()
+		tab := root + mergerfsapply.FstabPath
+		const original = "# prior\n"
+		if err := os.Mkdir(root+"/etc", 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tab, []byte(original), 0600); err != nil {
+			t.Fatal(err)
+		}
+		want := original
+		writeSnapraid = func(path, backup string, expected, data []byte, max int64) error {
+			if err := safefile.Replace(path, backup, expected, data, max); err != nil {
+				return err
+			}
+			if edit {
+				b, err := os.ReadFile(tab)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = string(b) + "# later\n"
+				if err := safefile.Replace(tab, "", b, []byte(want), max); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return safefile.ErrUnsynced
+		}
+		res, _ := execute(t.Context(), persistRequest(), root)
+		if res.OK || !strings.Contains(res.Summary, "snapraid.conf was replaced but could not be flushed") ||
+			strings.Contains(res.Summary, "new line may remain") != edit ||
+			strings.Contains(res.Summary, "fstab change was undone") == edit || len(res.Summary) > 200 || containsPath(res.Summary) {
+			t.Fatalf("%+v", res)
+		}
+		if b, err := os.ReadFile(tab); err != nil || string(b) != want {
+			t.Fatalf("fstab %q %v", b, err)
+		}
+		if b, err := os.ReadFile(root + mergerfsapply.SnapraidPath); err != nil || !strings.Contains(string(b), "data d1 /mnt/a") {
+			t.Fatalf("snapraid.conf %q %v", b, err)
+		}
 	}
 }

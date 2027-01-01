@@ -105,6 +105,17 @@ func execute(ctx context.Context, req mergerfsapply.Request, root string) (merge
 				return done(false, 0, "array definition was not written: the existing snapraid.conf was not written by Homelab Control, so it was not replaced", ""), nil
 			}
 			msg := "array definition was not written"
+			switch {
+			case errors.Is(err, errSnapraidUnsynced):
+				msg = errSnapraidUnsynced.Error()
+				if !errors.Is(err, errFstabMayRemain) && !errors.Is(err, errFstabUndoUnsynced) {
+					msg += ". The fstab change was undone"
+				}
+			case errors.Is(err, safefile.ErrUnsynced):
+				msg = "fstab could not be flushed to disk. SnapRAID was not updated"
+			case errors.Is(err, safefile.ErrChanged):
+				msg = "snapraid.conf changed during save and was not replaced"
+			}
 			for _, left := range []error{errFstabMayRemain, errFstabUndoUnsynced} {
 				if errors.Is(err, left) {
 					msg += "; " + left.Error()
@@ -437,7 +448,12 @@ func persist(root string, spec mergerfsapply.Spec) error {
 	}
 	err = werr // the new table is in place but not flushed: undo it too
 	if err == nil {
-		err = writeSnapraid(snap, under(root, mergerfsapply.SnapraidBak), []byte(conf))
+		// Compare the exact bytes approved above. Nil means absent, unlike
+		// an existing empty file. A failed directory flush follows the rename.
+		err = writeSnapraid(snap, under(root, mergerfsapply.SnapraidBak), existing, []byte(conf), maxFileBytes)
+		if errors.Is(err, safefile.ErrUnsynced) {
+			err = fmt.Errorf("%w: %w", errSnapraidUnsynced, err)
+		}
 	}
 	if err != nil {
 		// Undo the fstab change only while the table still holds it, under
@@ -462,6 +478,7 @@ func persist(root string, spec mergerfsapply.Spec) error {
 // What a failed save may leave behind. The text is shown to the person, so it
 // has no path: done drops a summary with one.
 var (
+	errSnapraidUnsynced  = errors.New("snapraid.conf was replaced but could not be flushed to disk")
 	errFstabMayRemain    = errors.New("fstab could not be restored, so its new line may remain and mount at boot")
 	errFstabUndoUnsynced = errors.New("fstab was restored, but that could not be flushed to disk, so its new line may be back after a power loss")
 )
@@ -470,7 +487,7 @@ var (
 var replaceFstab = safefile.Replace
 
 // writeSnapraid writes snapraid.conf. A test seam.
-var writeSnapraid = backupAndWrite
+var writeSnapraid = safefile.Replace
 
 // errUnmanagedSnapraid: an existing snapraid.conf was not written by this
 // helper, so the array definition is not saved over it.
@@ -485,27 +502,6 @@ func readNoFollow(path string) ([]byte, error) {
 		return nil, errors.New("file too large")
 	}
 	return b, err
-}
-
-func backupAndWrite(path, backup string, data []byte) error {
-	if len(data) > maxFileBytes {
-		return errors.New("file too large")
-	}
-	if err := os.MkdirAll(dirOf(path), 0o755); err != nil {
-		return err
-	}
-	if existing, err := readNoFollow(path); err == nil {
-		if err := writeNoFollow(backup, existing); err != nil {
-			return err
-		}
-	} else if !os.IsNotExist(err) {
-		return err
-	}
-	return writeNoFollow(path, data)
-}
-
-func writeNoFollow(path string, data []byte) error {
-	return safefile.Write(path, data, 0o644)
 }
 
 func dirOf(path string) string {

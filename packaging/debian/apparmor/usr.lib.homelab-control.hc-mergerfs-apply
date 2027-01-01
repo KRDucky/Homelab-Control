@@ -4,7 +4,8 @@
 # AppArmor profile for the MergerFS apply helper.
 # The read-only hc-storage-probe profile denies mount and capability, so it
 # cannot be reused. This profile is enforce mode. The Debian package installs
-# it and does not load it; apparmor.service loads it at boot. The unit sets
+# it and attempts a reload when AppArmor is enabled and the parser is
+# available. Reload failure does not fail installation. The unit sets
 # AppArmorProfile=hc-mergerfs-apply, so a host with AppArmor active and this
 # profile unloaded cannot start the helper.
 #
@@ -14,6 +15,8 @@
 # matches AF_UNIX.
 
 #include <tunables/global>
+
+@{HC_SAVE_TMP} = /etc/.{fstab,snapraid.conf}{,.hc-mergerfs-bak}.hc-
 
 profile hc-mergerfs-apply /usr/lib/homelab-control/hc-mergerfs-apply flags=(enforce) {
   #include <abstractions/base>
@@ -46,6 +49,24 @@ profile hc-mergerfs-apply /usr/lib/homelab-control/hc-mergerfs-apply flags=(enfo
 
   /dev/fuse rw,
   /etc/fuse.conf r,
+
+  # safefile.Replace and Remove open the parent for flock and fsync.
+  # Debian 13 mediates LOCK_EX as a write on the directory itself.
+  # This exact path also applies to ix children. It grants no child paths.
+  /etc/ rwk,
+
+  # Go CreateTemp appends a decimal uint32. Limit the hidden siblings to
+  # 1-10 digits so suffixes such as .hc-1.old stay outside the grant.
+  @{HC_SAVE_TMP}[0-9] rw,
+  @{HC_SAVE_TMP}[1-9][0-9] rw,
+  @{HC_SAVE_TMP}[1-9][0-9][0-9] rw,
+  @{HC_SAVE_TMP}[1-9][0-9][0-9][0-9] rw,
+  @{HC_SAVE_TMP}[1-9][0-9][0-9][0-9][0-9] rw,
+  @{HC_SAVE_TMP}[1-9][0-9][0-9][0-9][0-9][0-9] rw,
+  @{HC_SAVE_TMP}[1-9][0-9][0-9][0-9][0-9][0-9][0-9] rw,
+  @{HC_SAVE_TMP}[1-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9] rw,
+  @{HC_SAVE_TMP}[1-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9] rw,
+  @{HC_SAVE_TMP}[1-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9] rw,
 
   /etc/fstab rwl,
   /etc/fstab.hc-tmp rwl,
