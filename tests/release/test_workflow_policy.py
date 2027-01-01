@@ -10,7 +10,9 @@ CI); outside CI the tests are skipped when it is missing.
 """
 import os
 import re
+import subprocess
 import unittest
+from pathlib import Path
 
 try:
     import yaml
@@ -175,6 +177,129 @@ class ReleaseWorkflowPolicy(unittest.TestCase):
         for text in (self.ctext, self.btext):
             self.assertIn("RUST_VERSION", text, "CI and release builds install the pinned Rust toolchain")
             self.assertNotRegex(text, r"curl[^\n]*\|\s*(ba)?sh", "no curl|sh installers")
+
+    def test_primary_server(self):
+        smoke = subprocess.check_output(["make", "-n", "systemd-smoke"], cwd=ROOT, text=True,
+                                        env={k: v for k, v in os.environ.items() if k != "REL"})
+        self.assertIn('systemd-container.sh "stonking"', smoke)
+        jobs = self.ci["jobs"]
+        for job, command in (("systemd-ubuntu-2610", "m2-service-ops.sh"),
+                             ("upgrade-ubuntu", "--upgrade /tmp/old.deb"),
+                             ("browser-e2e", "tests/e2e/run-m1-e2e.sh")):
+            body = "\n".join(s.get("run", "") for s in jobs[job]["steps"])
+            self.assertIn("systemd-container.sh stonking", body)
+            self.assertIn(command, body)
+            self.assertEqual(jobs[job]["runs-on"], "ubuntu-26.04")
+        self.assertIn("Ubuntu 26.10 server container, Ubuntu 26.04 host browser", self.ctext)
+        driver = (Path(ROOT) / "dev/vm/run-m1-validation.sh").read_text()
+        for check in ("ubuntu:$rel:$cn", "test -e /etc/hc-disposable", "systemd-detect-virt --vm",
+                      '"$vm" verify-disk'):
+            self.assertLess(driver.index(check), driver.index("sudo rm -rf /opt/hc"))
+        self.assertIn("hc-test-u2610 26.10", (Path(ROOT) / "dev/vm/README.md").read_text())
+
+    def test_boot_guard(self):
+        script = (Path(ROOT) / "tests/e2e/run-m1-e2e.sh").read_text()
+        self.assertIn("ubuntu:26.10:stonking", script)
+        for path in ("tests/e2e/run-m1-e2e.sh", "dev/disposable/systemd-container.sh"):
+            script = (Path(ROOT) / path).read_text()
+            self.assertIn("--cgroupns=private", script)
+            self.assertNotIn("/sys/fs/cgroup:", script)
+            guard = script.split("done\n", 1)[1].split("docker cp", 1)[0]
+            self.assertIn("docker logs", guard)
+            self.assertIn("exit 1", guard)
+
+    def test_verify_isolation(self):
+        verify = self.build["jobs"]["verify"]
+        self.assertNotIn("container", verify)
+        script, = [s["run"] for s in verify["steps"] if "run" in s]
+        self.assertNotRegex(script, r"(?i)token|secrets\.|--privileged|docker\.sock|--env-file")
+        dockerfile = (Path(ROOT) / "dev/disposable/images/release-verify.Dockerfile").read_text()
+        self.assertIn('docker build -q --build-arg "uid=$(id -u)" - < dev/disposable/images/release-verify.Dockerfile', script)
+        self.assertEqual(script.count("env -i "), 2)
+        self.assertNotRegex(dockerfile, r"(?im)^(ARG (?!uid$)|COPY |ADD )|--trusted-host|allow-unauthenticated")
+        self.assertRegex(dockerfile, r"snapshot.debian.org/archive/debian/[0-9]{8}T[0-9]{6}Z/")
+        self.assertIn("--require-hashes --no-deps --only-binary=:all:", dockerfile)
+        wheels = re.findall(r"([\w.-]+==[0-9.]+) --hash=sha256:[0-9a-f]{64}'", dockerfile)
+        self.assertEqual(len(set(wheels)), 12)
+        self.assertEqual(dockerfile.count("=="), len(wheels))
+        self.assertIn("pip freeze --all", script)
+        self.assertIn("verification image=$image", script)
+        self.assertIn("sha256sum --strict -c SHA256SUMS", script)
+        self.assertIn("sha256sum -c --strict SHA256SUMS", self.text)
+        self.assertIn('--user "$(id -u):$(id -g)"', script)
+        for flag in ("--network=none", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+                     "snapshot.debian.org", "signed-by=", "USER verifier", "spdx-tools==0.8.3",
+                     "pip check", "diff -u", "release-tool.py assemble", "verify --dir",
+                     "negative-tests.sh", "version-order-test.sh", "release-tool.py notes"):
+            self.assertIn(flag, script + dockerfile)
+        inner = script.split("<<'VERIFY'\n")[1].split("\nVERIFY")[0]
+        self.assertLess(inner.index('test "$(id -u)" -ne 0'), inner.index("diff -u"))
+        subprocess.run(["bash", "-n"], input=inner, text=True, check=True)
+
+    def test_debian_build_execution(self):
+        helper = (Path(ROOT) / "dev/disposable/build-trixie.sh").read_text()
+        dockerfile = (Path(ROOT) / "dev/disposable/images/release-verify.Dockerfile").read_text()
+        image = dockerfile.split("FROM docker.io/library/")[1].splitlines()[0]
+        self.assertRegex(image, r"^debian:trixie@sha256:[0-9a-f]{64}$")
+        self.assertIn("FROM docker.io/library/" + image + "\n", helper)
+        for flag in ("USER builder", "GITHUB_ACTIONS=true", "GOTOOLCHAIN=local",
+                     "--cap-drop=ALL", "bash -euo pipefail", "debian:13:trixie"):
+            self.assertIn(flag, helper)
+        self.assertNotRegex(helper, r"--privileged|docker\.sock")
+        self.assertEqual(self.build["jobs"]["build"]["strategy"]["matrix"]["run"], ["a", "b"])
+        self.assertEqual(self.build["jobs"]["verify"]["defaults"]["run"]["shell"], "bash")
+        for doc, job, commands in (
+            (self.ci, "check", ["make " + t for t in (
+                "lint", "build", "test-go", "test-rust", "test-retention-xcheck", "fuzz",
+                "test-frontend", "test-release", "security", "repro-check", "deb")]),
+            (self.rel, "gate", ["make check"]),
+            (self.build, "build", ['scripts/release-bundle.sh "$VERSION" dist/release']),
+        ):
+            step, = [s for s in doc["jobs"][job]["steps"] if "build-trixie.sh" in s.get("run", "")]
+            self.assertEqual(step["shell"], "bash")
+            body = step["run"].split("""dev/disposable/build-trixie.sh "$RUST_VERSION" <<'BUILD'\n""")[1]
+            script, end = body.split("\nBUILD\n")
+            self.assertFalse(end.strip())
+            self.assertIn("check-toolchain packaging/release/toolchain.env", script)
+            for command in commands:
+                self.assertIn(command, script.splitlines())
+            subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+
+    def test_active_targets(self):
+        for text in (self.ctext, self.text, self.btext):
+            self.assertNotRegex(text, r"(?i)bookworm|oldstable|noble|\b24\.?04\b|debian[:/-](12|stable|latest)\b")
+        jobs = self.ci["jobs"]
+        rows = jobs["install-matrix"]["strategy"]["matrix"]["include"]
+        self.assertCountEqual([r["os"] for r in rows], [
+            "debian:13:trixie", "ubuntu:22.04:jammy", "ubuntu:26.04:resolute", "ubuntu:26.10:stonking"])
+        for row in rows:
+            distro, version, codename = row["os"].split(":")
+            tag = codename if distro == "debian" else version
+            self.assertRegex(row["image"], "^" + re.escape(distro + ":" + tag) + r"@sha256:[a-f0-9]{64}$")
+        for job in ("systemd-ubuntu-2604", "systemd-ubuntu-2610", "upgrade-ubuntu", "browser-e2e"):
+            self.assertIn(job, jobs)
+        dev = Path(ROOT) / "dev"
+        stages = (dev / "traefik-core.Dockerfile").read_text()
+        for tag in ("golang:1.26.11", "node:22.23.3"):
+            self.assertRegex(stages, r"FROM docker.io/library/" + re.escape(tag) + r"-trixie@sha256:[a-f0-9]{64} AS ")
+        for path in (dev / "disposable/images").glob("*.Dockerfile"):
+            if path.name.startswith(("ubuntu-", "debian-")):
+                self.assertIn(path.read_text().split("FROM ")[1].splitlines()[0], [r["image"] for r in rows])
+        for path in [*dev.rglob("*.Dockerfile"), *dev.rglob("*.sh"), Path(ROOT) / "Makefile",
+                     Path(ROOT) / "tests/e2e/run-m1-e2e.sh"]:
+            self.assertNotRegex(path.name + path.read_text(), r"(?i)bookworm|oldstable|noble|ubuntu[-:]24\.?04|debian[-:]12\b")
+
+    def test_release_selectors(self):
+        vm = os.path.join(ROOT, "dev/vm/hc-vm.sh")
+        for version, expected in (("22.04", "jammy"), ("26.04", "resolute"), ("26.10", "stonking")):
+            self.assertEqual(subprocess.check_output([vm, "codename", version], text=True).strip(), expected)
+        for target in ("24.04", "noble", "bookworm", "oldstable", "12", "ubuntu-2404", "resolute jammy"):
+            for cmd in ([vm, "codename", target], ["make", "-n", "systemd-smoke", "REL=" + target]):
+                r = subprocess.run(cmd, cwd=ROOT, text=True, capture_output=True)
+                self.assertNotEqual(r.returncode, 0, cmd)
+                self.assertIn("unsupported", r.stderr)
+        self.assertIn("systemd-container.sh \"resolute\"", subprocess.check_output(
+            ["make", "-n", "systemd-smoke", "REL=resolute"], cwd=ROOT, text=True, env={"PATH": os.environ["PATH"]}))
 
     def test_build_uses_exact_toolchain(self):
         for j, st in steps(self.build):

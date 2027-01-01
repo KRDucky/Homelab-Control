@@ -101,6 +101,15 @@ Drafts never create tags, so a deleted draft leaves nothing behind.
 ## 6. What this does not provide
 - No cryptographic signature or attestation of any file (ADR 0009: Phase 2 optional, Phase 3 deferred).
   `SHA256SUMS` detects corruption, not tampering by someone who controls the release.
-- Reproducibility is demonstrated on GitHub `ubuntu-24.04` runners and fresh `archlinux:latest`
-  containers with the pinned toolchain only (`RELEASE-PIPELINE.md` §2).
+- Require fresh byte-for-byte comparison on two independent Debian 13 builds, including the
+  archive versus Git check. Verification builds a separate tool image from a signed Debian
+  snapshot and hash-locked wheels without checkout context. Review each PyPI release JSON record
+  against the matching wheel filename and digest (CPython 3.13, Linux amd64). Preserve
+  the verification image ID and pip freeze output in the job log.
+  A network-disabled non-root process checks both manifests and assembles and tests the candidate.
+  Require separate installed Ubuntu 26.10 Server VM evidence per task for deployment readiness.
+  The dev/vm harness supports Ubuntu only. Require a separate verified disposable
+  Debian 13 guest for installed-package testing. Record its image and package hashes,
+  source revision, guest version and results separately from Ubuntu compatibility checks. Ubuntu 26.04 hosts coordinate the jobs. Earlier runner results
+  (`RELEASE-PIPELINE.md` §2) do not establish reproducibility on Debian 13.
 - No package repositories, no stable releases (both wait for the Phase 3 decision).

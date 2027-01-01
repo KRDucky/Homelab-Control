@@ -46,8 +46,8 @@ tar -xzf homelab-control-{{VERSION}}-source.tar.gz && cd homelab-control-{{VERSI
 make build VERSION={{VERSION}} SOURCE_DATE_EPOCH={{SDE}}
 sha256sum build/hc-api build/hlctl build/hc-broker build/hc-audit-retention build/hc-storage-probe build/hc-mergerfs-apply build/hc-apt-apply build/hc-net-probe build/hc-docker-probe build/hc-storage-replace build/hc-storage-apply build/hc-docker-compose build/hc-files-perms   # must match the binaries in the linux-amd64 tarball
 ```
-Byte-for-byte reproduction has been demonstrated on GitHub's `ubuntu-24.04` runners with exactly this
-toolchain. It has not been demonstrated with other toolchain versions or on other systems.
+Check the release run for the comparison of both independent Debian 13 builds with the exact
+toolchain above. Reproduction on other systems or toolchain versions is unverified.
 
 ## Checksums
 | File | SHA-256 |

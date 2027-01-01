@@ -127,10 +127,18 @@ rpm: build
 	packaging/fedora/build-rpm.sh $(VERSION)
 
 # Real-systemd package test in a disposable Ubuntu container (root + docker + debootstrap).
-# REL=resolute (26.04) | noble (24.04, default) | jammy (22.04)
-REL ?= noble
+# REL=stonking (26.10, default) | resolute (26.04) | jammy (22.04)
+REL ?= stonking
+ifneq ($(filter systemd-smoke,$(MAKECMDGOALS)),)
+ifneq ($(filter resolute jammy stonking,$(REL)),$(REL))
+$(error unsupported Ubuntu release)
+endif
+ifneq ($(words $(REL)),1)
+$(error unsupported Ubuntu release list)
+endif
+endif
 systemd-smoke: deb
-	dev/disposable/systemd-container.sh $(REL) $$(ls -t build/*.deb | head -1) \
+	dev/disposable/systemd-container.sh "$(REL)" $$(ls -t build/*.deb | head -1) \
 	  HC_SMOKE_EXTRA_UNITS=homelab-control-broker.socket HC_SMOKE_EXTRA_CHECKS=/opt/hc/tests/m1-checks.sh \
 	  HC_SMOKE_SCOPES=system.read,services.read,hardware.read
 

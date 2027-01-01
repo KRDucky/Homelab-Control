@@ -13,6 +13,10 @@
 # Usage: dev/disposable/boot-repro.sh <image> <package>
 set -euo pipefail
 image=${1:?image}; pkg=${2:?package}
+case "$image" in
+  debian-13|ubuntu-2604|ubuntu-2604-netplan|ubuntu-2204|fedora-44) ;;
+  *) echo "unsupported image $image" >&2; exit 2 ;;
+esac
 root=$(cd "$(dirname "$0")/../.." && pwd)
 df=$root/dev/disposable/images/$image.Dockerfile
 [ -f "$df" ] || { echo "no such image $image"; exit 2; }

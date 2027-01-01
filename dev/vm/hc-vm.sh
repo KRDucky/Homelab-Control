@@ -21,8 +21,8 @@
 #
 # Usage:
 #   dev/vm/hc-vm.sh preflight
-#   dev/vm/hc-vm.sh fetch-image <release>          # 26.10 | 26.04 | 24.04
-#   dev/vm/hc-vm.sh create <name> <release>        # e.g. hc-test-u2604 26.04
+#   dev/vm/hc-vm.sh fetch-image <release>          # 26.10 | 26.04 | 22.04
+#   dev/vm/hc-vm.sh create <name> <release>        # e.g. hc-test-u2610 26.10
 #   dev/vm/hc-vm.sh wait <name>                    # wait for DHCP + SSH + cloud-init
 #   dev/vm/hc-vm.sh ip <name>
 #   dev/vm/hc-vm.sh ssh <name> [command...]
@@ -41,8 +41,6 @@ MARK="created-by=homelab-control/dev/vm/hc-vm.sh"
 UBUNTU_CLOUD_KEY=D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81
 root=$(cd "$(dirname "$0")/../.." && pwd)
 state=${HC_VM_STATE:-$root/.dev/vm}          # .dev/ is git-ignored
-mkdir -p "$state/images" "$state/seeds"
-chmod 700 "$state"
 
 v() { virsh --connect "$CONN" "$@"; }
 die() { echo "hc-vm: $*" >&2; exit 1; }
@@ -50,16 +48,16 @@ need_name() { [[ "${1:-}" =~ ^hc-test-[a-z0-9][a-z0-9-]{0,40}$ ]] || die "VM nam
 
 codename() {
   case "$1" in
-    26.10) echo stonking ;;   # interim release (owner 2026-12-18)
+    26.10) echo stonking ;;   # primary Ubuntu Server target
     26.04) echo resolute ;;
-    24.04) echo noble ;;
-    *) die "unsupported release '$1' (26.10, 26.04 or 24.04)" ;;
+    22.04) echo jammy ;;
+    *) die "unsupported release '$1' (26.10, 26.04 or 22.04)" ;;
   esac
 }
 
 preflight() {
   local miss=()
-  for c in virsh virt-install qemu-img gpg sha256sum curl ssh ssh-keygen scp; do command -v "$c" >/dev/null || miss+=("$c"); done
+  for c in python3 virsh virt-install qemu-img gpg sha256sum curl ssh ssh-keygen scp; do command -v "$c" >/dev/null || miss+=("$c"); done
   command -v cloud-localds >/dev/null || command -v xorriso >/dev/null || command -v mkisofs >/dev/null \
     || command -v genisoimage >/dev/null || miss+=("cloud-localds|xorriso|mkisofs")
   ((${#miss[@]} == 0)) || die "missing host tools: ${miss[*]}"
@@ -91,17 +89,20 @@ fetch_image() {
   # --status-fd: require a VALIDSIG from exactly the pinned fingerprint, not just "a good signature".
   GNUPGHOME="$g" gpg --batch --status-fd 1 --verify "$dir/SHA256SUMS.gpg" "$dir/SHA256SUMS" 2>/dev/null \
     | grep -q "^\[GNUPG:\] VALIDSIG $UBUNTU_CLOUD_KEY " || die "SHA256SUMS signature is not a valid signature by $UBUNTU_CLOUD_KEY"
-  img=$(awk '{print $2}' "$dir/SHA256SUMS" | tr -d '*' | grep -E "^ubuntu-$rel-server-cloudimg-amd64\.img$" | head -1)
-  [ -n "$img" ] || die "no amd64 server cloud image for $rel listed in SHA256SUMS"
-  if [ ! -f "$dir/$img" ] || ! (cd "$dir" && grep -E " \*?$img\$" SHA256SUMS | sha256sum -c --status); then
+  local digest
+  img="ubuntu-$rel-server-cloudimg-amd64.img"
+  digest=$(awk -v file="$img" '$2==file || $2=="*"file {n++; hash=$1} END {if(n!=1) exit 1; print hash}' "$dir/SHA256SUMS")
+  [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || die "bad Server checksum"
+  [[ ! -L "$dir/$img" && ! -L "$dir/$img.part" ]] || die "unexpected image link"
+  if [ ! -f "$dir/$img" ] || [[ $(sha256sum <"$dir/$img") != "$digest  -" ]]; then
     curl -fL --proto '=https' -o "$dir/$img.part" "$base/$img"
     mv "$dir/$img.part" "$dir/$img"
   fi
-  (cd "$dir" && grep -E " \*?$img\$" SHA256SUMS | sha256sum -c) || die "checksum mismatch for $img"
+  [[ $(sha256sum <"$dir/$img") == "$digest  -" ]] || die "checksum mismatch for $img"
   {
     echo "release=$rel codename=$cn"
     echo "url=$base/$img"
-    echo "sha256=$(grep -E " \*?$img\$" "$dir/SHA256SUMS" | awk '{print $1}')"
+    echo "sha256=$digest"
     echo "signing_key=$UBUNTU_CLOUD_KEY"
     echo "serial=$(curl -fsSL --proto '=https' "$base/" | grep -oE 'release-[0-9]{8}(\.[0-9]+)?' | sort -u | tail -1 || true)"
     echo "verified_at=$(date -u +%FT%TZ)"
@@ -138,31 +139,68 @@ EOF
   else "$(command -v mkisofs || command -v genisoimage)" -quiet -o "$out" -V cidata -J -r "$d/user-data" "$d/meta-data"; fi
 }
 
+verify_disk() {
+  local code
+  need_name "$2"
+  [[ "$POOL" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.-]*$ ]] || die "unexpected directory pool name"
+  code=$(codename "$3")
+  python3 -I "$root/dev/vm/verify_disk.py" "$1" "$2" "$3" "$code" "$POOL" "$state" "$UBUNTU_CLOUD_KEY" "${@:4}"
+}
+
+retained() {
+  echo "Refused validation. Domain or volumes may remain, possibly running. No automatic cleanup." >&2
+  echo "Inspect only: dev/vm/hc-vm.sh diagnose $1. Verify marker and disks before any operator action." >&2
+}
+
+# Keep the definition private. Never use define on a supplied or recycled UUID.
+launch() (
+  set -euo pipefail
+  local name=$1 rel=$2 vol=$3 seedvol=$4 uuid xml names ids digest
+  xml=$(mktemp)
+  trap 'rc=$?; rm -f "$xml"; if ((rc)); then retained "$name"; fi; exit "$rc"' EXIT
+  read -r uuid </proc/sys/kernel/random/uuid
+  verify_disk boot "$name" "$rel"
+  virt-install --connect "$CONN" --name "$name" --uuid "$uuid" --print-xml --dry-run \
+    --memory 4096 --vcpus 2 --cpu host-passthrough --osinfo detect=on,require=off --import \
+    --disk "vol=$POOL/$vol,bus=virtio,target=vda,format=qcow2" \
+    --disk "vol=$POOL/$seedvol,device=cdrom,target=sda,format=raw" \
+    --network "network=$NET,model=virtio" --graphics none --noautoconsole \
+    --metadata "description=Homelab Control disposable test VM ($rel). $MARK" >"$xml"
+  digest=$(sha256sum <"$xml")
+  verify_disk intent "$name" "$rel" "$uuid" <"$xml"
+  names=$(v list --all --name)
+  ids=$(v list --all --uuid)
+  if [[ $'\n'$names$'\n' == *$'\n'"$name"$'\n'* || $'\n'$ids$'\n' == *$'\n'"$uuid"$'\n'* ]]; then
+    die "domain name or UUID already reserved"
+  fi
+  [[ $(sha256sum <"$xml") == "$digest" ]] || die "definition changed"
+  v define "$xml" --validate
+  # Use the same validated XML for this boot, never an independently regenerated definition.
+  [[ $(v domuuid "$name") == "$uuid" ]] || die "domain identity changed"
+  [[ $(sha256sum <"$xml") == "$digest" ]] || die "definition changed"
+  v create "$xml" --validate
+  verify_disk live "$name" "$rel" "$uuid"
+)
+
 create() {
-  local name=$1 rel=$2 cn img basevol vol seedvol seed fmt
-  need_name "$name"; preflight >/dev/null
+  local name=$1 rel=$2 img basevol vol seedvol seed
+  need_name "$name"
+  preflight >/dev/null
   v dominfo "$name" >/dev/null 2>&1 && die "domain $name already exists; not touching it"
-  cn=$(codename "$rel")
   img=$(fetch_image "$rel" | tail -1)
   basevol="${PREFIX}base-ubuntu-$rel.qcow2"; vol="$name.qcow2"; seedvol="$name-seed.iso"
   for x in "$vol" "$seedvol"; do v vol-info --pool "$POOL" "$x" >/dev/null 2>&1 && die "volume $POOL/$x already exists; not touching it"; done
-  # Human output: the image's own "file format:" line comes first (JSON lists child nodes such as
-  # "file" before the top-level format on newer qemu-img).
-  fmt=$(qemu-img info "$img" | awk -F': *' '/^file format:/{print $2; exit}')
-  [ "$fmt" = qcow2 ] || die "unexpected image format '$fmt'"
+  verify_disk image "$name" "$rel"
   if ! v vol-info --pool "$POOL" "$basevol" >/dev/null 2>&1; then
     v vol-create-as "$POOL" "$basevol" "$(stat -c %s "$img")" --format qcow2 >/dev/null
     v vol-upload --pool "$POOL" "$basevol" "$img"
   fi
+  verify_disk base "$name" "$rel"
   v vol-create-as "$POOL" "$vol" 20G --format qcow2 --backing-vol "$basevol" --backing-vol-format qcow2 >/dev/null
   seed="$state/seeds/$name-seed.iso"; make_seed "$name" "$seed"
   v vol-create-as "$POOL" "$seedvol" "$(stat -c %s "$seed")" --format raw >/dev/null
   v vol-upload --pool "$POOL" "$seedvol" "$seed"
-  virt-install --connect "$CONN" --name "$name" --memory 4096 --vcpus 2 --cpu host-passthrough \
-    --osinfo detect=on,require=off --import \
-    --disk "vol=$POOL/$vol,bus=virtio" --disk "vol=$POOL/$seedvol,device=cdrom" \
-    --network "network=$NET,model=virtio" --graphics none --noautoconsole \
-    --metadata "description=Homelab Control disposable test VM ($rel). $MARK"
+  launch "$name" "$rel" "$vol" "$seedvol"
   echo "created $name ($rel); waiting for address and SSH..."
   wait_ssh "$name"
 }
@@ -213,8 +251,8 @@ diagnose() {
   echo "== seed volume";    v vol-info --pool "$POOL" "$name-seed.iso" 2>&1 || true
   echo "== harness key";    ls -l "$state/id_ed25519" "$state/id_ed25519.pub" 2>&1
   echo
-  echo "Next: watch the boot/cloud-init log on the serial console:"
-  echo "  virsh -c $CONN console $name     (press Enter; exit with Ctrl+])"
+  echo "== marker"; v desc "$name" || true
+  echo "Do not access or change an unverified domain. Check ownership, marker and disk identity first."
 }
 
 do_ssh() { local name=$1 a; shift; a=$(ip_of "$name") || die "no address for $name"
@@ -255,6 +293,19 @@ destroy() {
 }
 
 cmd=${1:-}; shift || true
+# Pure selector, also used before the validation driver touches an existing VM.
+case "$cmd" in
+  verify-disk)
+    need_name "${1:?name}"
+    trap 'rc=$?; if ((rc)); then retained "$1"; fi' EXIT
+    verify_disk live "$1" "${2:?release}"
+    exit ;;
+  codename) codename "${1:?release}"; exit ;;
+  fetch-image) codename "${1:?release}" >/dev/null ;;
+  create) codename "${2:?release}" >/dev/null ;;
+esac
+mkdir -p "$state/images" "$state/seeds"
+chmod 700 "$state"
 case "$cmd" in
   preflight) preflight ;;
   fetch-image) fetch_image "${1:?release}" ;;

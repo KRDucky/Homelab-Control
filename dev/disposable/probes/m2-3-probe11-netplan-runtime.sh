@@ -6,7 +6,7 @@
 
 # M2-3 probe 11 (B-2): what netplan writes into /run/systemd/system, when (boot,
 # reload) relative to systemd's load timestamps, and what systemd loads from it.
-# Disposable netplan container only (dev/disposable/probe-container.sh ubuntu-2404-netplan).
+# Disposable netplan container only (dev/disposable/probe-container.sh ubuntu-2604-netplan).
 set -uo pipefail
 [ -f /etc/hc-disposable ] || { echo "refusing: not a disposable container"; exit 2; }
 show() {

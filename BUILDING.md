@@ -1,5 +1,9 @@
 # Building Homelab Control from a release source archive
 
+Use Debian 13 (trixie) by default. The hosted Ubuntu 26.04 runners supply the pinned tools.
+CI and both independent release builds run as a non-root user inside the pinned Debian image
+in `dev/disposable/build-trixie.sh`. The container is a build aid only.
+
 Each release publishes `homelab-control-<version>-source.tar.gz`: the **complete corresponding source**
 of the binaries and packages in that release. It contains:
 
@@ -67,7 +71,7 @@ group ID of the `homelab-control` group in the package when that group exists on
 bytes then differ (the installed files and ownership by name are the same). Verified 2026-10-21 for
 v0.1.0-dev.1: an independent rebuild outside GitHub gave byte-identical binaries and `.deb`, and an
 identical `.rpm` once the build host had no `homelab-control` group.
-**What has been demonstrated** (CI on every change, and locally): binaries and the `.deb` built from
+**Historical reproduction results** (before the Debian 13 change): binaries and the `.deb` built from
 the source archive alone are byte-identical to those built from Git at the same commit, and all release
 files are identical across two complete runs on independent GitHub `ubuntu-24.04` runners.
 **What has not**: identical output with a different Go or Node.js patch version, on other distributions,

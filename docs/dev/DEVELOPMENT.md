@@ -18,7 +18,7 @@ Develop on Debian and Ubuntu. Fedora and Arch are not part of this release. Retu
 | Python 3 and optional Playwright | 1.63.0 (CI pin in `.github/workflows/ci.yml`) | Python runs release tests and generator checks. Playwright is for browser tests. Not 1.64.1 (the hc-qa-dev runner's version) yet: its WebKit reports and enforces `style-src-attr` violations for `<select>` elements that have no `style` attribute, so `tests/e2e/hcis-ui.mjs` fails "no CSP errors while applying custom theme" on WebKit only (found 2026-11-27; Chromium and Firefox are clean). |
 | shellcheck 0.9.0, govulncheck v1.9.0 (optional) | — | Run in CI; skipped locally if missing. govulncheck v1.9.0 needs Go ≥ 1.26.0: `go install golang.org/x/vuln/cmd/govulncheck@v1.9.0`. |
 
-For the default x86-64 Linux build and checks, CI uses Debian/Ubuntu `musl-tools` and
+For the default x86-64 Linux build and checks, CI uses Debian 13 (trixie) `musl-tools` and
 `export CC_x86_64_unknown_linux_musl=musl-gcc`. See [BUILDING.md](../../BUILDING.md).
 For local checks on x86-64 glibc with the matching Rust target and C compiler, use
 `make check RUST_TARGET=x86_64-unknown-linux-gnu`. This does not validate the release target.
@@ -135,11 +135,15 @@ or a local TLS reverse proxy with `-behind-tls-proxy -allowed-origins https://yo
 ## Continuous integration
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request, and can be started by hand:
 **Actions** tab → workflow **ci** → **Run workflow** → choose the branch → **Run workflow**. A manual run
-takes no inputs and runs exactly the same jobs as push/PR CI (21 check runs when this was written): lint, tests,
+takes no inputs and runs exactly the same jobs as push/PR CI: lint, tests,
 security gate, reproducible build, packages and payload checks, install matrix, real-systemd tests, the upgrade
 test from the published package, browser e2e, release dry run and reproducibility
 comparison. It needs a branch that contains this trigger (on the default branch
 it appears once merged). The token is read-only and nothing is published.
+
+Ubuntu 26.04 hosts coordinate Actions. The CI build, release gate and both release builds use
+`dev/disposable/build-trixie.sh` with a pinned Debian 13 image and read-only toolchains.
+Run local builds and offline checks on Debian 13 by default. See the [target matrix](../project/07-DISTRO-PACKAGING.md).
 
 Actions are official `actions/*` releases pinned by commit SHA (ADR 0006); update them by changing the SHA
 and the tag comment together after reading the release notes. `release.yml` and `release-build.yml` must use

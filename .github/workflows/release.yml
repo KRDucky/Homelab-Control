@@ -39,7 +39,7 @@ concurrency:
 jobs:
   preflight:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       actions: read  # to find the ci run for this commit
@@ -81,7 +81,7 @@ jobs:
 
   gate:
     needs: preflight
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,21 +99,21 @@ jobs:
         with:
           node-version: ${{ steps.pins.outputs.node }}
           package-manager-cache: false
-      - name: Tools (same pins as ci.yml)
+      - name: Build on Debian 13 with the pinned toolchains
+        shell: bash
         run: |
-          sudo apt-get update && sudo apt-get install -y shellcheck musl-tools
-          # Rust for hc-audit-retention (ADR 0006 amendment 4): exact RUST_VERSION from toolchain.env via the
-          # runner's rustup (no installer script); musl-gcc compiles the bundled SQLite for the static binary.
+          set -euo pipefail
           RUST_VERSION=$(sed -n 's/^RUST_VERSION=//p' packaging/release/toolchain.env)
           rustup toolchain install "$RUST_VERSION" --profile minimal -c rustfmt -c clippy -t x86_64-unknown-linux-musl
-          echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
+          dev/disposable/build-trixie.sh "$RUST_VERSION" <<'BUILD'
+          test "$(id -u)" -ne 0
+          cat /etc/debian_version
           python3 -I scripts/release-tool.py check-toolchain packaging/release/toolchain.env
-          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0  # pinned (commit e672cbe8); needs Go >= 1.26.0
-          python3 -m venv /tmp/spdx && /tmp/spdx/bin/pip install -q spdx-tools==0.8.3 reuse==6.2.0
-          echo /tmp/spdx/bin >> "$GITHUB_PATH"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: make check (lint, tests, security and licence gate with the release toolchain)
-        run: make check
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          python3 -m venv /tmp/spdx
+          /tmp/spdx/bin/pip install -q spdx-tools==0.8.3 reuse==6.2.0
+          make check
+          BUILD
 
   build:
     needs: [preflight, gate]
@@ -129,7 +129,7 @@ jobs:
 
   draft:
     needs: [preflight, build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # Protected environment (owner as required reviewer) where the plan offers it; optional (ADR 0009 R10).
     environment: release
     permissions:
