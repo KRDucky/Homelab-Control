@@ -11,11 +11,24 @@ import (
 
 // storageByID is a whole disk or one partition, named by the persistent
 // identities udev builds. Kernel names (/dev/sdX) are never accepted.
-var storageByID = regexp.MustCompile(`^/dev/disk/by-id/(wwn-0x[0-9a-fA-F]{16}|wwn-0x[0-9a-fA-F]{32}|nvme-eui\.[0-9a-fA-F]{16}|nvme-uuid\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|ata-[A-Za-z0-9._-]+|scsi-[A-Za-z0-9._-]+|virtio-[A-Za-z0-9._-]+)(-part[0-9]{1,3})?$`)
+var storageByID = regexp.MustCompile(`^/dev/disk/by-id/(wwn-0x[0-9a-fA-F]{16}|wwn-0x[0-9a-fA-F]{32}|nvme-eui\.[0-9a-fA-F]{16}|nvme-uuid\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|ata-[A-Za-z0-9._-]+|scsi-[A-Za-z0-9._-]+|virtio-[A-Za-z0-9._-]+)(-part[1-9][0-9]{0,2})?$`)
+
+// anyPartSuffix is any -part<digits> ending; only the canonical form udev
+// builds (1-999, no leading zero) is a partition. "-part0" or "-part01"
+// would otherwise be read as part of an ata-/scsi-/virtio- name and taken
+// for a whole disk (independent review, #243).
+var anyPartSuffix = regexp.MustCompile(`-part[0-9]+$`)
+
+// PartSuffix is the canonical partition suffix of a by-id path: "-part"
+// and a number from 1 to 999 without a leading zero.
+var PartSuffix = regexp.MustCompile(`-part([1-9][0-9]{0,2})$`)
 
 // ValidByID accepts one by-id path of a disk or partition.
 func ValidByID(p string) bool {
 	if len(p) < 20 || len(p) > 128 || strings.Contains(p, "..") || strings.Contains(p, "//") {
+		return false
+	}
+	if anyPartSuffix.MatchString(p) && !PartSuffix.MatchString(p) {
 		return false
 	}
 	return storageByID.MatchString(p)

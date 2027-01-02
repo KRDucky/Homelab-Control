@@ -88,7 +88,7 @@ type ext4FormatApplyArgs struct {
 
 var (
 	ext4SerialRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$`)
-	ext4PartSuffix = regexp.MustCompile(`^-part[0-9]{1,3}$`)
+	ext4PartSuffix = regexp.MustCompile(`^-part[1-9][0-9]{0,2}$`) // storageapply.PartSuffix
 )
 
 func ext4FormatAuditArgs(raw json.RawMessage) string {
