@@ -2,9 +2,9 @@
 
 | Target | Format | Package manager | Test priority |
 |---|---|---|---|
-| Debian stable | `.deb` | APT | Tier 1 |
-| Ubuntu LTS | `.deb` | APT | Tier 1 |
-| Ubuntu interim (the current `.10` release; owner 2026-12-18: "add support for .10 ubuntu releases") | `.deb` | APT | Tier 1 while Ubuntu supports it (9 months); VM evidence on the release before it is claimed |
+| Debian 13 (trixie, default) | `.deb` | APT | Tier 1 |
+| Ubuntu LTS compatibility (22.04, 26.04) | `.deb` | APT | Tier 1 |
+| Ubuntu 26.10 Server (primary deployment) | `.deb` | APT | Tier 1 while Ubuntu supports it (9 months); VM evidence on the release before it is claimed |
 | Fedora current supported | `.rpm` | DNF | Later. Not a release gate. After the Debian/Ubuntu production release |
 | openSUSE Leap/Tumbleweed | `.rpm` | zypper | Later. Not a release gate. After the Debian/Ubuntu production release |
 | Arch Linux | `.pkg.tar.zst` / PKGBUILD | pacman | Later. Not a release gate. After the Debian/Ubuntu production release |

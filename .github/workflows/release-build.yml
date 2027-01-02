@@ -49,7 +49,7 @@ permissions:
 jobs:
   build:
     name: build (${{ matrix.run }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       matrix:
         run: [a, b]
@@ -85,20 +85,20 @@ jobs:
           node-version: ${{ steps.pins.outputs.node }}
           # No dependency cache: release builds come from the lockfile, never from a restored cache.
           package-manager-cache: false
-      - name: Tools
-        run: |
-          sudo apt-get update && sudo apt-get install -y musl-tools
-          # Rust for hc-audit-retention (ADR 0006 amendment 4): exact RUST_VERSION from toolchain.env via the
-          # runner's rustup (no installer script); musl-gcc compiles the bundled SQLite for the static binary.
-          RUST_VERSION=$(sed -n 's/^RUST_VERSION=//p' packaging/release/toolchain.env)
-          rustup toolchain install "$RUST_VERSION" --profile minimal -c rustfmt -c clippy -t x86_64-unknown-linux-musl
-          echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
-      - name: Toolchain must equal the pins (R6)
-        run: python3 -I scripts/release-tool.py check-toolchain packaging/release/toolchain.env
-      - name: Build from the source archive, compare with git (nothing is published)
+      - name: Build on Debian 13 with the pinned toolchains
+        shell: bash
         env:
           VERSION: ${{ steps.pins.outputs.version }}
-        run: scripts/release-bundle.sh "$VERSION" dist/release
+        run: |
+          set -euo pipefail
+          RUST_VERSION=$(sed -n 's/^RUST_VERSION=//p' packaging/release/toolchain.env)
+          rustup toolchain install "$RUST_VERSION" --profile minimal -c rustfmt -c clippy -t x86_64-unknown-linux-musl
+          dev/disposable/build-trixie.sh "$RUST_VERSION" <<'BUILD'
+          test "$(id -u)" -ne 0
+          cat /etc/debian_version
+          python3 -I scripts/release-tool.py check-toolchain packaging/release/toolchain.env
+          scripts/release-bundle.sh "$VERSION" dist/release
+          BUILD
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-run-${{ matrix.run }}
@@ -108,7 +108,10 @@ jobs:
 
   verify:
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -118,59 +121,50 @@ jobs:
         with:
           pattern: release-*-[ab]
           path: r
-      - name: Run a and run b must be identical (reproducibility)
-        run: |
-          set -euo pipefail
-          echo "== release-run"; cat r/release-run-a/SHA256SUMS
-          if ! diff -u r/release-run-a/SHA256SUMS r/release-run-b/SHA256SUMS; then
-            echo "::error title=release reproducibility::release-run differs between independent runs"; exit 1
-          fi
-          n=$(wc -l < r/release-run-a/SHA256SUMS)
-          echo "::notice title=release reproducibility::all $n release files identical across two independent runners"
-      - name: Tools
-        run: |
-          python3 -m venv /tmp/spdx && /tmp/spdx/bin/pip install -q spdx-tools==0.8.3  # same pin as ci.yml
-          echo /tmp/spdx/bin >> "$GITHUB_PATH"
-      - name: Assemble the candidate (Debian/Ubuntu .deb, asset-safe names, SHA256SUMS)
-        id: cand
-        env:
-          COMMIT: ${{ inputs.commit }}
-        run: |
-          set -euo pipefail
-          ver=$(sed -n 's/^version=//p' r/release-run-a/RELEASE-BUILDINFO)
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-          python3 -I scripts/release-tool.py assemble --run r/release-run-a --out dist/candidate --version "$ver"
-      - name: Verify every mandatory deliverable (fail closed)
+      - name: Compare, assemble and verify as the runner UID on Debian 13
         env:
           MODE: ${{ inputs.mode }}
-          VERSION: ${{ steps.cand.outputs.version }}
-          COMMIT: ${{ inputs.commit }}
-        run: |
-          python3 -I scripts/release-tool.py verify --dir dist/candidate --version "$VERSION" --commit "$COMMIT" \
-            --toolchain packaging/release/toolchain.env --mode "$MODE" --require-tools
-      - name: Negative tests (mutated copies of the candidate must fail verification)
-        env:
-          VERSION: ${{ steps.cand.outputs.version }}
-          COMMIT: ${{ inputs.commit }}
-        run: tests/release/negative-tests.sh dist/candidate "$VERSION" "$COMMIT" --require-tools
-      - name: Prerelease versions sort before the release (dpkg)
-        run: tests/release/version-order-test.sh --require deb
-      - name: Release notes (UNSIGNED DEVELOPMENT BUILD)
-        env:
-          VERSION: ${{ steps.cand.outputs.version }}
           COMMIT: ${{ inputs.commit }}
           CI_RUN_URL: ${{ inputs.ci-run-url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
-          mkdir -p dist/notes
+          test "$(id -u)" -ne 0
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          mkdir dist
+          # Empty Docker configuration and environment. No checkout or artifacts in the build context.
+          clean_home=$(mktemp -d)
+          image=$(env -i PATH=/usr/bin:/bin HOME="$clean_home" docker build -q --build-arg "uid=$(id -u)" - < dev/disposable/images/release-verify.Dockerfile)
+          echo "verification image=$image"
+          env -i PATH=/usr/bin:/bin HOME="$clean_home" docker run --rm -i --network=none \
+            --user "$(id -u):$(id -g)" --cap-drop=ALL --security-opt=no-new-privileges \
+            --read-only --tmpfs /tmp:rw,nosuid,nodev -w /work -e HOME=/tmp -e GITHUB_ACTIONS=true \
+            -v "$PWD/scripts:/work/scripts:ro" -v "$PWD/tests/release:/work/tests/release:ro" \
+            -v "$PWD/packaging:/work/packaging:ro" -v "$PWD/docs/compliance:/work/docs/compliance:ro" \
+            -v "$PWD/r:/work/r:ro" -v "$PWD/dist:/work/dist:rw" \
+            -e MODE="$MODE" -e COMMIT="$COMMIT" -e CI_RUN_URL="$CI_RUN_URL" \
+            -e REPO_URL="$REPO_URL" -e RUN_URL="$RUN_URL" "$image" bash -euo pipefail <<'VERIFY'
+          test "$(id -u)" -ne 0
+          python3 -m pip freeze --all
+          for run in a b; do
+            (cd "r/release-run-$run" && sha256sum --strict -c SHA256SUMS)
+          done
+          diff -u r/release-run-a/SHA256SUMS r/release-run-b/SHA256SUMS
+          VERSION=$(sed -n 's/^version=//p' r/release-run-a/RELEASE-BUILDINFO)
+          python3 -I scripts/release-tool.py version "$VERSION" --mode "$MODE"
+          python3 -I scripts/release-tool.py assemble --run r/release-run-a --out dist/candidate --version "$VERSION"
+          python3 -I scripts/release-tool.py verify --dir dist/candidate --version "$VERSION" --commit "$COMMIT" \
+            --toolchain packaging/release/toolchain.env --mode "$MODE" --require-tools
+          tests/release/negative-tests.sh dist/candidate "$VERSION" "$COMMIT" --require-tools
+          tests/release/version-order-test.sh --require deb
+          mkdir dist/notes
           python3 -I scripts/release-tool.py notes --dir dist/candidate --version "$VERSION" --commit "$COMMIT" \
             --repo "$REPO_URL" --run-url "$RUN_URL" --ci-run-url "$CI_RUN_URL" \
             --template packaging/release/RELEASE-NOTES.template.md --out dist/notes/RELEASE-NOTES.md
+          VERIFY
           head -n 3 dist/notes/RELEASE-NOTES.md
-          { echo "## Release candidate $VERSION ($COMMIT)"; echo; echo '```'; cat dist/candidate/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice title=release candidate::$VERSION verified: $(wc -l < dist/candidate/SHA256SUMS) files, SHA256SUMS sha256 $(sha256sum dist/candidate/SHA256SUMS | cut -c1-16)"
+          { echo "## Release candidate ($COMMIT)"; echo; echo '```'; cat dist/candidate/SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-candidate

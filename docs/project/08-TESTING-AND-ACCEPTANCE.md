@@ -1,5 +1,12 @@
 # Testing Strategy and Acceptance Criteria
 
+Owner 2026-12-28: default to Debian 13 (trixie) for builds, offline tooling and validation.
+Require separate installed-package evidence per task on a verified disposable Ubuntu 26.10 Server VM
+before deployment readiness. Hosted jobs, containers and compatibility runs cannot substitute.
+Keep Ubuntu 22.04 and 26.04 compatibility. Exclude Debian 12 and Ubuntu 24.04
+from new jobs and fallbacks. Verify image origin and guest version before testing. Prior results
+remain specific to the original OS. Both installed Debian and Ubuntu checks remain mandatory.
+
 ## Test levels
 - Unit: TypeScript components/hooks, Perl bridge, Go services, schema validation, parsers.
 - Contract: OpenAPI schema, RBAC permissions, plugin/theme compatibility, distro package resolution.

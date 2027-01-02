@@ -49,6 +49,10 @@ and `verify`:
 The result is uploaded as 7-day CI artifacts, not as a release.
 
 ### Reproducibility: what is and is not demonstrated
+
+The historical results below apply to their original hosts. Since the 2026-12-28 target change,
+require two independent Debian 13 builds on separate runners and fresh archive versus Git comparisons.
+
 | Claim | Evidence | Status |
 |---|---|---|
 | Binaries built from the source archive are byte-identical to binaries built from Git at the same commit | `release-bundle.sh` step 3, every CI run and locally | **Demonstrated** (same machine, same toolchain) |

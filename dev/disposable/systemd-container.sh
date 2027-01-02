@@ -9,11 +9,11 @@
 # access to archive.ubuntu.com. Used when no hypervisor is available; a VM
 # (dev/vm) or a CI runner is preferred when you have one.
 #
-# Usage: dev/disposable/systemd-container.sh <stonking|resolute|noble|jammy> <package.deb> [extra smoke env...]
+# Usage: dev/disposable/systemd-container.sh <stonking|resolute|jammy> <package.deb> [extra smoke env...]
 set -euo pipefail
-rel=${1:?release (stonking|resolute|noble|jammy)}; pkg=${2:?package}; shift 2
-[[ "$rel" =~ ^(stonking|resolute|noble|jammy)$ ]] || { echo "unsupported release $rel"; exit 2; }
-# Older debootstrap packages (e.g. on a 24.04 host) predate 26.04; every Ubuntu
+rel=${1:?release (stonking|resolute|jammy)}; pkg=${2:?package}; shift 2
+[[ "$rel" =~ ^(stonking|resolute|jammy)$ ]] || { echo "unsupported release $rel"; exit 2; }
+# Older debootstrap packages predate 26.04; every Ubuntu
 # release since 7.10 uses the same bootstrap script, so fall back to it.
 dbs_script=()
 [ -e "/usr/share/debootstrap/scripts/$rel" ] || dbs_script=(/usr/share/debootstrap/scripts/gutsy)
@@ -32,17 +32,15 @@ if ! docker image inspect "$img" >/dev/null 2>&1; then
   fi
   tar -C "$rootfs" -c . | docker import - "$img" >/dev/null
 fi
+# Record the image actually selected, including cached imports.
+image_id=$(docker image inspect --format '{{.Id}}' "$img")
+echo "systemd rootfs $rel image=$image_id"
 name=hc-sd-$rel-$$
 vol=$(mktemp -d /srv/hc-vol.XXXXXX)   # real local filesystem (host ext4/xfs) bound in as /srv/data
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true; rm -rf "$vol"' EXIT
-# cgroup v2 hosts (current GitHub runners, most distros): systemd needs a writable
-# cgroup tree; bind-mounting the host tree into a private cgroup namespace makes it
-# exit at boot, so share the host namespace. v1 hosts keep the old bind mount.
-# (systemd >= 258, e.g. Ubuntu 26.04, supports only cgroup v2.)
-if [ "$(stat -fc %T /sys/fs/cgroup)" = cgroup2fs ]; then cg=(--cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw)
-else cg=(-v /sys/fs/cgroup:/sys/fs/cgroup:rw); fi
+# Give systemd a private tree. Never mount the host cgroup hierarchy.
 docker run -d --name "$name" --privileged -e container=docker --tmpfs /run --tmpfs /run/lock \
-  "${cg[@]}" -v "$vol":/srv/data "$img" /sbin/init >/dev/null
+  --cgroupns=private -v "$vol":/srv/data "$image_id" /sbin/init >/dev/null
 state=""
 for _ in $(seq 60); do
   state=$(docker exec "$name" systemctl is-system-running 2>/dev/null || true)
@@ -55,12 +53,30 @@ if [[ ! "$state" =~ ^(running|degraded)$ ]]; then
   exit 1
 fi
 docker exec "$name" systemctl list-units --failed --no-legend --no-pager || true
+actual=$(docker exec "$name" sh -c '. /etc/os-release && echo "$ID:$VERSION_ID:$VERSION_CODENAME"')
+case "$rel" in
+  stonking) version=26.10 ;;
+  resolute) version=26.04 ;;
+  jammy) version=22.04 ;;
+esac
+[[ "$actual" == "ubuntu:$version:$rel" ]] || { echo "wrong image: $actual" >&2; exit 2; }
 docker exec "$name" touch /etc/hc-disposable
 # Stage under /opt: systemd mounts a tmpfs over /tmp at boot on newer releases
 # (e.g. 26.04), which hides files docker cp writes to the image layer.
 docker exec "$name" mkdir -p /opt/hc
 docker cp "$pkg" "$name":/opt/hc/pkg.deb
 docker cp "$root/tests/systemd" "$name":/opt/hc/tests
+# The upgrade test must start from a clean instance, before smoke installs the new deb.
+if [[ ${1:-} == --upgrade ]]; then
+  [[ $# == 2 && -f $2 ]] || { echo "expected --upgrade old.deb" >&2; exit 2; }
+  docker cp "$2" "$name":/opt/hc/old.deb
+  docker exec "$name" mkdir -p /opt/hc/tests/packaging /opt/hc/tests/systemd
+  docker cp "$root/tests/packaging/upgrade-test.sh" "$name":/opt/hc/tests/packaging/
+  docker cp "$root/tests/systemd/smoke-user.sh" "$name":/opt/hc/tests/systemd/
+  docker exec "$name" apt-get update --error-on=any
+  docker exec "$name" /opt/hc/tests/packaging/upgrade-test.sh /opt/hc/old.deb /opt/hc/pkg.deb
+  exit 0
+fi
 env_args=()
 for kv in "$@"; do env_args+=(-e "$kv"); done
 docker exec "${env_args[@]}" "$name" /opt/hc/tests/systemd-smoke.sh /opt/hc/pkg.deb

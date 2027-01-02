@@ -44,43 +44,32 @@ jobs:
           # No dependency cache: builds must come from the lockfile, never from a restored cache
           # (the release dry run in particular).
           package-manager-cache: false
-      - name: Tools
+      - name: Build on Debian 13 with the pinned toolchains
+        shell: bash
         run: |
-          sudo apt-get update && sudo apt-get install -y shellcheck lintian musl-tools
-          # Rust for hc-audit-retention (ADR 0006 amendment 4): exact RUST_VERSION from toolchain.env via the
-          # runner's rustup (no installer script); musl-gcc compiles the bundled SQLite for the static binary.
+          set -euo pipefail
           RUST_VERSION=$(sed -n 's/^RUST_VERSION=//p' packaging/release/toolchain.env)
           rustup toolchain install "$RUST_VERSION" --profile minimal -c rustfmt -c clippy -t x86_64-unknown-linux-musl
-          echo "CC_x86_64_unknown_linux_musl=musl-gcc" >> "$GITHUB_ENV"
-          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0  # pinned (commit e672cbe8); needs Go >= 1.26.0
-          python3 -m venv /tmp/spdx && /tmp/spdx/bin/pip install -q spdx-tools==0.8.3 reuse==6.2.0  # SBOM + REUSE validation (CI-only tools)
-          echo /tmp/spdx/bin >> "$GITHUB_PATH"
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: Lint (installs frontend deps without scripts)
-        run: make lint
-      - name: Build (embeds UI)
-        run: make build
-      - name: Go tests (non-root runner)
-        run: make test-go
-      - name: Rust tests (hc-audit-retention, incl. Go golden digest vectors)
-        run: make test-rust
-      - name: Cross-language retention check (Go records, Rust archive/prune, Go verify)
-        run: make test-retention-xcheck
-      - name: Fuzz broker read and write argument decoding (60 s each)
-        run: make fuzz
-      - name: Frontend tests
-        run: make test-frontend
-      - name: Release tooling + workflow policy tests
-        run: make test-release
-      - name: Security gate
-        run: make security
-      - name: Reproducible build check
-        run: make repro-check
-      - name: Packages (deb)
-        run: make deb
-      - name: Release payload compliance (deb)
-        # Debian copyright/licence tags only; other lintian findings are tracked separately (dev package).
-        run: scripts/deb-compliance.sh build/*.deb
+          dev/disposable/build-trixie.sh "$RUST_VERSION" <<'BUILD'
+          test "$(id -u)" -ne 0
+          cat /etc/debian_version
+          python3 -I scripts/release-tool.py check-toolchain packaging/release/toolchain.env
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          python3 -m venv /tmp/spdx
+          /tmp/spdx/bin/pip install -q spdx-tools==0.8.3 reuse==6.2.0
+          make lint
+          make build
+          make test-go
+          make test-rust
+          make test-retention-xcheck
+          make fuzz
+          make test-frontend
+          make test-release
+          make security
+          make repro-check
+          make deb
+          scripts/deb-compliance.sh build/*.deb
+          BUILD
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build
@@ -127,16 +116,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { image: 'debian:stable', prep: 'apt-get update && apt-get install -y curl' }
-          - { image: 'debian:oldstable', prep: 'apt-get update && apt-get install -y curl' }
-          - { image: 'ubuntu:24.04', prep: 'apt-get update && apt-get install -y curl' }
-          - { image: 'ubuntu:26.04', prep: 'apt-get update && apt-get install -y curl' }
-          - { image: 'ubuntu:26.10', prep: 'apt-get update && apt-get install -y curl' }  # interim release (owner 2026-12-18)
-          - { image: 'ubuntu:22.04', prep: 'apt-get update && apt-get install -y curl' }
+          - { image: 'debian:trixie@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c', os: 'debian:13:trixie' }
+          - { image: 'ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd', os: 'ubuntu:26.04:resolute' }
+          - { image: 'ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd', os: 'ubuntu:26.10:stonking' }  # primary deployment
+          - { image: 'ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f', os: 'ubuntu:22.04:jammy' }
     container: ${{ matrix.image }}
     steps:
       - name: Prepare
-        run: ${{ matrix.prep }}
+        env:
+          EXPECTED_OS: ${{ matrix.os }}
+        run: |
+          . /etc/os-release
+          test "$ID:$VERSION_ID:$VERSION_CODENAME" = "$EXPECTED_OS"
+          cat /etc/os-release
+          apt-get update && apt-get install -y curl
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -153,28 +146,6 @@ jobs:
           HC_DISTRO="${{ matrix.image }}" tests/packaging/install-test.sh "$pkg"
 
   # Real systemd: the GitHub runner VM boots systemd as PID 1 and is discarded after the job.
-  systemd-ubuntu:
-    needs: check
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: build
-          path: build
-      - name: Package + hardened units under systemd
-        run: |
-          sudo touch /etc/hc-disposable
-          sudo env HC_SMOKE_EXTRA_UNITS=homelab-control-broker.socket \
-            HC_SMOKE_EXTRA_CHECKS="$PWD/tests/systemd/m1-checks.sh $PWD/tests/systemd/m2-service-ops.sh $PWD/tests/systemd/m2-3-checks.sh" \
-            HC_SMOKE_SCOPES=system.read,services.read,services.logs,hardware.read \
-            HC_SMOKE_RATE_LIMIT_BURST=100000 \
-            tests/systemd/systemd-smoke.sh "$(ls build/*.deb)"
-
-
-  # Ubuntu 24.04 stays covered by systemd-ubuntu above; 26.04 runs natively on the 26.04 runner.
   systemd-ubuntu-2604:
     needs: check
     runs-on: ubuntu-26.04
@@ -195,7 +166,7 @@ jobs:
             HC_SMOKE_RATE_LIMIT_BURST=100000 \
             tests/systemd/systemd-smoke.sh "$(ls build/*.deb)"
 
-  # Ubuntu 26.10 (interim release; owner 2026-12-18) under real systemd. GitHub has no 26.10 runner, so this uses a
+  # Ubuntu 26.10 (primary deployment) under real systemd. GitHub has no 26.10 runner, so this uses a
   # disposable debootstrapped container with systemd as PID 1, on the throwaway runner VM.
   systemd-ubuntu-2610:
     needs: check
@@ -236,6 +207,9 @@ jobs:
         run: |
           curl -fsSL -o /tmp/old.deb \
             https://github.com/KRDucky/Homelab-Control/releases/download/v0.1.0-dev.1/homelab-control_0.1.0-dev.1_amd64.deb
+          echo '61630d4b03cc492b8aa81272d675d5697c309361b1a9afb162031b891d0e5978  /tmp/old.deb' | sha256sum -c -
+          sudo apt-get update && sudo apt-get install -y debootstrap
+          sudo dev/disposable/systemd-container.sh stonking "$(ls build/*.deb)" --upgrade /tmp/old.deb
           sudo touch /etc/hc-disposable
           sudo tests/packaging/upgrade-test.sh /tmp/old.deb "$(ls build/*.deb)"
 
@@ -270,3 +244,11 @@ jobs:
         run: |
           chmod +x build/hc-api build/hlctl
           tests/integration/run-hc-e2e.sh
+      - name: Ubuntu 26.10 server container, Ubuntu 26.04 host browser
+        env:
+          REL: stonking
+          HC_E2E_REQUIRE_AXE: '1'
+        run: |
+          sudo apt-get update && sudo apt-get install -y debootstrap
+          sudo dev/disposable/systemd-container.sh stonking "$(ls build/*.deb)"
+          tests/e2e/run-m1-e2e.sh "$(ls build/*.deb)"

@@ -15,6 +15,10 @@ set -euo pipefail
 image=${1:?image}; script=${2:?probe script}; shift 2
 env_args=()
 for kv in "$@"; do env_args+=(-e "$kv"); done
+case "$image" in
+  debian-13|ubuntu-2604|ubuntu-2604-netplan|ubuntu-2204|fedora-44) ;;
+  *) echo "unsupported image $image" >&2; exit 2 ;;
+esac
 root=$(cd "$(dirname "$0")/../.." && pwd)
 df=$root/dev/disposable/images/$image.Dockerfile
 [ -f "$df" ] || { echo "no such image $image"; exit 2; }

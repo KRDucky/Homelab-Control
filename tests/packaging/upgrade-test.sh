@@ -11,7 +11,7 @@
 #
 # Usage: tests/packaging/upgrade-test.sh <old v0.1.0-dev.1 .deb> <new .deb>
 set -euo pipefail
-old=${1:?old package}; new=${2:?new package}
+old=$(realpath -- "${1:?old package}"); new=$(realpath -- "${2:?new package}")
 [ -e /etc/hc-disposable ] || { echo "refusing: not a disposable host (/etc/hc-disposable missing)"; exit 2; }
 [ -d /run/systemd/system ] || { echo "systemd is not PID 1"; exit 2; }
 # Provenance of the published package (SHA256SUMS of the v0.1.0-dev.1 release).
@@ -28,10 +28,11 @@ login() { # jar password -> http code
 }
 wait_api() { for _ in $(seq 50); do curl -fsS $b/api/v1/health >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 
-check "published package checksum" "$OLD_SHA256" "$(sha256sum "$old" | cut -d' ' -f1)"
+echo "$OLD_SHA256  $old" | sha256sum -c -
 
 echo "== install v0.1.0-dev.1"
-apt-get install -y "$old" >/tmp/upg-old.log 2>&1 || dpkg -i "$old" >>/tmp/upg-old.log 2>&1
+echo "apt-get install old package"
+apt-get install -y "$old" 2>&1 | tee /tmp/upg-old.log
 check "old version installed" 0.1.0-dev.1 "$(hc-api -version)"
 pw="upg-$(head -c 9 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 # The old release signs in with its own users file; since ADR 0018 the new
@@ -61,12 +62,8 @@ echo "== upgrade to $(basename "$new")"
 # local file (--force-confold); dpkg then puts the packaged one in .dpkg-dist.
 shipped_env() { dpkg-deb --fsys-tarfile "$1" | tar -xO ./etc/homelab-control/hc-api.env | sha256sum | cut -d' ' -f1; }
 env_before=$(grep '^HC_API_ARGS=' /etc/homelab-control/hc-api.env)
-if ! apt-get install -y -o Dpkg::Options::=--force-confold "$new" >/tmp/upg-new.log 2>&1 &&
-  ! dpkg --force-confold -i "$new" >>/tmp/upg-new.log 2>&1; then
-  echo "FAIL  upgrade package installation (last lines of /tmp/upg-new.log):"
-  tail -n 40 /tmp/upg-new.log
-  exit 1
-fi
+echo "apt-get upgrade from local package with --force-confold"
+apt-get install -y -o Dpkg::Options::=--force-confold "$new" 2>&1 | tee /tmp/upg-new.log
 check "administrator's hc-api.env settings kept by the upgrade" "$env_before" "$(grep '^HC_API_ARGS=' /etc/homelab-control/hc-api.env)"
 if [ "$(shipped_env "$old")" = "$(shipped_env "$new")" ]; then
   check "no hc-api.env.dpkg-dist (packaged conffile unchanged)" 0 "$([ -e /etc/homelab-control/hc-api.env.dpkg-dist ] && echo 1 || echo 0)"
