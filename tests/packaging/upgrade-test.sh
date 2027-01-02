@@ -11,7 +11,7 @@
 #
 # Usage: tests/packaging/upgrade-test.sh <old v0.1.0-dev.1 .deb> <new .deb>
 set -euo pipefail
-old=${1:?old package}; new=${2:?new package}
+old=$(realpath -- "${1:?old package}"); new=$(realpath -- "${2:?new package}")
 [ -e /etc/hc-disposable ] || { echo "refusing: not a disposable host (/etc/hc-disposable missing)"; exit 2; }
 [ -d /run/systemd/system ] || { echo "systemd is not PID 1"; exit 2; }
 # Provenance of the published package (SHA256SUMS of the v0.1.0-dev.1 release).
