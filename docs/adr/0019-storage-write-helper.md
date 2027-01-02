@@ -259,6 +259,19 @@ the Proposed text. Against the S1 implementation:
 | C-3-6 partial failure | Each S1 kind is one command plus a read-only read-back. Any failure is `uncertain`, never retried, never undone. Kinds with more than one command journal each command before it runs (S2 requirement). |
 
 
+### Independent review of S2 part 1, round 2 (Codex, 2026-12-23)
+
+- **One partition grammar.** A by-id path ends in `-part` and 1-999 without a leading zero, or in no
+  partition suffix at all. `-part0` and `-part01` are refused by the grammar, by the helper's name check
+  (before a name could be read as a whole disk) and by the frontend, which offers no such name.
+- **A write's result is known or the disk is gated.** The page accepts an apply answer only when it is a
+  complete outcome (`succeeded`, `failed` or `uncertain` with a message). A cut-off, empty or unknown
+  answer, a lost answer, any server error after the request left, and an explicit `uncertain` all set
+  one per-disk gate: no new review of that disk, by any write form (partition, format, mount, unmount,
+  LVM create), until the person says they have checked it. An LVM create gates every disk it names. The gate is kept in the tab's session storage (the message only), so editing the
+  proposal, selecting another disk and coming back, or reloading, keeps it. The banner says whether
+  the storage view has been read again, is being read, or failed to be read.
+
 ## Persistent mounts (S4, 2026-12-22)
 
 Kinds `fs.mount.ext4` and `fs.unmount`, broker ops `storage.mount.*` and `storage.unmount.*`, scope

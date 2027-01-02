@@ -92,7 +92,12 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 	if !ok {
 		return DeviceFact{}, refuse(CodePolicy, "the disk device number could not be read")
 	}
-	name := filepath.Base(resolved)
+	return d.inspectNode(byID, filepath.Base(resolved), rdev)
+}
+
+// inspectNode reads the facts of the block device name (device number rdev)
+// that byID resolved to. Split from Inspect so a sysfs fixture can drive it.
+func (d Disks) inspectNode(byID, name, rdev string) (DeviceFact, error) {
 	parts, names, err := d.partitions(name)
 	if err != nil {
 		return DeviceFact{}, err
@@ -121,6 +126,11 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 	// partitions do not count.
 	parent, ok, err := d.parentDisk(name)
 	if err != nil {
+		return DeviceFact{}, err
+	}
+	// The by-id name says whole disk or partition N; the device it resolves
+	// to must be that (a stale -part1 link to partition 2 is refused).
+	if err := d.matchesName(byID, name, ok); err != nil {
 		return DeviceFact{}, err
 	}
 	if ok {
@@ -154,6 +164,31 @@ func (d Disks) Inspect(byID string) (DeviceFact, error) {
 		return DeviceFact{}, err
 	}
 	return fact, nil
+}
+
+// matchesName checks that name is what byID says it is: a whole disk for a
+// name without -partN, partition N for one with it.
+func (d Disks) matchesName(byID, name string, isPart bool) error {
+	m := PartSuffix.FindStringSubmatch(byID)
+	switch {
+	case m == nil && anyPartSuffix.MatchString(byID):
+		// -part0 or -part01 is no name udev builds; never read it as a disk.
+		return refuse(CodeConflict, "the by-id path ends in a partition suffix udev does not build; nothing was written")
+	case m == nil && isPart:
+		return refuse(CodeConflict, "the by-id path names a whole disk but resolves to a partition; nothing was written")
+	case m == nil:
+		return nil
+	case !isPart:
+		return refuse(CodeConflict, "the by-id path names partition "+m[1]+" but resolves to a whole disk; nothing was written")
+	}
+	n, err := readText(d.path("/sys/class/block/"+name+"/partition"), 16)
+	if err != nil {
+		return unreadable("partition number")
+	}
+	if strings.TrimSpace(n) != m[1] {
+		return refuse(CodeConflict, "the by-id path names partition "+m[1]+" but resolves to partition "+strings.TrimSpace(n)+"; nothing was written")
+	}
+	return nil
 }
 
 // parentDisk names the disk of a partition (ok false for a whole disk). The

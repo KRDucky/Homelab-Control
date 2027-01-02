@@ -26,7 +26,7 @@ GOFLAGS_BUILD := -trimpath -buildvcs=false
 LDFLAGS := -s -w -buildid= -X homelab-control/backend/internal/version.Version=$(VERSION)
 OUT := build
 
-.PHONY: all deps frontend backend build test test-go test-rust test-retention-xcheck test-frontend test-release lint fmt check security \
+.PHONY: all deps frontend backend build test test-go test-rust test-retention-xcheck test-frontend test-release test-fixtures lint fmt check security \
         verify-extensions repro-check deb rpm systemd-smoke e2e fuzz clean
 
 all: build
@@ -68,7 +68,7 @@ backend:
 build: frontend backend
 	cd $(OUT) && sha256sum hc-api hc-broker hlctl hc-audit-retention hc-storage-probe hc-mergerfs-apply hc-apt-apply hc-net-probe hc-docker-probe hc-storage-replace hc-storage-apply hc-docker-compose hc-files-perms > SHA256SUMS && cat SHA256SUMS
 
-test: test-go test-rust test-frontend test-release
+test: test-go test-rust test-frontend test-release test-fixtures
 
 test-go:
 	cd backend && $(GO) test -count=1 -cover ./...
@@ -86,6 +86,10 @@ test-frontend: deps
 	node --test sdk/theme/tdk.test.mjs
 	node --test sdk/plugin/tdk.test.mjs
 	node --test scripts/build-extensions.test.mjs
+
+# VM fixture scripts against stub commands (no root, no devices).
+test-fixtures:
+	tests/vm-fixtures/lvm-vectors-test.sh
 
 # Release tooling and workflow policy (docs/release/RELEASING.md); stdlib + PyYAML, no network.
 test-release:

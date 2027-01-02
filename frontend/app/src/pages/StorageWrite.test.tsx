@@ -39,6 +39,7 @@ function json(body: unknown, status = 200) {
 
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -239,6 +240,254 @@ it('does not offer to format a mounted partition', () => {
   );
   expect(screen.queryByRole('button')).toBeNull();
   expect(screen.getByText(/mounted at \/srv\/data/)).toBeTruthy();
+});
+
+// Codex review of #237, finding 3, and #243 findings 3-5: once the apply
+// request has left, any answer that is not a definite outcome is uncertain,
+// and no new review of the disk is offered until the person has checked it.
+const recovery = 'The privileged helper did not return a result. Check the disk.';
+const replies: [string, () => Promise<Response>, RegExp][] = [
+  ['the request fails', () => Promise.reject(new TypeError('network down')), /no answer came back/],
+  // The real API envelope: flat error and message strings.
+  [
+    'the helper loses the result',
+    () => Promise.resolve(json({ error: 'outcome_unknown', message: recovery }, 502)),
+    /did not return a result\. Check the disk\./,
+  ],
+  [
+    'a 200 answer is cut off',
+    () =>
+      Promise.resolve(
+        new Response('{"operation_id":"op-1","outco', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    /empty or incomplete/,
+  ],
+  ['the answer is empty', () => Promise.resolve(new Response(null, { status: 204 })), /empty or incomplete/],
+  [
+    'the outcome is unknown',
+    () => Promise.resolve(json({ operation_id: 'op-1', outcome: 'maybe', message: 'Hm.' })),
+    /empty or incomplete/,
+  ],
+  [
+    'the helper says uncertain',
+    () =>
+      Promise.resolve(
+        json({
+          operation_id: 'op-1',
+          action: plan.action,
+          outcome: 'uncertain',
+          message: 'sfdisk did not finish within 2m0s.',
+          recovery: ['Check the partition table before writing again.'],
+        }),
+      ),
+    /did not finish within 2m0s/,
+  ],
+];
+for (const [name, reply, says] of replies) {
+  it(`reports an uncertain write when ${name}`, async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (url.endsWith('/partition/plan')) return json(plan);
+        if (url.endsWith('/auth/step-up')) return json({ step_up_until: '2026-12-22T00:05:00Z' });
+        return reply();
+      }),
+    );
+    const onWritten = vi.fn(() => Promise.resolve(true));
+    render(
+      <PartitionWrite
+        disk={disk}
+        parts={parts}
+        csrf="c"
+        onUnauthorized={() => undefined}
+        onWritten={onWritten}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+    await screen.findByText('Preview · nothing has been changed yet');
+    fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+    fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
+    const alert = await screen.findByText(/^Uncertain\./, { selector: 'strong' });
+    const banner = alert.closest('[role="alert"]');
+    expect(banner?.textContent).toMatch(says);
+    expect(banner?.textContent).not.toMatch(/retries automatically/);
+    expect(onWritten).toHaveBeenCalled();
+    expect(await screen.findByText(/has been read again/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'I have checked the disk' }));
+    expect(screen.getByRole('button', { name: 'Review writing this partition table' })).toBeTruthy();
+  });
+}
+
+// A generic server error after the request left is uncertain too, with the
+// page's own wording rather than the server's.
+it('reports an uncertain write on a plain 502', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/partition/plan')) return json(plan);
+      if (url.endsWith('/auth/step-up')) return json({ step_up_until: '2026-12-22T00:05:00Z' });
+      return json({ error: 'broker_unavailable', message: 'Broker down.' }, 502);
+    }),
+  );
+  render(<PartitionWrite disk={disk} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'pw' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/no answer came back/);
+  expect(screen.queryByText(/Broker down/)).toBeNull();
+});
+
+// Codex review of #243, finding 4: the gate belongs to the disk. Redrawing
+// the form (another proposal, another disk and back) keeps it, and a failed
+// probe is reported as failed, not as refreshed.
+it('keeps an uncertain write across a new form for the same disk', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/partition/plan')) return json(plan);
+      if (url.endsWith('/auth/step-up')) return json({ step_up_until: '2026-12-22T00:05:00Z' });
+      return Promise.reject(new TypeError('network down'));
+    }),
+  );
+  const { rerender } = render(
+    <PartitionWrite
+      disk={disk}
+      parts={parts}
+      csrf="c"
+      onUnauthorized={() => undefined}
+      onWritten={() => Promise.resolve(false)}
+    />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'pw' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
+  expect(await screen.findByText(/Reading the storage view again failed/)).toBeTruthy();
+  const other: StorageNode = {
+    ...disk,
+    id: 'block:252:16',
+    identifiers: [
+      { kind: 'serial', value: 'HCTESTB02', source: 'sysfs', scope: 'device', ambiguous: false },
+      { kind: 'by-id', value: 'virtio-HCTESTB02', source: 'probe', scope: 'device', ambiguous: false },
+    ],
+  };
+  const edited = [{ start_bytes: 1048576, size_bytes: 536870912, filesystem: 'ext4' }];
+  // Another proposal for the same disk: a new form, still gated.
+  rerender(<PartitionWrite disk={disk} parts={edited} csrf="c" onUnauthorized={() => undefined} />);
+  expect(screen.getByRole('button', { name: 'I have checked the disk' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
+  // Another disk is not gated.
+  rerender(<PartitionWrite disk={other} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  expect(screen.getByRole('button', { name: 'Review writing this partition table' })).toBeTruthy();
+  // Back to the first disk: gated again, also for formatting it.
+  rerender(<PartitionWrite disk={disk} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
+  cleanup();
+  render(
+    <Ext4Format
+      node={disk}
+      nodes={new Map([[disk.id, disk]])}
+      edges={[]}
+      csrf="c"
+      onUnauthorized={() => undefined}
+    />,
+  );
+  expect(screen.getByRole('button', { name: 'I have checked the disk' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Review formatting as ext4' })).toBeNull();
+});
+
+it('treats a failed sudo password as nothing run', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/partition/plan')) return json(plan);
+      return json({ error: 'invalid_credentials', message: 'The sudo password is not correct.' }, 403);
+    }),
+  );
+  render(<PartitionWrite disk={disk} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  fireEvent.change(screen.getByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.change(screen.getByLabelText('Your sudo password'), { target: { value: 'bad' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/sudo password is not correct/);
+  expect(screen.queryByText(/Uncertain/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Review writing this partition table' })).toBeTruthy();
+});
+
+it('blocks a sibling form already on the page when a write to its disk is uncertain', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/partition/plan')) return json({ ...plan, step_up_required: false });
+      return Promise.reject(new TypeError('network down'));
+    }),
+  );
+  render(
+    <>
+      <PartitionWrite disk={disk} parts={parts} csrf="c" onUnauthorized={() => undefined} />
+      <Ext4Format
+        node={disk}
+        nodes={new Map([[disk.id, disk]])}
+        edges={[]}
+        csrf="c"
+        onUnauthorized={() => undefined}
+      />
+    </>,
+  );
+  expect(screen.getByRole('button', { name: 'Review formatting as ext4' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  fireEvent.change(await screen.findByLabelText(/Type the serial/), { target: { value: 'HCTESTA01' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Write partition table' }));
+  expect(await screen.findAllByRole('button', { name: 'I have checked the disk' })).toHaveLength(2);
+  expect(screen.queryByRole('button', { name: 'Review formatting as ext4' })).toBeNull();
+});
+
+it('drops an open review when the serial to type changes', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => json(plan)),
+  );
+  const wwn = {
+    kind: 'by-id',
+    value: 'wwn-0x5000c500deadbe01',
+    source: 'probe',
+    scope: 'device' as const,
+    ambiguous: false,
+  };
+  const withSerial = (value: string): StorageNode => ({
+    ...disk,
+    identifiers: [{ kind: 'serial', value, source: 'sysfs', scope: 'device', ambiguous: false }, wwn],
+  });
+  const form = (d: StorageNode) => (
+    <PartitionWrite disk={d} parts={parts} csrf="c" onUnauthorized={() => undefined} />
+  );
+  const { rerender } = render(form(withSerial('HCTESTA01')));
+  fireEvent.click(screen.getByRole('button', { name: 'Review writing this partition table' }));
+  await screen.findByText('Preview · nothing has been changed yet');
+  rerender(form(withSerial('HCTESTB02')));
+  expect(screen.queryByText('Preview · nothing has been changed yet')).toBeNull();
+});
+
+it('offers no write for a disk whose serial is ambiguous', () => {
+  const d: StorageNode = {
+    ...disk,
+    identifiers: [
+      { kind: 'serial', value: 'HCTESTA01', source: 'sysfs', scope: 'device', ambiguous: true },
+      { kind: 'by-id', value: 'wwn-0x5000c500a1b2c3d4', source: 'probe', scope: 'device', ambiguous: false },
+    ],
+  };
+  render(<PartitionWrite disk={d} parts={parts} csrf="c" onUnauthorized={() => undefined} />);
+  expect(screen.getByRole('status').textContent).toMatch(/does not report exactly one serial/);
+  expect(screen.queryByRole('button', { name: 'Review writing this partition table' })).toBeNull();
 });
 
 it('withholds the write when the disk has no serial of its own to type', () => {

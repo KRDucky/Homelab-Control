@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { StorageEdge, StorageNode } from '../storageModel';
 import { lvmCandidates, lvmCountProblem, validLVMName } from '../storageWrite';
-import { LVMCreate } from './StorageWrite';
+import { Ext4Format, LVMCreate, MountPanel } from './StorageWrite';
 
 function disk(i: number, extra: Partial<StorageNode> = {}): StorageNode {
   const serial = `HCLVM0${i}`;
@@ -45,6 +45,7 @@ function json(body: unknown, status = 200) {
 
 afterEach(() => {
   cleanup();
+  window.sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -165,7 +166,7 @@ it('says why it is not offered with fewer than two blank disks', () => {
 });
 
 it('forgets a cache SSD that went away, with its writeback choice', () => {
-  const props = { edges: [], csrf: 't', onUnauthorized: () => {}, onWritten: () => {} };
+  const props = { edges: [], csrf: 't', onUnauthorized: () => {}, onWritten: () => undefined };
   const { rerender } = render(<LVMCreate nodes={disks} {...props} />);
   const select = () => screen.getByLabelText<HTMLSelectElement>('SSD cache (optional)');
   fireEvent.change(select(), { target: { value: 'block:252:96' } });
@@ -175,4 +176,54 @@ it('forgets a cache SSD that went away, with its writeback choice', () => {
   expect(select().value).toBe('');
   fireEvent.change(select(), { target: { value: 'block:252:96' } });
   expect(screen.getByRole<HTMLInputElement>('checkbox', { name: /Writeback/ }).checked).toBe(false);
+});
+
+it('blocks every named disk, in every write form, after a lost LVM answer', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('/lvm/create/plan')) return json({ ...plan, step_up_required: false });
+      return Promise.reject(new TypeError('network down'));
+    }),
+  );
+  const common = { edges: [], csrf: 'c', onUnauthorized: () => undefined };
+  render(<LVMCreate nodes={disks} {...common} />);
+  for (const s of ['HCLVM01', 'HCLVM02']) fireEvent.click(screen.getByText(s));
+  fireEvent.change(screen.getByLabelText('RAID type'), { target: { value: 'raid1' } });
+  fireEvent.change(screen.getByLabelText('SSD cache (optional)'), { target: { value: 'block:252:48' } });
+  fireEvent.click(screen.getByText('Review creating this volume group'));
+  for (let i = 1; i <= 3; i++) {
+    fireEvent.change(await screen.findByLabelText(`Serial of disk ${i} (HCLVM0${i})`), {
+      target: { value: `HCLVM0${i}` },
+    });
+  }
+  fireEvent.click(screen.getByText('Erase 3 disks and create'));
+  expect((await screen.findByRole('alert')).textContent).toMatch(/no answer came back.*Check the disks/);
+  cleanup();
+  const at = (i: number, extra: Partial<StorageNode> = {}) => {
+    const n = disk(i, extra);
+    return { node: n, nodes: new Map([[n.id, n]]) };
+  };
+  for (const i of [1, 2, 3]) {
+    render(<Ext4Format {...at(i)} {...common} />);
+    expect(screen.queryByRole('button', { name: 'Review formatting as ext4' })).toBeNull();
+    cleanup();
+  }
+  render(<MountPanel {...at(1, { filesystem_type: 'ext4' })} {...common} />);
+  expect(screen.queryByRole('button', { name: 'Review mounting' })).toBeNull();
+  cleanup();
+  render(<MountPanel {...at(1, { mountpoint: '/mnt/a' })} {...common} />);
+  expect(screen.queryByRole('button', { name: 'Review unmounting' })).toBeNull();
+  cleanup();
+  render(<Ext4Format {...at(4)} {...common} />);
+  expect(screen.getByRole('button', { name: 'Review formatting as ext4' })).toBeTruthy();
+  cleanup();
+  // Confirming in the LVM form releases every disk it named.
+  render(<LVMCreate nodes={disks} {...common} />);
+  for (const s of ['HCLVM01', 'HCLVM02']) fireEvent.click(screen.getByText(s));
+  fireEvent.change(screen.getByLabelText('RAID type'), { target: { value: 'raid1' } });
+  fireEvent.change(screen.getByLabelText('SSD cache (optional)'), { target: { value: 'block:252:48' } });
+  fireEvent.click(screen.getByRole('button', { name: 'I have checked the disks' }));
+  expect(screen.getByText('Review creating this volume group')).toBeTruthy();
+  expect(window.sessionStorage.length).toBe(0);
 });
