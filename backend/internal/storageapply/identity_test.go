@@ -39,9 +39,10 @@ func TestVPDSerial(t *testing.T) {
 			t.Fatalf("%v", bad)
 		}
 	}
-	// A length beyond the page is cut to the page.
-	if got := vpdSerial([]byte{0, 0x80, 0, 40, 'X', 'Y', 'Z'}); got != "XYZ" {
-		t.Fatalf("%q", got)
+	// A length beyond the page is a truncated page: no identity (Codex
+	// review of #237, finding 7).
+	if got := vpdSerial([]byte{0, 0x80, 0, 40, 'X', 'Y', 'Z'}); got != "" {
+		t.Fatalf("truncated page accepted as %q", got)
 	}
 }
 
